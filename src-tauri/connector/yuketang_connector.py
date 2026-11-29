@@ -3,7 +3,10 @@ import io
 import json
 import os
 import re
+import socket
+import sys
 import threading
+import traceback
 import urllib.parse
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -243,8 +246,14 @@ def get_recommended_student_courses(refresh: bool = False) -> tuple[list[Dict[st
                     try:
                         scanned_classroom, tree, _ = next(results)
                     except Exception as exc:
+                        # 附带最后一段堆栈，避免只显示裸 "[Errno 22] Invalid argument" 无法定位
                         error = str(exc)
-                        errors.append({"course": classroom.get("course_name") or classroom.get("classroom_name") or str(classroom.get("classroom_id")), "error": error})
+                        detail = "".join(traceback.format_exception_only(type(exc), exc)).strip()
+                        tb = traceback.format_exc().strip().splitlines()
+                        frames = [line.strip() for line in tb if 'File "' in line][-2:]
+                        if frames:
+                            detail += " @ " + " | ".join(frames)
+                        errors.append({"course": classroom.get("course_name") or classroom.get("classroom_name") or str(classroom.get("classroom_id")), "error": detail or error})
                         if "HTTP 429" in error or "HTTP 403" in error:
                             errors.append({"course": "", "error": "雨课堂暂时限制了请求，请停止刷新并稍后再试。"})
                             break
@@ -501,9 +510,24 @@ def main() -> None:
                 if state["login"] == "checking":
                     state["login"] = "disconnected"
 
+    # 单实例保护：关闭 SO_REUSEADDR 后，若已有连接器监听 39742，bind 会直接失败。
+    # 历史上多个 sidecar 并存时请求被随机分发到不同实例，状态不一致导致
+    # "[Errno 22] Invalid argument" 等随机错误，这里从源头阻止第二实例启动。
+    class SingleInstanceServer(ThreadingHTTPServer):
+        allow_reuse_address = False
+        daemon_threads = True
+
+    try:
+        server = SingleInstanceServer(("127.0.0.1", 39742), Handler)
+    except OSError as exc:
+        print(f"[connector] 端口 39742 已被占用，已有实例在运行，本实例退出：{exc}", file=sys.stderr)
+        return
+
     threading.Thread(target=check_saved_login, daemon=True).start()
-    server = ThreadingHTTPServer(("127.0.0.1", 39742), Handler)
-    server.serve_forever()
+    try:
+        server.serve_forever()
+    finally:
+        server.server_close()
 
 
 if __name__ == "__main__":
