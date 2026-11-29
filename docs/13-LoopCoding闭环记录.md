@@ -202,6 +202,49 @@
 
 ---
 
+## Loop R6：全屏空白与「仍需缩放」（v0.5.6）
+
+### 用户反馈
+
+连续多轮实拍："还是没变化啊，你这个设计还是非常不合理啊，还是要缩放啊，啊那么多空白的地方"。R5 未真正解决。
+
+### 复核发现的 4 个真因
+
+1. **旧进程未重启（"没变化"直接原因）**：覆盖安装后 `ziliaoku.exe`（PID 50504）仍在运行，用户看到的是内存里的旧界面。已 `taskkill` 结束，之后覆盖安装并重新启动。
+2. **右侧 268px 笔记栏常驻**：`inspectorOpen` 初值就是 `false`，但桌面端 CSS 没有 `display:none` 规则，面板无视开关常驻，顶部 ⓘ 按钮点了没反应。
+3. **左侧 52px 图标栏 + 112px 缩略图栏常驻**：合计 432px，占 1920 屏的 22.5%，课件被夹在中间。
+4. **R5 宽度语义不对**：100% 写死 `min(available, 1400)`，不看窗口高度、不随全屏变化，打开仍需手动缩放才合适。
+
+### 修复
+
+- `reader-shell` 加 `is-pdf` class；`.reader-shell.is-pdf .reader-inspector` 与 `.reader-rail` 默认 `display:none`，顶部 ⓘ 按钮可展开（state 真正生效）。
+- `PdfReader` 加 `showThumbs`（默认 false）与顶部目录按钮；缩略图栏默认隐藏。
+- **100% = 适应窗口**：`fit = min(availW/pageW, availH/pageH)`，`ResizeObserver` 监听舞台，窗口缩放/全屏/侧栏收放自动重算；去掉 1400 硬上限；留 4px 余量消除 100% 时的滚动条。
+- 顶部/底部两条工具栏改 `position:absolute` 悬浮，不再占布局高度；舞台 `flex:1` 铺满；页面容器去投影改 `outline` hairline（不占尺寸）；左右翻页按钮 hover 才显现。
+- 全部新规则写在**最后加载**的 `WeReadAlign.css` 末尾，用 `.pdf-reader`/`.is-pdf` 提高特异性，规避 R5 踩过的"后加载规则静默覆盖"陷阱。
+
+### 验证
+
+`tests/loop/pdf-fit-test.cjs` + `tests/loop/fixture-landscape.pdf`（手写 16:9 三页课件 PDF），12 项断言全 PASS，0 控制台错误：
+
+| 场景 | 结果 |
+|---|---|
+| 1920×1080 默认 | 画布 1660×933 / 可用 1896×938，占宽 88%，整页可见无滚动条 |
+| 130% | 2124×1194，比例 1.28 |
+| 1366×768 | 自动重算为 1106×622 |
+| 展开笔记栏 / 缩略图 | 面板可切换，页面随之重新适应 |
+| 旁支面板默认态 | 笔记栏/图标栏/缩略图 `display:none` |
+
+截图 `output/loop/r6-*.png`。`vite build`、`npm run lint`（0 error）、`tauri build --bundles nsis` 通过；NSIS 静默覆盖安装到 `D:\资料哭`（`ziliaoku.db` 保留），应用已重启。
+
+### 遗留风险
+
+- 工具栏悬浮会盖住课件最上/下约 10px 边缘（PDF 页边通常为留白，暂不处理）。
+- 「双页 / 连续滚动」仍共用单页渲染（v1.1）。
+- 批注工具仍未真正绘制到画布（v1.1）。
+
+---
+
 ## 统计
 
 | 轮次 | 路径数 | 发现问题 | 已修复 | 遗留 |
@@ -211,7 +254,8 @@
 | R3 | PDF 专项 × 3 视口 | 1 | 1 | 2（v1.1） |
 | R4 | PDF 专项 × 3 视口 | 1 | 1 | 2（v1.1） |
 | R5 | PDF 缩放 × 3 档 + 布局 | 3 | 3 | 3（v1.1） |
-| 合计 | 74+ + 9 | 9 | 9 | 3 |
+| R6 | PDF 布局 × 12 断言 + 2 视口 | 4 | 4 | 3（v1.1） |
+| 合计 | 74+ + 21 | 13 | 13 | 3 |
 
 ### 检查点（可回滚）
 
@@ -222,5 +266,6 @@
 | `checkpoint-loop-r3-before` | R3 修改前（R2 修复后） |
 | `checkpoint-loop-r4-before` | R4 修改前（v0.5.3） |
 | `checkpoint-loop-r5-before` | R5 修改前（v0.5.4） |
+| `checkpoint-loop-r6-before` | R6 修改前（v0.5.5） |
 
 回滚方式：`git reset --hard <tag>` 后重新 `npm run bundle` 打包。

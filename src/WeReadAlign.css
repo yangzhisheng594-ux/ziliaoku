@@ -177,3 +177,67 @@
 @media (min-width: 761px) {
   .reader-shell .reader-rail { display: flex; }
 }
+
+/* ============================================================
+   Loop R6：PDF 专注阅读布局（2026-11-30）
+   问题：全屏后左右旁支面板常驻（右 268px 笔记栏 + 左 52/112px 图标/缩略图），
+        页面被夹在中间且宽度写死 1400px，组件分散、四周大片空白、仍需手动缩放。
+   方案：默认收起旁支面板；舞台占满剩余高度；两条工具栏改为悬浮不占布局高度；
+        100% 即「适应窗口」（见 PdfReader.tsx 的 fit 计算），窗口变化自动重算。
+   本文件最后加载，以下规则用 .pdf-reader / .is-pdf 提高特异性，一锤定音。
+   ============================================================ */
+
+/* 1) 桌面端右侧笔记栏：默认隐藏，顶部 ⓘ 按钮可展开（此前 state 为 false 却常驻） */
+.reader-shell.is-pdf .reader-inspector { display: none; }
+.reader-shell.is-pdf .reader-inspector.inspector-open { display: block; }
+@media (min-width: 761px) {
+  .reader-shell.is-pdf .reader-rail { display: none; }
+}
+
+/* 2) 左侧缩略图栏：默认隐藏，顶部目录按钮可展开 */
+.pdf-reader.thumbs-hidden .pdf-thumbnails { display: none; }
+
+/* 3) 舞台占满阅读区；两条工具栏悬浮，不再吃掉页面高度 */
+.pdf-reader .pdf-workspace { position: relative; }
+.pdf-reader .pdf-stage {
+  flex: 1; min-height: 0; width: 100%;
+  display: flex; align-items: safe center; justify-content: safe center;
+  overflow: auto; padding: 44px 12px 46px;
+}
+.pdf-reader .pdf-toolbar {
+  position: absolute; top: 8px; left: 50%; transform: translateX(-50%);
+  z-index: 4; height: 34px; flex: 0 0 auto;
+  gap: 12px; padding: 0 9px;
+  border: 1px solid #e3e8ed; border-radius: 7px;
+  background: rgba(255,255,255,.94); box-shadow: none;
+}
+.pdf-reader .pdf-thumbs-toggle {
+  width: 26px; height: 26px; display: grid; place-items: center;
+  border: 0; border-radius: 4px; background: transparent; color: #637182;
+}
+.pdf-reader .pdf-thumbs-toggle:hover, .pdf-reader .pdf-thumbs-toggle[aria-pressed="true"] { background: #eaf4fd; color: #2589e8; }
+.pdf-reader .pdf-bottom-controls {
+  position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%);
+  z-index: 4; max-width: calc(100% - 16px);
+  border: 1px solid #e3e8ed; box-shadow: none;
+  background: rgba(255,255,255,.96);
+}
+
+/* 4) 页面容器跟随 canvas 实际宽度；去掉投影，只用 hairline 分界 */
+.pdf-reader .pdf-page-wrap {
+  width: fit-content; max-width: none; flex: 0 0 auto;
+  background: #fff; outline: 1px solid #e5e8ec; box-shadow: none; line-height: 0;
+}
+.pdf-reader .pdf-page-wrap canvas { display: block; width: auto; max-width: none; height: auto; }
+
+/* 5) 左右翻页按钮悬停才显现，避免铺满后像散落的浮块 */
+.pdf-reader .pdf-side-button { opacity: 0; transition: opacity .16s ease; }
+.pdf-reader .pdf-stage:hover .pdf-side-button { opacity: 1; }
+
+/* 6) 小屏：留出底部工具栏与标签栏空间，工具栏仍横向紧凑 */
+@media (max-width: 760px) {
+  .pdf-reader .pdf-stage { padding: 42px 10px 62px; }
+  .pdf-reader .pdf-toolbar { gap: 6px; padding: 0 6px; }
+  .pdf-reader .pdf-bottom-controls { bottom: 8px; overflow-x: auto; white-space: nowrap; }
+  .pdf-reader .pdf-side-button { opacity: .75; }
+}
