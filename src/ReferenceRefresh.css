@@ -223,7 +223,9 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline-colo
 .pdf-bottom-controls { bottom: 13px; left: 50%; z-index: 3; gap: 9px; padding: 7px 12px; border: 1px solid #e1e6eb; border-radius: 7px; background: rgba(255,255,255,.97); box-shadow: 0 2px 10px rgba(30,45,60,.1); color: #637182; font-size: 10px; }
 .pdf-bottom-controls button { color: #566679; font-size: 10px; }
 .pdf-bottom-controls input { width: min(170px, 18vw); accent-color: #398be8; }
-.pdf-annotation-toolbar { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; z-index: 2; padding: 5px 8px; border: 1px solid #e1e6eb; border-radius: 7px; background: rgba(255,255,255,.96); box-shadow: 0 2px 10px rgba(30,45,60,.1); }
+/* Loop R3: 批注栏与翻页栏原本都贴 bottom:12/13px 完全重叠（图标被压在翻页栏下）。
+   桌面上移到翻页栏上方；移动端规则（max-width:700px）已有 bottom:54px，不冲突。 */
+.pdf-annotation-toolbar { position: absolute; bottom: 55px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; z-index: 2; padding: 5px 8px; border: 1px solid #e1e6eb; border-radius: 7px; background: rgba(255,255,255,.96); box-shadow: 0 2px 10px rgba(30,45,60,.1); }
 .pdf-annotation-toolbar button { width: 29px; height: 29px; display: grid; place-items: center; border: 0; border-radius: 4px; background: transparent; color: #566679; }
 .pdf-annotation-toolbar button.active { color: #2589e8; background: #e8f3fd; }
 .pdf-annotation-toolbar .pdf-tool-separator { width: 1px; height: 21px; background: #e2e7ec; margin: 0 5px; }
@@ -254,8 +256,11 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline-colo
   .pdf-stage { padding: 10px 34px 110px; }
   .pdf-side-button { left: 2px; width: 28px; height: 40px; }
   .pdf-side-button.right { right: 2px; left: auto; }
-  .pdf-annotation-toolbar { bottom: 54px; max-width: calc(100% - 12px); overflow-x: auto; }
+  /* Loop R3: 移动端翻页栏按钮原本会被挤成竖排、高度涨到 66px，与 54px 的批注栏重叠。
+     禁止按钮换行收缩，并把批注栏抬到翻页栏上方。 */
+  .pdf-annotation-toolbar { bottom: 84px; max-width: calc(100% - 12px); overflow-x: auto; }
   .pdf-annotation-toolbar button { flex: 0 0 27px; width: 27px; }
   .pdf-annotation-toolbar .pdf-color-swatch { flex: 0 0 14px; width: 14px; }
-  .pdf-bottom-controls { bottom: 10px; }
+  .pdf-bottom-controls { bottom: 10px; white-space: nowrap; }
+  .pdf-bottom-controls button { white-space: nowrap; flex-shrink: 0; }
 }

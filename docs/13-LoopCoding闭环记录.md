@@ -1,9 +1,9 @@
 # Loop Coding 闭环记录
 
-> 目的：以实验使用者身份系统性遍历 APP 全路径，发现→修复→复测，连续两轮。
+> 目的：以实验使用者身份系统性遍历 APP 全路径，发现→修复→复测，至少两轮。
 > 方式：CDP 浏览器自动化（等价 Computer use：真实点击/输入/截图）。
-> 检查点：`checkpoint-loop-r1-before`（第1轮前，v0.5.1 稳定版）。
-> 脚本：`tests/loop/traverse.cjs`（全路径）、`tests/loop/reader-test.cjs`（阅读器）。
+> 检查点：`checkpoint-loop-r1-before` / `r2-before` / `r3-before`（每轮修改前）。
+> 脚本：`tests/loop/traverse.cjs`（全路径）、`reader-test.cjs`（文本/图片阅读器）、`traverse-r2.cjs`（深挖）、`pdf-toolbar-test.cjs`（PDF 阅读器 + 三视口，含 `fixture.pdf`）。
 
 ---
 
@@ -84,13 +84,52 @@
 
 ---
 
+## 第 3 轮（用户实测反馈触发的补充轮）
+
+检查点：`checkpoint-loop-r3-before`（第2轮修复后）。用户看实际课件时发现 PDF 阅读器底部两个图标重叠——前两轮遍历的是文本/图片阅读器，**漏掉了真实 PDF 分支**（`PdfReader.tsx`）。
+
+### 发现的问题
+
+| 编号 | 级别 | 问题 | 证据 |
+|---|---|---|---|
+| BUG-L3-01 | P1 | **PDF 阅读器底部两个工具栏完全重叠**。`.pdf-bottom-controls`（翻页）与 `.pdf-annotation-toolbar`（批注）在桌面端都贴在底部中央（bottom 13px vs 12px），批注栏被翻页栏压住，只露出"选择/画笔"两个图标叠在一起 | 用户实拍截图；`tests/loop/pdf-toolbar-test.cjs` 测出桌面/窄桌面/移动端三例均 overlap=true（移动端重叠 22px） |
+
+### 已修改内容
+
+1. `src/ReferenceRefresh.css`：桌面端 `.pdf-annotation-toolbar` 的 `bottom` 从 `12px` 提到 `55px`，移到翻页栏上方。
+2. 移动端（`max-width:700px`）：批注栏 `bottom` 从 `54px` 提到 `84px`；`.pdf-bottom-controls` 及其按钮加 `white-space:nowrap` + `flex-shrink:0`——原文案"下一页"被挤成竖排导致翻页栏增高到 66px，这是移动端重叠的根因。
+3. 新增 `tests/loop/pdf-toolbar-test.cjs` + `tests/loop/fixture.pdf`：注入真实 PDF 到 IndexedDB，在 1440×900 / 1024×600 / 390×844 三种视口下读取两个工具栏的 `getBoundingClientRect` 断言不重叠。
+
+### 验证结果
+
+| 视口 | 批注栏 bottom | 翻页栏 top | 重叠 | 结果 |
+|---|---|---|---|---|
+| 桌面 1440×900 | 845 | 851 | 否 | PASS |
+| 窄桌面 1024×600 | 545 | 551 | 否 | PASS |
+| 移动 390×844 | 760 | 798 | 否 | PASS |
+
+截图 `r3-pdf-*.png` 确认：桌面两栏垂直分开、7 个批注工具与 4 个颜色点完整可见；移动端"首页/下一页"恢复单行、不再竖排。
+
+### 性能/体验变化
+
+- 无性能变化（纯 CSS 定位 + nowrap）。
+- 体验提升：PDF 阅读器批注工具从"两个叠在一起的图标"变成完整工具栏，标注功能真正可用。
+
+### 遗留风险
+
+- 批注工具按钮目前只切换 `activeTool` 状态，**尚未真正绘制/保存标注到 PDF 画布**——工具栏可见但标注功能未落地（v1.1）。
+- 移动端批注栏宽度超过视口时可横向滚动，最后一个颜色点边缘会被裁切一点（已设 `overflow-x:auto`，可滑动查看）。
+
+---
+
 ## 统计
 
 | 轮次 | 路径数 | 发现问题 | 已修复 | 遗留 |
 |---|---|---|---|---|
 | R1 | 32 + 10 | 3 | 3 | 2（v1.1） |
 | R2 | 32 + 专项 | 1 | 1 | 2（v1.1） |
-| 合计 | 74+ | 4 | 4 | 2 |
+| R3 | PDF 专项 × 3 视口 | 1 | 1 | 2（v1.1） |
+| 合计 | 74+ + 3 | 5 | 5 | 2 |
 
 ### 检查点（可回滚）
 
@@ -98,5 +137,6 @@
 |---|---|
 | `checkpoint-loop-r1-before` | R1 修改前（v0.5.1 稳定版） |
 | `checkpoint-loop-r2-before` | R2 修改前（R1 修复后） |
+| `checkpoint-loop-r3-before` | R3 修改前（R2 修复后） |
 
 回滚方式：`git reset --hard <tag>` 后重新 `npm run bundle` 打包。
