@@ -57,13 +57,16 @@ const sleep = ms => new Promise(r => setTimeout(r, ms))
     await ev(`document.querySelector('.document-tile')?.click()`)
     await sleep(3000)
     const state=await ev(`(()=>{
-      const ann=document.querySelector('.pdf-annotation-toolbar')
-      const nav=document.querySelector('.pdf-bottom-controls')
-      if(!ann||!nav)return {error:'工具栏未出现',ann:!!ann,nav:!!nav}
-      const a=ann.getBoundingClientRect(),b=nav.getBoundingClientRect()
-      return {ann:{top:Math.round(a.top),bottom:Math.round(a.bottom),left:Math.round(a.left),right:Math.round(a.right)},
-              nav:{top:Math.round(b.top),bottom:Math.round(b.bottom),left:Math.round(b.left),right:Math.round(b.right)},
-              overlap: !(a.bottom<=b.top+1 || b.bottom<=a.top+1)}
+      const bar=document.querySelector('.pdf-bottom-controls')
+      const legacy=document.querySelector('.pdf-annotation-toolbar')
+      if(!bar)return {error:'工具栏未出现',bar:false}
+      const r=bar.getBoundingClientRect()
+      const cs=getComputedStyle(bar)
+      const groups={tools:!!bar.querySelector('.pdf-tools'),colors:!!bar.querySelector('.pdf-colors'),pager:!!bar.querySelector('.pdf-pager')}
+      return {bar:{top:Math.round(r.top),bottom:Math.round(r.bottom),left:Math.round(r.left),right:Math.round(r.right),height:Math.round(r.height)},
+              single:!legacy, groups, shadow:cs.boxShadow,
+              overflow: r.left < -1 || r.right > innerWidth + 1,
+              overlap: !!legacy || !groups.tools || !groups.colors || !groups.pager}
     })()`)
     await shot(label.replace(/\W/g,'-'))
     results.push({label,...state})
@@ -75,7 +78,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms))
   await run('窄桌面 1024x600',1024,600,false)
   await run('移动 390x844',390,844,true)
 
-  const failed=results.filter(r=>r.error||r.overlap)
+  const failed=results.filter(r=>r.error||r.overlap||r.overflow)
   console.log(`\n=== PDF TOOLBAR R3 === cases=${results.length} failed=${failed.length}`)
   fs.writeFileSync(`${ROOT}/output/loop/r3-pdf-toolbar-report.json`,JSON.stringify(results,null,2))
   ws.close();proc.kill('SIGKILL');process.exit(failed.length?1:0)
