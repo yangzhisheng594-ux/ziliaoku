@@ -214,20 +214,37 @@ export async function listSlides(
   presentationId: string,
   lessonId: string,
 ): Promise<Slide[]> {
-  const data = await c.data<Json>('/api/v3/lesson-summary/student/presentation', {
-    query: { presentation_id: presentationId, lesson_id: lessonId },
-  });
-  return asArray(data.slides)
-    .map((raw, i) => {
-      const s = asRecord(raw);
-      return {
-        id: str(s.id),
-        index: num(s.index) || i + 1,
-        cover: str(s.cover),
-        problem: s.problem && typeof s.problem === 'object' ? (s.problem as Json) : null,
-      };
-    })
-    .sort((a, b) => a.index - b.index);
+  // 旧接口 /api/v3/lesson-summary/student/presentation 已失效（返回 0 页）。
+  // 实测长江雨课堂当前有效接口为 classroom-report/student/ppt，
+  // 参数为 presentationId（驼峰），分页数据在 data.slideList。
+  const paths = [
+    '/api/v3/classroom-report/student/ppt',
+    '/api/v3/classroom-report/ppt',
+  ];
+  for (const path of paths) {
+    try {
+      const data = await c.data<Json>(path, {
+        query: { lesson_id: lessonId, presentationId },
+      });
+      // 只过滤无封面的无效页；不能按 visible 过滤——课件首页 visible=false 但仍是有效幻灯片。
+      const slides = asArray(data.slideList).filter((raw) => Boolean(asRecord(raw).cover));
+      if (!slides.length) continue;
+      return slides
+        .map((raw, i) => {
+          const s = asRecord(raw);
+          return {
+            id: str(s.id),
+            index: num(s.index) || i + 1,
+            cover: str(s.cover),
+            problem: s.problem && typeof s.problem === 'object' ? (s.problem as Json) : null,
+          };
+        })
+        .sort((a, b) => a.index - b.index);
+    } catch {
+      continue;
+    }
+  }
+  return [];
 }
 
 /** 学情分数明细。 */
