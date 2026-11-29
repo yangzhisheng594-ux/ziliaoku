@@ -48,6 +48,12 @@
 .weread-me .personal-symbol.pink { background: #f27983; }
 .weread-me .personal-symbol.teal { background: #2fc6c6; }
 .weread-me .personal-symbol.blue { background: #5a9cf8; }
+.weread-me .me-review { padding: 19px 18px; }
+.weread-me .me-review-head { display: flex; justify-content: space-between; align-items: center; font-size: 16px; font-weight: 600; color: var(--wr-text); }
+.weread-me .me-review-head small { font-size: 13px; font-weight: 500; color: var(--wr-accent); }
+.weread-me .me-review-track { height: 5px; border-radius: 5px; background: #eceef0; margin: 13px 0 9px; overflow: hidden; }
+.weread-me .me-review-track i { display: block; height: 100%; background: var(--wr-accent); border-radius: 5px; }
+.weread-me .me-review-note { font-size: 12px; color: var(--wr-text-3); }
 .weread-me .personal-version { text-align: center; color: #b3b7bc; font-size: 12px; padding: 26px 0 10px; }
 
 /* ---------- 别哭（社区）信息流 ---------- */

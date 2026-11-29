@@ -17,7 +17,7 @@ export function ProfilePage({ documents, noteCount, shelfCount, trashCount, onNa
   return <section className="personal-page weread-me">
     <header className="me-header">
       <img src="/app-icon.png" alt=""/>
-      <div className="me-name-row"><h1>我</h1><span className="me-badge">0.4.0</span></div>
+      <div className="me-name-row"><h1>我</h1><span className="me-badge">0.5.1</span></div>
     </header>
     <div className="me-group me-duo">
       <button onClick={()=>setFilter('time')}><span className="personal-symbol orange"><Clock/></span><span className="me-duo-text"><b>阅读时长</b><small>{Math.floor(total/60)} 分钟</small></span></button>
@@ -27,6 +27,11 @@ export function ProfilePage({ documents, noteCount, shelfCount, trashCount, onNa
       <button onClick={()=>setFilter('finished')}><span className="personal-symbol coral"><Check/></span><span className="me-list-text"><b>读完</b><small>{finished.length} 本</small></span><ChevronRight size={18}/></button>
       <button onClick={()=>onNavigate('notes')}><span className="personal-symbol pink"><NotebookPen/></span><span className="me-list-text"><b>笔记</b><small>{noteCount} 条</small></span><ChevronRight size={18}/></button>
     </div>
+    <div className="me-group me-review">
+      <div className="me-review-head"><b>复习进度</b><small>{documents.length ? Math.round(documents.reduce((sum,d)=>sum+(d.progress||0),0)/documents.length) : 0}%</small></div>
+      <div className="me-review-track"><i style={{ width: `${documents.length ? documents.reduce((sum,d)=>sum+(d.progress||0),0)/documents.length : 0}%` }} /></div>
+      <div className="me-review-note">{reading.length} 本在读 · {finished.length} 本读完</div>
+    </div>
     <div className="me-group me-duo">
       <button onClick={()=>onNavigate('shelf')}><span className="personal-symbol teal"><Library/></span><span className="me-duo-text"><b>书单</b><small>{shelfCount} 个书架</small></span></button>
       <button onClick={()=>setFilter('history')}><span className="personal-symbol blue"><History/></span><span className="me-duo-text"><b>浏览记录</b><small>{history.length} 本</small></span></button>
@@ -34,6 +39,6 @@ export function ProfilePage({ documents, noteCount, shelfCount, trashCount, onNa
     <div className="me-group me-list">
       <button onClick={()=>onNavigate('trash')}><span className="personal-symbol grey"><Trash2/></span><span className="me-list-text"><b>最近删除</b><small>{trashCount ? `${trashCount} 份，可恢复或彻底删除` : '删除的资料会保留在这里'}</small></span><ChevronRight size={18}/></button>
     </div>
-    <div className="personal-version">资料哭 · 0.5.0</div>
+    <div className="personal-version">资料哭 · 0.5.1</div>
   </section>
 }

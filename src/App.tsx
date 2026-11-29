@@ -230,22 +230,31 @@ function App() {
     setBusy(true)
     let added = 0
     let duplicates = 0
+    let failed = 0
+    const failedNames: string[] = []
     try {
       const existingHashes = new Set((await getDocuments()).map(document => document.hash))
+      // 单文件容错：try 放在循环内部，一个文件失败只跳过它，不中断整批。
+      // 雨课堂批量下载课件走同一条路径，单份课件异常不能拖垮其余课件。
       for (const file of Array.from(files)) {
-        const hash = await hashFile(file)
-        if (existingHashes.has(hash)) { duplicates += 1; continue }
-        const extension = file.name.includes('.') ? file.name.split('.').pop()!.toLowerCase() : 'file'
-        const course = courseOverride ?? selectedCourse
-        const record: DocumentRecord = {
-          id: crypto.randomUUID(), name: file.name, extension, size: file.size, hash,
-          importedAt: Date.now(), lastReadAt: null, progress: 0, shelfIds: [],
-          course, deletedAt: null, starredAt: null, pinnedAt: null, blob: file,
-          cover: course && extension === 'pdf' ? await createCourseDocumentCover(file) : await createDocumentCover(file),
+        try {
+          const hash = await hashFile(file)
+          if (existingHashes.has(hash)) { duplicates += 1; continue }
+          const extension = file.name.includes('.') ? file.name.split('.').pop()!.toLowerCase() : 'file'
+          const course = courseOverride ?? selectedCourse
+          const record: DocumentRecord = {
+            id: crypto.randomUUID(), name: file.name, extension, size: file.size, hash,
+            importedAt: Date.now(), lastReadAt: null, progress: 0, shelfIds: [],
+            course, deletedAt: null, starredAt: null, pinnedAt: null, blob: file,
+            cover: course && extension === 'pdf' ? await createCourseDocumentCover(file) : await createDocumentCover(file),
+          }
+          await putDocument(record)
+          existingHashes.add(hash)
+          added += 1
+        } catch (fileError) {
+          failed += 1
+          failedNames.push(file.name)
         }
-        await putDocument(record)
-        existingHashes.add(hash)
-        added += 1
       }
       if (courseOverride && !courseNames.includes(courseOverride)) {
         const nextCourses = [...courseNames, courseOverride]
@@ -254,8 +263,11 @@ function App() {
       }
       await reload()
       if (!courseOverride) setPage('documents')
-      setToast(duplicates ? `已导入 ${added} 份资料，跳过 ${duplicates} 个重复文件` : `已导入 ${added} 份资料`)
-      return true
+      const parts = [`已导入 ${added} 份资料`]
+      if (duplicates) parts.push(`跳过 ${duplicates} 个重复`)
+      if (failed) parts.push(`${failed} 个失败（${failedNames.slice(0, 3).join('、')}${failedNames.length > 3 ? '…' : ''}）`)
+      setToast(parts.join('，'))
+      return failed === 0
     } catch (error) {
       await reload().catch(() => undefined)
       setToast(`导入失败：${error instanceof Error ? error.message : String(error)}`)
