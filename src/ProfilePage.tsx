@@ -34,6 +34,6 @@ export function ProfilePage({ documents, noteCount, shelfCount, trashCount, onNa
     <div className="me-group me-list">
       <button onClick={()=>onNavigate('trash')}><span className="personal-symbol grey"><Trash2/></span><span className="me-list-text"><b>最近删除</b><small>{trashCount ? `${trashCount} 份，可恢复或彻底删除` : '删除的资料会保留在这里'}</small></span><ChevronRight size={18}/></button>
     </div>
-    <div className="personal-version">资料哭 · 0.4.0</div>
+    <div className="personal-version">资料哭 · 0.4.9</div>
   </section>
 }
