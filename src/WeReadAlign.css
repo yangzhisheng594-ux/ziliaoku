@@ -170,3 +170,10 @@
 .mode-list .tile-flag { top: auto; bottom: 6px; }
 .format-reader { min-height: 180px; }
 .format-reader img { max-width: 100%; }
+
+/* ---- Loop R1 修复：恢复桌面端阅读器左侧导航栏 ----
+   ReferenceRefresh.css 曾无条件 display:none 隐藏 rail，导致桌面端图标栏消失。
+   这里在最后加载的 WeReadAlign.css 覆盖回来，移动端仍保持隐藏。 ---- */
+@media (min-width: 761px) {
+  .reader-shell .reader-rail { display: flex; }
+}
