@@ -81,7 +81,7 @@ export function buildServer(): McpServer {
         '获取二维码并等待扫码确认。二维码以文本形式返回（可直接在终端显示），同时给出图片文件路径。' +
         '四个区域（standard/hetang/changjiang/huanghe）的会话互不通用，请选择账号实际所在的区域。',
       inputSchema: {
-        region: regionEnum.default('standard').describe('雨课堂区域'),
+        region: regionEnum.default('changjiang').describe('雨课堂区域'),
         timeoutSeconds: z.number().int().min(30).max(280).default(200).describe('等待扫码的秒数'),
       },
     },
@@ -192,7 +192,7 @@ export function buildServer(): McpServer {
         '列出所有课程（按学期分组）。classroomId 是后续查活动、章节、公告的入口；' +
         'courseId 用于查章节进度。',
       inputSchema: {
-        region: regionEnum.default('standard'),
+        region: regionEnum.default('changjiang'),
         term: z.number().int().optional().describe('只返回某学期，如 202601；省略返回全部'),
       },
     },
@@ -225,7 +225,7 @@ export function buildServer(): McpServer {
         '列出某课程的活动（上课记录、作业、公告）。type 含义：5=试卷作业，9=公告，14=上课记录，19=章节作业。' +
         '上课记录的 coursewareId 即 lessonId，用于查课件。',
       inputSchema: {
-        region: regionEnum.default('standard'),
+        region: regionEnum.default('changjiang'),
         classroomId: z.string().min(1).describe('课程班级 ID'),
         page: z.number().int().min(0).default(0).describe('页号，从 0 开始'),
         size: z.number().int().min(1).max(200).default(50).describe('每页条数'),
@@ -267,7 +267,7 @@ export function buildServer(): McpServer {
       description:
         '查询一次课堂的元信息与课件清单。presentationIds 是数组，一次课可能有多份课件。',
       inputSchema: {
-        region: regionEnum.default('standard'),
+        region: regionEnum.default('changjiang'),
         lessonId: z.string().min(1).describe('课时 ID（来自活动列表的 coursewareId）'),
       },
     },
@@ -290,7 +290,7 @@ export function buildServer(): McpServer {
         '获取一份课件的全部页面。返回页码与图片地址；图片可直接 HTTP 下载，无需 Cookie 或鉴权参数。' +
         '题目字段通常为 null（课后不返回题目内容）。',
       inputSchema: {
-        region: regionEnum.default('standard'),
+        region: regionEnum.default('changjiang'),
         presentationId: z.string().min(1).describe('课件 ID'),
         lessonId: z.string().min(1).describe('所属课时 ID'),
         withProblem: z.boolean().default(false).describe('是否附带题目字段（若存在）'),
@@ -321,7 +321,7 @@ export function buildServer(): McpServer {
       title: '课堂小结',
       description: '课堂概览：课件清单、签到状态、课堂标题。用于快速了解一次课的构成。',
       inputSchema: {
-        region: regionEnum.default('standard'),
+        region: regionEnum.default('changjiang'),
         lessonId: z.string().min(1),
       },
     },
@@ -344,7 +344,7 @@ export function buildServer(): McpServer {
         '获取课堂回放的完整事件序列，包括老师每次翻页的页码与时间。' +
         'shownSlideIndexes 是实际展示过的页，这是判断「哪些页讲过」的唯一可靠途径。',
       inputSchema: {
-        region: regionEnum.default('standard'),
+        region: regionEnum.default('changjiang'),
         lessonId: z.string().min(1),
         includeEvents: z.boolean().default(true).describe('是否返回完整事件序列'),
       },
@@ -378,7 +378,7 @@ export function buildServer(): McpServer {
       title: 'AI 课堂思维导图',
       description: '获取平台为这节课自动生成的思维导图（树形结构，含层级）。',
       inputSchema: {
-        region: regionEnum.default('standard'),
+        region: regionEnum.default('changjiang'),
         lessonId: z.string().min(1),
       },
     },
@@ -401,7 +401,7 @@ export function buildServer(): McpServer {
       description:
         '列出课堂笔记；提供 liveId 时返回该笔记的正文。先用不带 liveId 的调用拿目录，再按需取正文。',
       inputSchema: {
-        region: regionEnum.default('standard'),
+        region: regionEnum.default('changjiang'),
         lessonId: z.string().min(1),
         liveId: z.string().optional().describe('省略则只返回目录'),
       },
@@ -426,7 +426,7 @@ export function buildServer(): McpServer {
       title: '学情分数',
       description: '某次课的得分构成：签到、课堂题、测验各占比例与得分。',
       inputSchema: {
-        region: regionEnum.default('standard'),
+        region: regionEnum.default('changjiang'),
         lessonId: z.string().min(1),
       },
     },
@@ -448,7 +448,7 @@ export function buildServer(): McpServer {
         '获取课程完整章节树，含每个叶子的类型、完成度、分数与截止时间。' +
         'leafType 含义：0=视频，3=推荐，4=讨论，5=考试/作业，6=作业，8=签到/课堂，19=章节作业。',
       inputSchema: {
-        region: regionEnum.default('standard'),
+        region: regionEnum.default('changjiang'),
         classroomId: z.string().min(1),
         courseId: z.string().min(1).describe('课程 ID（来自 ykt_courses 的 courseId）'),
       },
@@ -478,7 +478,7 @@ export function buildServer(): McpServer {
       description:
         '列出当前正在进行的课堂和即将开始的考试。' +
         '进入课堂实时内容需要先签到换取课堂令牌，本服务不代签到，因此只提供只读概览。',
-      inputSchema: { region: regionEnum.default('standard') },
+      inputSchema: { region: regionEnum.default('changjiang') },
     },
     async ({ region }) => {
       try {
@@ -496,7 +496,7 @@ export function buildServer(): McpServer {
       title: '讨论区与公告',
       description: '读取课程公告或讨论区帖子列表。',
       inputSchema: {
-        region: regionEnum.default('standard'),
+        region: regionEnum.default('changjiang'),
         classroomId: z.string().min(1),
         kind: z.enum(['announcements', 'topics']).default('announcements'),
         limit: z.number().int().min(1).max(100).default(20),
@@ -522,7 +522,7 @@ export function buildServer(): McpServer {
       title: '课程班级详情',
       description: '某课程班级的详细信息：课程名、教师、学校 ID、班级起止时间。',
       inputSchema: {
-        region: regionEnum.default('standard'),
+        region: regionEnum.default('changjiang'),
         classroomId: z.string().min(1),
       },
     },
