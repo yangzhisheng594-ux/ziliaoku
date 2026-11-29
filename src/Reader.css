@@ -1,0 +1,15 @@
+.shelf-chips { display: flex; flex-wrap: wrap; gap: 5px; margin: 7px 0; }
+.shelf-chips button { display: inline-flex; align-items: center; gap: 5px; border: 1px solid #e4ebe4; border-radius: 4px; background: #f6f8f5; color: #65776a; padding: 4px 6px; font-size: 9px; }
+.shelf-chips button:hover { color: #a8524a; background: #faf0ef; }
+.shelf-select { width: 100%; height: 30px; border: 1px solid #e5ebe5; border-radius: 4px; background: #fff; color: #6d7a70; padding: 0 7px; font-size: 9px; }
+.inspector-hint { margin-top: 6px; color: #a1aaa3; font-size: 9px; }
+.unsupported-preview { align-self: center; width: min(390px, 100%); display: flex; align-items: center; flex-direction: column; gap: 10px; padding: 30px 22px; color: #839087; text-align: center; }
+.unsupported-preview > svg { color: #74917a; }
+.unsupported-preview b { color: #445149; font-size: 13px; }
+.unsupported-preview p { margin: 0; color: #87938b; font-size: 11px; line-height: 1.7; }
+.unsupported-preview small { border: 1px solid #e4eae4; background: #fff; color: #78867d; border-radius: 4px; padding: 4px 7px; font-size: 9px; }
+.pdf-thumbnails { position: fixed; z-index: 2; left: 60px; right: 262px; bottom: 62px; height: 92px; display: flex; align-items: center; justify-content: center; gap: 9px; overflow-x: auto; padding: 9px 14px; background: #29312dcc; backdrop-filter: blur(10px); }
+.pdf-thumb { flex: 0 0 74px; height: 68px; padding: 4px; display: grid; place-items: center; position: relative; border: 2px solid transparent; background: #f7f8f6; cursor: pointer; }
+.pdf-thumb.active { border-color: #69a67a; }.pdf-thumb canvas { max-width: 100%; max-height: 100%; object-fit: contain; }.pdf-thumb span { position: absolute; right: 3px; bottom: 2px; padding: 1px 4px; border-radius: 8px; background: #344039b8; color: white; font-size: 8px; }
+.comment-placeholder { opacity: .75; cursor: not-allowed; }.comment-placeholder small { margin-left: auto; color: #9aa69d; }
+@media (max-width: 760px) { .pdf-side-button.left { left: 44px; }.pdf-side-button.right { right: 8px; }.pdf-stage { padding: 8px 32px 58px; }.pdf-bottom-controls { bottom: calc(68px + env(safe-area-inset-bottom)); gap: 6px; padding: 7px; }.pdf-bottom-controls input { width: 22vw; }.pdf-thumbnails { left: 38px; right: 0; bottom: calc(116px + env(safe-area-inset-bottom)); height: 76px; justify-content: flex-start; }.pdf-thumb { flex-basis: 60px; height: 56px; } }

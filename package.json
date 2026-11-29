@@ -1,0 +1,46 @@
+{
+  "name": "ziliaoku",
+  "private": true,
+  "version": "0.4.8",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "lint": "oxlint",
+    "preview": "vite preview",
+    "tauri": "tauri",
+    "app": "npm run connector:build && tauri dev",
+    "connector:build": "python -m PyInstaller --onefile --noconsole --clean --name yuketang-connector-x86_64-pc-windows-msvc --distpath src-tauri/binaries --workpath src-tauri/target/pyinstaller --specpath src-tauri/target/pyinstaller src-tauri/connector/yuketang_connector.py",
+    "bundle": "npm run connector:build && tauri build --bundles nsis",
+    "android:init": "tauri android init",
+    "android:prepare-icons": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/generate-android-static-icons.ps1",
+    "android:build": "npm run android:prepare-icons && tauri android build"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.119.0",
+    "@tauri-apps/api": "^2.12.4",
+    "@tauri-apps/plugin-dialog": "^2.8.4",
+    "@tauri-apps/plugin-fs": "^2.7.1",
+    "@tauri-apps/plugin-sql": "^2.6.0",
+    "docx-preview": "^0.4.1",
+    "dompurify": "^3.4.17",
+    "jszip": "^3.10.2",
+    "lucide-react": "^1.66.0",
+    "mammoth": "^1.13.0",
+    "pdfjs-dist": "^5.7.284",
+    "pptx-preview": "^1.0.7",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "xlsx": "^0.18.5"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.12.4",
+    "@types/node": "^24.19.2",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.1.2",
+    "oxlint": "^1.89.0",
+    "typescript": "~7.0.2",
+    "vite": "^8.3.5"
+  }
+}

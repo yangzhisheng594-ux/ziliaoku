@@ -1,0 +1,6 @@
+{
+  "default": "../public/app-icon.png",
+  "android_fg": "icons/android-foreground-fit.png",
+  "android_bg": "icons/android-background-fit.png",
+  "android_fg_scale": 100
+}

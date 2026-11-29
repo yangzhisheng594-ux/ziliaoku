@@ -1,0 +1,114 @@
+package com.ziliaoku.app
+
+import android.os.Bundle
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.OnBackPressedCallback
+import android.webkit.WebView
+import android.widget.Toast
+import android.os.SystemClock
+import android.content.Intent
+import android.net.Uri
+import android.webkit.JavascriptInterface
+import android.provider.OpenableColumns
+import android.util.Base64
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+
+class MainActivity : TauriActivity() {
+  override val handleBackNavigation = false
+  private var lastBack = 0L
+  private val incoming = mutableMapOf<String, PendingImport>()
+  private val exports = mutableMapOf<String, File>()
+  data class PendingImport(val file: File, val mime: String, val hash: String)
+  inner class ImportBridge {
+    @JavascriptInterface fun beginExport(name: String): String {
+      val id = java.util.UUID.randomUUID().toString()
+      val directory = File(cacheDir, "exports/$id").apply { mkdirs() }
+      synchronized(exports) { exports[id] = File(directory, name.replace(Regex("[/\\\\]"), "_").takeLast(180)) }
+      return id
+    }
+    @JavascriptInterface fun exportChunk(id: String, data: String) { synchronized(exports) { exports[id]?.appendBytes(Base64.decode(data, Base64.DEFAULT)) } }
+    @JavascriptInterface fun openExport(id: String) {
+      val file = synchronized(exports) { exports.remove(id) } ?: return
+      runOnUiThread {
+        val uri = androidx.core.content.FileProvider.getUriForFile(this@MainActivity, "$packageName.fileprovider", file)
+        val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: "application/octet-stream"
+        try { startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "打开文件")) }
+        catch (error: Exception) { Toast.makeText(this@MainActivity, "没有可打开此文件的应用", Toast.LENGTH_LONG).show() }
+      }
+    }
+    @JavascriptInterface fun pending(): String = synchronized(incoming) {
+      JSONArray(incoming.map { (id, value) -> JSONObject().put("id", id).put("name", value.file.name).put("size", value.file.length()).put("type", value.mime).put("path", value.file.absolutePath).put("hash", value.hash) }).toString()
+    }
+    @JavascriptInterface fun acknowledge(id: String) { synchronized(incoming) { incoming.remove(id)?.file?.delete() } }
+    @JavascriptInterface fun discard(id: String) { acknowledge(id) }
+    @JavascriptInterface fun pick() { runOnUiThread {
+      val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+        type = "*/*"
+        addCategory(Intent.CATEGORY_OPENABLE)
+        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        // 直接定位到内部存储根目录，用户可以完整浏览所有目录，而不是只能看“最近”
+        putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI, android.provider.DocumentsContract.buildRootUri("com.android.externalstorage.documents", "primary"))
+      }
+      launchActivityForResult(picker) { result -> result?.data?.let { acceptFiles(it) } }
+    } }
+  }
+  private fun acceptFiles(data: Intent) {
+    val uris = mutableListOf<Uri>()
+    data.clipData?.let { clip -> for (index in 0 until clip.itemCount) uris.add(clip.getItemAt(index).uri) }
+    data.data?.let { uris.add(it) }
+    @Suppress("DEPRECATION")
+    if (data.action == Intent.ACTION_SEND) data.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)?.let { uris.add(it) }
+    @Suppress("DEPRECATION")
+    if (data.action == Intent.ACTION_SEND_MULTIPLE) data.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?.let { uris.addAll(it) }
+    Thread {
+      for (uri in uris.distinct()) {
+        if (uri.scheme != "content") continue
+        try {
+          var name = "资料"
+          contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor -> if (cursor.moveToFirst()) name = cursor.getString(0) }
+          val id = java.util.UUID.randomUUID().toString()
+          val directory = File(cacheDir, "imports/$id").apply { mkdirs() }
+          val file = File(directory, name.replace(Regex("[/\\\\]"), "_"))
+          val digest = java.security.MessageDigest.getInstance("SHA-256")
+          contentResolver.openInputStream(uri)?.use { input ->
+            java.security.DigestInputStream(input, digest).use { hashed ->
+              file.outputStream().use { output -> hashed.copyTo(output) }
+            }
+          } ?: continue
+          val hash = digest.digest().joinToString("") { "%02x".format(it) }
+          synchronized(incoming) { incoming[id] = PendingImport(file, contentResolver.getType(uri) ?: "application/octet-stream", hash) }
+        } catch (error: Exception) { runOnUiThread { Toast.makeText(this, "无法读取分享文件", Toast.LENGTH_LONG).show() } }
+      }
+    }.start()
+  }
+  override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); acceptFiles(intent) }
+  override fun onWebViewCreate(webView: WebView) {
+    super.onWebViewCreate(webView)
+    ViewCompat.setOnApplyWindowInsetsListener(webView) { view, insets ->
+      val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+      view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+      insets
+    }
+    ViewCompat.requestApplyInsets(webView)
+    webView.addJavascriptInterface(ImportBridge(), "LibraryImport")
+    onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+      override fun handleOnBackPressed() {
+        webView.evaluateJavascript("window.libraryBack ? window.libraryBack() : true") { handled ->
+          if (handled == "true") { lastBack = 0L; return@evaluateJavascript }
+          val now = SystemClock.elapsedRealtime()
+          if (lastBack != 0L && now - lastBack < 1800) finish()
+          else { lastBack = now; Toast.makeText(this@MainActivity, "再返回一次退出", Toast.LENGTH_SHORT).show() }
+        }
+      }
+    })
+  }
+  override fun onCreate(savedInstanceState: Bundle?) {
+    enableEdgeToEdge()
+    super.onCreate(savedInstanceState)
+    acceptFiles(intent)
+  }
+}

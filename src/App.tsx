@@ -1,0 +1,835 @@
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { invoke } from '@tauri-apps/api/core'
+import {
+  Archive, ArrowDownUp, BookOpen, Check, ChevronDown, ChevronLeft, ChevronRight,
+  Compass, FileImage, FilePlus2, FileText, Folder, GraduationCap, Grid2X2, MessageCircle,
+  Home, Info, Library, List, LoaderCircle, Menu, MoreHorizontal, NotebookPen, Plus, QrCode, Search, Settings2,
+  Upload, X, Trash2, RotateCcw, Star, StarOff, Pin, PinOff,
+} from 'lucide-react'
+import {
+  deleteDocument, deleteNote, deleteShelf, getDocuments, getNotes, getShelves, hashFile,
+  loadDocumentBlob, putDocument, putNote, putShelf, replaceDocumentCover,
+} from './lib/storage'
+import type { DocumentRecord, NoteRecord, ShelfRecord } from './lib/storage'
+import { createCourseDocumentCover, createDocumentCover } from './lib/covers'
+import './App.css'
+import './Reader.css'
+import './ResponsiveFixes.css'
+import './ReferenceRefresh.css'
+import './LibraryRefresh.css'
+import './WeReadAlign.css'
+import { ShelfNavIcon } from './ShelfNavIcon'
+import { PdfReader } from './PdfReader'
+import { FormatReader } from './FormatReader'
+import { ProfilePage } from './ProfilePage'
+import { Community } from './Community'
+
+type Page = 'home' | 'shelf' | 'documents' | 'courses' | 'notes' | 'settings' | 'discover' | 'import' | 'trash'
+type ViewMode = 'cover' | 'grid' | 'list'
+
+const navItems: { id: Page; label: string; icon: typeof Home }[] = [
+  { id: 'home', label: '资料', icon: BookOpen },
+  { id: 'shelf', label: '分类', icon: Library },
+  { id: 'documents', label: '资料库', icon: Archive },
+  { id: 'notes', label: '我的笔记', icon: NotebookPen },
+  { id: 'discover', label: '别哭', icon: Compass },
+]
+
+const coverColors = ['cover-blue', 'cover-green', 'cover-rose', 'cover-ink', 'cover-lilac', 'cover-mint']
+const refreshedCourseCovers = new Set<string>()
+
+function courseCoverMeta(name: string, course: string) {
+  let title = name.replace(/\.[^.]+$/, '').replace(/^\s*课件\s*[-_：:]?\s*/i, '').trim()
+  if (course && title.startsWith(course)) title = title.slice(course.length).replace(/^\s*[-_：:]\s*/, '').trim()
+  title = title.replace(/[_\s-]*\d{15,}\s*$/, '').replace(/[_\s-]+$/, '').trim()
+  const chapter = title.match(/第\s*[0-9一二三四五六七八九十百]+\s*[章节讲]/)?.[0]?.replace(/\s+/g, '') ?? ''
+  title = title.replace(/第\s*[0-9一二三四五六七八九十百]+\s*[章节讲]/, '').replace(/^\s*[-_：:、.]\s*/, '').trim()
+  return { title: title || '课程课件', chapter }
+}
+
+function formatSize(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+function formatDate(timestamp: number | null) {
+  if (!timestamp) return '尚未阅读'
+  return new Intl.DateTimeFormat('zh-CN', { month: 'short', day: 'numeric' }).format(timestamp)
+}
+
+function App() {
+  const [page, updatePage] = useState<Page>('documents')
+  const pageHistory = useRef<Page[]>([])
+  const currentPage = useRef<Page>('home')
+  const setPage = (next: Page) => { if (next !== currentPage.current) { pageHistory.current.push(currentPage.current); currentPage.current = next; updatePage(next) } }
+  const [documents, setDocuments] = useState<DocumentRecord[]>([])
+  const [shelves, setShelves] = useState<ShelfRecord[]>([])
+  const [notes, setNotes] = useState<NoteRecord[]>([])
+  const [search, setSearch] = useState('')
+  const [selectedShelf, setSelectedShelf] = useState<string | null>(null)
+  const [viewMode, setViewMode] = useState<ViewMode>('cover')
+  const [selectedDocument, setSelectedDocument] = useState<DocumentRecord | null>(null)
+  const [selectedNote, setSelectedNote] = useState<NoteRecord | null>(null)
+  const [modal, setModal] = useState<'shelf' | 'course' | 'note' | null>(null)
+  const [draftName, setDraftName] = useState('')
+  const [draftNoteTitle, setDraftNoteTitle] = useState('')
+  const [draftNoteContent, setDraftNoteContent] = useState('')
+  const [courseNames, setCourseNames] = useState<string[]>(() => {
+    try { return JSON.parse(localStorage.getItem('ziliaoku-courses') ?? '[]') as string[] } catch { return [] }
+  })
+  const [selectedCourse, setSelectedCourse] = useState('')
+  const [toast, setToast] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [importMenu, setImportMenu] = useState(false)
+  const importing = useRef(false)
+  const [importLabel, setImportLabel] = useState('')
+  const [trashTarget, setTrashTarget] = useState<DocumentRecord | null>(null)
+  const [tileMenu, setTileMenu] = useState<{ document: DocumentRecord; x: number; y: number } | null>(null)
+  const documentsRef = useRef<DocumentRecord[]>([])
+  documentsRef.current = documents
+  const selectedCourseRef = useRef('')
+  selectedCourseRef.current = selectedCourse
+  const reloadRef = useRef<() => Promise<void>>(async () => {})
+  const [mobileNav, setMobileNav] = useState(false)
+  const fileInput = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    const back = () => {
+      const event = new Event("library-back", { cancelable: true })
+      window.dispatchEvent(event)
+      if (event.defaultPrevented) return true
+      if (importMenu) { setImportMenu(false); return true }
+      if (modal) { setModal(null); return true }
+      if (selectedDocument) { setSelectedDocument(null); void reload(); return true }
+      const previous = pageHistory.current.pop()
+      if (previous) { currentPage.current = previous; updatePage(previous); return true }
+      if (page !== 'home') { currentPage.current = 'home'; updatePage('home'); return true }
+      return false
+    }
+    ;(window as unknown as { libraryBack: () => boolean }).libraryBack = back
+    return () => { delete (window as unknown as { libraryBack?: () => boolean }).libraryBack }
+  }, [page, modal, importMenu, selectedDocument])
+
+  const pickFiles = async () => {
+    const bridge = (window as unknown as { LibraryImport?: { pick: () => void } }).LibraryImport
+    if (bridge) { bridge.pick(); return }
+    if ('__TAURI_INTERNALS__' in window) {
+      try {
+        const [{ open }, { readFile }] = await Promise.all([
+          import('@tauri-apps/plugin-dialog'),
+          import('@tauri-apps/plugin-fs'),
+        ])
+        const selected = await open({ multiple: true, directory: false, filters: [{ name: '课件与资料', extensions: ['pdf', 'ppt', 'pptx', 'doc', 'docx', 'png', 'jpg', 'jpeg', 'txt', 'md'] }] })
+        const paths = selected ? (Array.isArray(selected) ? selected : [selected]) : []
+        if (!paths.length) return
+        const files = await Promise.all(paths.map(async filePath => {
+          const bytes = await readFile(filePath)
+          const name = filePath.split(/[\\/]/).pop() || '未命名资料'
+          const extension = name.split('.').pop()?.toLowerCase() || ''
+          const type = extension === 'pdf' ? 'application/pdf' : extension === 'png' ? 'image/png' : extension === 'jpg' || extension === 'jpeg' ? 'image/jpeg' : 'application/octet-stream'
+          return new File([bytes], name, { type })
+        }))
+        await importFiles(files)
+      } catch (error) {
+        setToast(`选择文件失败：${error instanceof Error ? error.message : String(error)}`)
+      }
+      return
+    }
+    fileInput.current?.click()
+  }
+  const sharedHandler = useRef<(files: File[]) => Promise<boolean>>(async () => false)
+  useEffect(() => {
+    const bridge = (window as unknown as { LibraryImport?: { pending: () => string; acknowledge: (id: string) => void } }).LibraryImport
+    if (!bridge) return
+    let running = false
+    const timer = window.setInterval(() => {
+      if (running || importing.current) return
+      running = true
+      void (async () => {
+        const files = JSON.parse(bridge.pending()) as { id: string; name: string; size: number; type: string; path: string; hash: string }[]
+        if (!files.length) return
+        importing.current = true
+        setBusy(true)
+        let added = 0
+        let duplicates = 0
+        const failures: string[] = []
+        try {
+          const existing = new Set(documentsRef.current.map(document => document.hash))
+          for (const file of files) {
+            setImportLabel(file.name)
+            try {
+              if (existing.has(file.hash)) { duplicates += 1; continue }
+              // 文件已在原生侧落盘并算好 SHA-256，这里只让 Rust 流式移入资料库并写元数据，JS 不碰字节
+              const id = crypto.randomUUID()
+              await invoke('import_cached_file', { id, sourcePath: file.path })
+              const extension = file.name.includes('.') ? file.name.split('.').pop()!.toLowerCase() : 'file'
+              await putDocument({
+                id, name: file.name, extension, size: file.size, hash: file.hash,
+                importedAt: Date.now(), lastReadAt: null, progress: 0, shelfIds: [],
+                course: selectedCourseRef.current, deletedAt: null, starredAt: null, pinnedAt: null, blob: new Blob(), cover: null,
+              })
+              existing.add(file.hash)
+              added += 1
+            } catch {
+              failures.push(file.name)
+            } finally {
+              bridge.acknowledge(file.id)
+            }
+          }
+        } finally {
+          importing.current = false
+          setBusy(false)
+          setImportLabel('')
+        }
+        await reloadRef.current()
+        setToast(failures.length ? `导入完成：成功 ${added} 份，失败 ${failures.length} 份（${failures.join('、')}）` : duplicates ? `已导入 ${added} 份资料，跳过 ${duplicates} 个重复文件` : `已导入 ${added} 份资料`)
+      })().catch(error => { importing.current = false; setBusy(false); setImportLabel(''); setToast(String(error)) }).finally(() => { running = false })
+    }, 800)
+    return () => clearInterval(timer)
+  }, [])
+
+  const reload = async () => {
+    const [nextDocuments, nextShelves, nextNotes] = await Promise.all([getDocuments(), getShelves(), getNotes()])
+    setDocuments(nextDocuments)
+    setShelves(nextShelves)
+    setNotes(nextNotes.sort((a, b) => b.updatedAt - a.updatedAt))
+  }
+  reloadRef.current = reload
+
+  useEffect(() => {
+    let mounted = true
+    Promise.all([getDocuments(), getShelves(), getNotes()]).then(([nextDocuments, nextShelves, nextNotes]) => {
+      if (!mounted) return
+      setDocuments(nextDocuments)
+      setShelves(nextShelves)
+      setNotes(nextNotes.sort((a, b) => b.updatedAt - a.updatedAt))
+    }).catch(() => { if (mounted) setToast('本地资料库暂时无法打开') })
+    return () => { mounted = false }
+  }, [])
+  useEffect(() => {
+    if (!toast) return
+    const timer = window.setTimeout(() => setToast(''), 2600)
+    return () => window.clearTimeout(timer)
+  }, [toast])
+
+  const liveDocuments = useMemo(() => documents.filter(document => !document.deletedAt), [documents])
+  const filteredDocuments = useMemo(() => {
+    const query = search.trim().toLocaleLowerCase()
+    return liveDocuments.filter(document => {
+      const matchesShelf = page !== 'shelf' || !selectedShelf || document.shelfIds.includes(selectedShelf)
+      const matchesQuery = !query || `${document.name} ${document.extension} ${document.course}`.toLocaleLowerCase().includes(query)
+      return matchesShelf && matchesQuery
+    }).sort((a, b) => b.importedAt - a.importedAt)
+  }, [liveDocuments, page, search, selectedShelf])
+
+  const importFiles = async (files: FileList | File[] | null, courseOverride?: string) => {
+    if (!files?.length || importing.current) return false
+    importing.current = true
+    setImportMenu(false)
+    setBusy(true)
+    let added = 0
+    let duplicates = 0
+    try {
+      const existingHashes = new Set((await getDocuments()).map(document => document.hash))
+      for (const file of Array.from(files)) {
+        const hash = await hashFile(file)
+        if (existingHashes.has(hash)) { duplicates += 1; continue }
+        const extension = file.name.includes('.') ? file.name.split('.').pop()!.toLowerCase() : 'file'
+        const course = courseOverride ?? selectedCourse
+        const record: DocumentRecord = {
+          id: crypto.randomUUID(), name: file.name, extension, size: file.size, hash,
+          importedAt: Date.now(), lastReadAt: null, progress: 0, shelfIds: [],
+          course, deletedAt: null, starredAt: null, pinnedAt: null, blob: file,
+          cover: course && extension === 'pdf' ? await createCourseDocumentCover(file) : await createDocumentCover(file),
+        }
+        await putDocument(record)
+        existingHashes.add(hash)
+        added += 1
+      }
+      if (courseOverride && !courseNames.includes(courseOverride)) {
+        const nextCourses = [...courseNames, courseOverride]
+        localStorage.setItem('ziliaoku-courses', JSON.stringify(nextCourses))
+        setCourseNames(nextCourses)
+      }
+      await reload()
+      if (!courseOverride) setPage('documents')
+      setToast(duplicates ? `已导入 ${added} 份资料，跳过 ${duplicates} 个重复文件` : `已导入 ${added} 份资料`)
+      return true
+    } catch (error) {
+      await reload().catch(() => undefined)
+      setToast(`导入失败：${error instanceof Error ? error.message : String(error)}`)
+      return false
+    } finally {
+      importing.current = false
+      setBusy(false)
+      if (fileInput.current) fileInput.current.value = ''
+    }
+  }
+
+  sharedHandler.current = files => importFiles(files)
+
+  const openDocument = async (document: DocumentRecord) => {
+    const blob = await loadDocumentBlob(document)
+    const updated = { ...document, lastReadAt: Date.now(), blob }
+    await putDocument(updated)
+    setSelectedDocument(updated)
+    await reload()
+  }
+
+  const createShelf = async () => {
+    const name = draftName.trim()
+    if (!name) return
+    await putShelf({ id: crypto.randomUUID(), name, createdAt: Date.now() })
+    setDraftName('')
+    setModal(null)
+    await reload()
+    setToast('书架已创建')
+  }
+
+  const addCourse = () => {
+    const name = draftName.trim()
+    if (!name || courseNames.includes(name)) return
+    const next = [...courseNames, name]
+    localStorage.setItem('ziliaoku-courses', JSON.stringify(next))
+    setCourseNames(next)
+    setDraftName('')
+    setModal(null)
+    setToast('课程已添加')
+  }
+
+  const saveNote = async () => {
+    const title = draftNoteTitle.trim() || '未命名笔记'
+    const record: NoteRecord = {
+      id: selectedNote?.id ?? crypto.randomUUID(), title, content: draftNoteContent,
+      updatedAt: Date.now(), documentId: selectedNote?.documentId ?? null,
+    }
+    await putNote(record)
+    setSelectedNote(null)
+    setDraftNoteTitle('')
+    setDraftNoteContent('')
+    setModal(null)
+    await reload()
+    setToast('笔记已保存')
+  }
+
+  const moveToTrash = async (document: DocumentRecord) => {
+    await putDocument({ ...document, deletedAt: Date.now() })
+    setSelectedDocument(null)
+    setTrashTarget(null)
+    await reload()
+    setToast('已移入最近删除，可在「我 → 最近删除」恢复')
+  }
+
+  const toggleDocumentFlag = async (document: DocumentRecord, flag: 'starredAt' | 'pinnedAt') => {
+    const value = document[flag] ? null : Date.now()
+    await putDocument({ ...document, [flag]: value })
+    await reload()
+    setToast(flag === 'starredAt' ? (value ? '已加星标' : '已取消星标') : (value ? '已置顶' : '已取消置顶'))
+  }
+
+  const restoreDocument = async (document: DocumentRecord) => {
+    await putDocument({ ...document, deletedAt: null })
+    await reload()
+    setToast('资料已恢复')
+  }
+
+  const purgeDocument = async (document: DocumentRecord) => {
+    await deleteDocument(document)
+    await reload()
+    setToast('已彻底删除')
+  }
+
+  const toggleDocumentShelf = async (shelfId: string) => {
+    if (!selectedDocument) return
+    const shelfIds = selectedDocument.shelfIds.includes(shelfId)
+      ? selectedDocument.shelfIds.filter(id => id !== shelfId)
+      : [...selectedDocument.shelfIds, shelfId]
+    const updated = { ...selectedDocument, shelfIds }
+    await putDocument(updated)
+    setSelectedDocument(updated)
+    await reload()
+  }
+
+  const exportNote = (note: NoteRecord) => {
+    const blob = new Blob([`# ${note.title}\n\n${note.content}`], { type: 'text/markdown;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `${note.title}.md`
+    link.click()
+    URL.revokeObjectURL(url)
+  }
+
+  const pageTitle = page === 'home' ? '资料' : page === 'shelf' ? '分类' : page === 'documents' ? '资料库' : page === 'courses' ? '课程中心' : page === 'notes' ? '笔记' : page === 'discover' ? '别哭' : page === 'trash' ? '最近删除' : page === 'import' ? '导入' : '我'
+
+  if (selectedDocument) {
+    const url = URL.createObjectURL(selectedDocument.blob)
+    return <Reader document={selectedDocument} shelves={shelves} url={url} onClose={() => { setSelectedDocument(null); void reload() }} onTrash={() => void moveToTrash(selectedDocument)} onToggleShelf={shelfId => void toggleDocumentShelf(shelfId)} onNewNote={() => {
+      setSelectedNote({ id: '', title: `关于${selectedDocument.name}`, content: '', updatedAt: Date.now(), documentId: selectedDocument.id })
+      setDraftNoteTitle(`关于${selectedDocument.name}`)
+      setDraftNoteContent('')
+      setModal('note')
+      setSelectedDocument(null)
+    }} />
+  }
+
+  return (
+    <div className={`app-shell page-${page}`} onDragOver={event => { event.preventDefault() }} onDrop={event => { event.preventDefault(); void importFiles(event.dataTransfer.files) }}>
+      <aside className={`sidebar ${mobileNav ? 'sidebar-open' : ''}`}>
+        <div className="brand-row"><img src="/app-icon.png" alt="" className="brand-icon" /><span>资料哭</span><button className="icon-button mobile-close" aria-label="关闭导航" onClick={() => setMobileNav(false)}><X size={18} /></button></div>
+        <button className="workspace-switch"><span className="workspace-avatar">知</span><span className="workspace-label"><b>个人资料库</b><small>本地工作区</small></span><ChevronDown size={15} /></button>
+        <div className="nav-caption">工作空间</div>
+        <nav className="primary-nav">{navItems.map(item => {
+          const Icon = item.icon
+          return <button key={item.id} className={`nav-item ${page === item.id ? 'active' : ''}`} onClick={() => { setPage(item.id); setMobileNav(false) }}><Icon size={18} strokeWidth={1.8} /><span>{item.label}</span>{item.id === 'documents' && liveDocuments.length > 0 && <small>{liveDocuments.length}</small>}</button>
+        })}</nav>
+        <div className="nav-caption shelf-caption"><span>我的书架</span><button className="tiny-button" aria-label="新建书架" onClick={() => { setDraftName(''); setModal('shelf') }}><Plus size={15} /></button></div>
+        <nav className="shelf-nav">{shelves.map((shelf, index) => <button key={shelf.id} className={`nav-item ${selectedShelf === shelf.id && page === 'shelf' ? 'active' : ''}`} onClick={() => { setSelectedShelf(shelf.id); setPage('shelf'); setMobileNav(false) }}><span className={`shelf-dot shelf-dot-${index % 5}`} /><span>{shelf.name}</span></button>)}{shelves.length === 0 && <div className="sidebar-empty">创建书架整理资料</div>}</nav>
+        <div className="sidebar-spacer" />
+        <button className={`nav-item settings-link ${page === 'settings' ? 'active' : ''}`} onClick={() => setPage('settings')}><Settings2 size={18} /><span>设置</span></button>
+      </aside>
+      {mobileNav && <button className="scrim" aria-label="关闭导航" onClick={() => setMobileNav(false)} />}
+      <main className="main-area">
+        <header className="topbar"><button className="icon-button mobile-menu" aria-label="打开导航" onClick={() => setMobileNav(true)}><Menu size={19} /></button><div className="breadcrumbs"><span>资料哭</span><ChevronRight size={14} /><b>{pageTitle}</b></div><div className="topbar-actions"><label className="search-box"><Search size={16} /><input value={search} onChange={event => setSearch(event.target.value)} placeholder="搜索资料、课程或笔记" /><kbd>⌘ K</kbd></label><button className="button button-primary top-import" onClick={() => setImportMenu(true)} disabled={busy}><Plus size={16} />{busy ? '正在导入' : '导入资料'}</button><button className="icon-button" aria-label="新建笔记" title="新建笔记" onClick={() => { setSelectedNote(null); setDraftNoteTitle(''); setDraftNoteContent(''); setModal('note') }}><FilePlus2 size={18} /></button></div></header>
+        <input ref={fileInput} className="visually-hidden" type="file" multiple onChange={event => void importFiles(event.target.files)} />
+        <div className="page-content">
+          {page === 'home' && <HomePage documents={filteredDocuments} shelves={shelves} search={search} onSearch={setSearch} onImport={() => setImportMenu(true)} onOpen={document => void openDocument(document)} onToggleStar={document => void toggleDocumentFlag(document, 'starredAt')} onLongPress={(document, x, y) => setTileMenu({ document, x, y })} onNavigate={setPage} />}
+          {page === 'shelf' && <section><PageHeading title={selectedShelf ? shelves.find(shelf => shelf.id === selectedShelf)?.name ?? '我的书架' : '我的书架'} subtitle="按主题整理你的阅读资料" actions={<button className="button button-secondary" onClick={() => { setDraftName(''); setModal('shelf') }}><Plus size={16} />新建书架</button>} /><div className="shelf-grid">{shelves.map((shelf, index) => <button key={shelf.id} className={`shelf-card ${selectedShelf === shelf.id ? 'selected' : ''}`} onClick={() => setSelectedShelf(selectedShelf === shelf.id ? null : shelf.id)}><div className={`shelf-cover shelf-art-${index % 6}`}><span>{shelf.name.slice(0, 1)}</span><div className="shelf-books"><i /><i /><i /></div></div><b>{shelf.name}</b><small>{liveDocuments.filter(document => document.shelfIds.includes(shelf.id)).length} 份资料</small><button className="shelf-remove" aria-label={`删除${shelf.name}`} onClick={event => { event.stopPropagation(); void deleteShelf(shelf.id).then(reload); if (selectedShelf === shelf.id) setSelectedShelf(null) }}><MoreHorizontal size={17} /></button></button>)}</div>{selectedShelf && <div className="shelf-filter-label"><span>书架内资料</span><button onClick={() => setSelectedShelf(null)}>清除筛选 <X size={14} /></button></div>}<DocumentCollection documents={filteredDocuments} mode={viewMode} onMode={setViewMode} onOpen={document => void openDocument(document)} onToggleStar={document => void toggleDocumentFlag(document, 'starredAt')} onLongPress={(document, x, y) => setTileMenu({ document, x, y })} emptyTitle={selectedShelf ? '这个书架还是空的' : '书架中还没有资料'} emptyAction={() => pickFiles()} /></section>}
+          {page === 'documents' && <DocumentsShelf documents={filteredDocuments} mode={viewMode} onMode={setViewMode} onOpen={document => void openDocument(document)} onToggleStar={document => void toggleDocumentFlag(document, 'starredAt')} onLongPress={(document, x, y) => setTileMenu({ document, x, y })} search={search} onImport={() => pickFiles()} />}
+          {page === 'import' && <ImportPage busy={busy} onBack={() => setPage('home')} onLocalImport={() => pickFiles()} onRainImport={() => setPage('courses')} />}
+          {page === 'courses' && <CoursesPage courses={courseNames} documents={liveDocuments} onBack={() => setPage('import')} onCreate={() => { setDraftName(''); setModal('course') }} onSelect={setSelectedCourse} selectedCourse={selectedCourse} onImport={() => pickFiles()} onOpen={document => void openDocument(document)} onRainImport={async (file, course) => { if (!await importFiles([file], course)) throw new Error("保存失败") }} />}
+          {page === 'notes' && <NotesPage notes={notes} documents={liveDocuments} onCreate={() => { setSelectedNote(null); setDraftNoteTitle(''); setDraftNoteContent(''); setModal('note') }} onEdit={note => { setSelectedNote(note); setDraftNoteTitle(note.title); setDraftNoteContent(note.content); setModal('note') }} onDelete={note => void deleteNote(note.id).then(reload)} onExport={exportNote} />}
+          {page === 'discover' && <Community />}
+          {page === 'trash' && <TrashPage documents={documents.filter(document => document.deletedAt)} onRestore={document => void restoreDocument(document)} onPurge={document => void purgeDocument(document)} onBack={() => setPage('settings')} />}
+          {page === 'settings' && <ProfilePage documents={liveDocuments} noteCount={notes.length} shelfCount={shelves.length} trashCount={documents.filter(document => document.deletedAt).length} onNavigate={setPage} onOpen={document => void openDocument(document)} />}
+        </div>
+      </main>
+      {importMenu && <div className="import-menu-backdrop" onClick={event => { if (event.target === event.currentTarget) setImportMenu(false) }}><div className="import-menu" role="dialog" aria-modal="true"><div className="import-menu-title"><b>导入资料</b><button className="icon-button" aria-label="关闭导入" onClick={() => setImportMenu(false)}><X size={20} /></button></div><button className="import-menu-option" disabled={busy} onClick={() => pickFiles()}><Upload size={21} /><span><b>本地上传</b><small>选择文件，也可直接拖拽到窗口</small></span><ChevronRight size={18} /></button><button className="import-menu-option desktop-only" onClick={() => { setImportMenu(false); setPage('courses') }}><QrCode size={21} /><span><b>长江雨课堂</b><small>扫码选择课件</small></span><ChevronRight size={18} /></button></div></div>}
+      {trashTarget && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setTrashTarget(null) }}><div className="modal confirm-modal" role="dialog" aria-modal="true"><div className="modal-heading"><div><h2>移入最近删除？</h2><p>《{trashTarget.name}》会从书架移除，可在「我 → 最近删除」里恢复。</p></div><button className="icon-button" aria-label="取消" onClick={() => setTrashTarget(null)}><X size={18} /></button></div><div className="confirm-actions"><button className="button button-secondary" onClick={() => setTrashTarget(null)}>取消</button><button className="button button-danger" onClick={() => void moveToTrash(trashTarget)}><Trash2 size={15} />移入删除</button></div></div></div>}
+      {busy && importLabel && <div className="import-progress-toast" role="status"><LoaderCircle size={17} className="import-spinner" /><span>正在导入<b>{importLabel}</b></span></div>}
+      {tileMenu && <><button className="context-scrim" aria-label="关闭菜单" onClick={() => setTileMenu(null)} onContextMenu={event => { event.preventDefault(); setTileMenu(null) }} /><div className="context-menu" style={{ left: Math.max(10, Math.min(tileMenu.x - 55, window.innerWidth - 160)), top: Math.max(10, Math.min(tileMenu.y - 20, window.innerHeight - 230)) }}>
+        <button onClick={() => { const doc = tileMenu.document; setTileMenu(null); void openDocument(doc) }}><BookOpen size={16} />打开</button>
+        <button onClick={() => { const doc = tileMenu.document; setTileMenu(null); void toggleDocumentFlag(doc, 'starredAt') }}>{tileMenu.document.starredAt ? <><StarOff size={16} />取消收藏</> : <><Star size={16} />收藏</>}</button>
+        <button onClick={() => { const doc = tileMenu.document; setTileMenu(null); void toggleDocumentFlag(doc, 'pinnedAt') }}>{tileMenu.document.pinnedAt ? <><PinOff size={16} />取消置顶</> : <><Pin size={16} />置顶</>}</button>
+        <button className="danger" onClick={() => { const doc = tileMenu.document; setTileMenu(null); setTrashTarget(doc) }}><Trash2 size={16} />删除</button>
+      </div></>}
+      {modal && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setModal(null) }}><div className={`modal ${modal === 'note' ? 'note-modal' : ''}`} role="dialog" aria-modal="true">
+        <div className="modal-heading"><div><h2>{modal === 'shelf' ? '新建书架' : modal === 'course' ? '添加课程' : selectedNote?.id ? '编辑笔记' : '新建笔记'}</h2><p>{modal === 'shelf' ? '为一组资料建立一个新书架。' : modal === 'course' ? '课程名称会用于整理导入的课件。' : '笔记内容只保存在本机。'}</p></div><button className="icon-button" aria-label="关闭" onClick={() => setModal(null)}><X size={18} /></button></div>
+        {modal === 'note' ? <><input className="note-title-input" autoFocus value={draftNoteTitle} onChange={event => setDraftNoteTitle(event.target.value)} placeholder="笔记标题" /><textarea className="note-content-input" value={draftNoteContent} onChange={event => setDraftNoteContent(event.target.value)} placeholder="记录想法、摘录和待办…" /><div className="modal-footer"><span>Markdown · 自动保存在本机</span><button className="button button-primary" onClick={() => void saveNote()}><Check size={16} />保存笔记</button></div></> : <><label className="field-label">名称<input autoFocus value={draftName} onChange={event => setDraftName(event.target.value)} onKeyDown={event => event.key === 'Enter' && (modal === 'shelf' ? void createShelf() : addCourse())} placeholder={modal === 'shelf' ? '例如：阅读清单' : '例如：现代文学导论'} /></label><div className="modal-footer"><button className="button button-secondary" onClick={() => setModal(null)}>取消</button><button className="button button-primary" onClick={() => modal === 'shelf' ? void createShelf() : addCourse()}><Plus size={16} />{modal === 'shelf' ? '创建书架' : '添加课程'}</button></div></>}
+      </div></div>}
+      {toast && <div className="toast"><Check size={16} />{toast}</div>}
+      <nav className="mobile-tabbar"><button className={page === 'home' ? 'active' : ''} onClick={() => setPage('home')}><ShelfNavIcon kind="book" /><span>资料</span></button><button className={['documents', 'shelf', 'courses', 'import'].includes(page) ? 'active' : ''} onClick={() => setPage('documents')}><ShelfNavIcon kind="stack" /><span>库</span></button><button className={page === 'discover' ? 'active' : ''} onClick={() => setPage('discover')}><ShelfNavIcon kind="planet" /><span>别哭</span></button><button className={['settings', 'notes', 'trash'].includes(page) ? 'active' : ''} onClick={() => setPage('settings')}><ShelfNavIcon kind="person" /><span>我</span></button></nav>
+    </div>
+  )
+}
+
+function PageHeading({ title, subtitle, actions }: { title: string; subtitle: string; actions?: ReactNode }) {
+  return <div className="page-heading"><div><h1>{title}</h1><p>{subtitle}</p></div>{actions}</div>
+}
+
+function HomePage({ documents, shelves, search, onSearch, onImport, onOpen, onToggleStar, onLongPress, onNavigate }: {
+  documents: DocumentRecord[]; shelves: ShelfRecord[]; search: string; onSearch: (value: string) => void; onImport: () => void; onOpen: (document: DocumentRecord) => void; onToggleStar: (document: DocumentRecord) => void; onLongPress: (document: DocumentRecord, x: number, y: number) => void; onNavigate: (page: Page) => void
+}) {
+  const [sort, setSort] = useState<'default' | 'progress' | 'name' | 'category'>('default')
+  const [activeShelf, setActiveShelf] = useState<string | null>(null)
+  const visible = documents.filter(document => !activeShelf || document.shelfIds.includes(activeShelf)).sort((a, b) => {
+    if (sort === 'progress') return b.progress - a.progress || b.importedAt - a.importedAt
+    if (sort === 'name') return a.name.localeCompare(b.name, 'zh-CN')
+    if (sort === 'category') return (a.course || '个人资料').localeCompare(b.course || '个人资料', 'zh-CN') || a.name.localeCompare(b.name, 'zh-CN')
+    return (a.course || '个人资料').localeCompare(b.course || '个人资料', 'zh-CN') || (b.lastReadAt ?? b.importedAt) - (a.lastReadAt ?? a.importedAt)
+  })
+  const sortOptions: { id: typeof sort; label: string }[] = [
+    { id: 'default', label: '默认' }, { id: 'progress', label: '进度' }, { id: 'name', label: '书名' }, { id: 'category', label: '分类' },
+  ]
+  return <section className="home-page weread-home">
+    <div className="mobile-home-search"><Search size={21} /><input value={search} onChange={event => onSearch(event.target.value)} placeholder="搜索书名、作者或笔记" /><span /><button onClick={() => onSearch(search.trim())}>搜索</button></div>
+    <div className="home-shortcuts"><button onClick={() => onNavigate('shelf')}>分类 <ChevronRight size={16} /></button><button onClick={() => onNavigate('discover')}>榜单 <ChevronRight size={16} /></button><button onClick={() => onNavigate('shelf')}>书单 <ChevronRight size={16} /></button></div>
+    <div className="shelf-home-heading"><div><span className="eyebrow">资料哭 · 本地书架</span><h1>书架</h1><p>{documents.length} 份资料 · {shelves.length} 个分类</p></div><button className="icon-button shelf-add" aria-label="导入资料" title="导入资料" onClick={onImport}><Plus size={22} /></button></div>
+    <div className="book-sort-tabs" role="tablist" aria-label="书架排序">{sortOptions.map(option => <button key={option.id} className={sort === option.id ? 'active' : ''} role="tab" aria-selected={sort === option.id} onClick={() => setSort(option.id)}>{option.label}</button>)}</div>
+    {sort === 'category' && shelves.length > 0 && <div className="home-shelf-tabs"><button className={!activeShelf ? 'active' : ''} onClick={() => setActiveShelf(null)}>全部</button>{shelves.map(shelf => <button key={shelf.id} className={activeShelf === shelf.id ? 'active' : ''} onClick={() => setActiveShelf(activeShelf === shelf.id ? null : shelf.id)}>{shelf.name}</button>)}</div>}
+    {visible.length > 0 ? <div className="weread-book-grid">{visible.map((document, index) => <DocumentTile key={document.id} document={document} index={index} onOpen={onOpen} onToggleStar={onToggleStar} onLongPress={onLongPress} />)}<button className="book-add-tile" onClick={onImport} aria-label="添加资料"><Plus size={42} strokeWidth={1.2} /></button></div> : <div className="weread-empty"><BookOpen size={34} strokeWidth={1.3} /><b>{search ? '没有找到匹配的资料' : '书架还是空的'}</b><span>{search ? '试试其他关键词' : '导入电子书、讲义或图片，让它们出现在你的书架里。'}</span><button onClick={onImport}><Plus size={17} />添加资料</button></div>}
+  </section>
+}
+
+function ImportPage({ busy, onBack, onLocalImport, onRainImport }: { busy: boolean; onBack: () => void; onLocalImport: () => void; onRainImport: () => void }) {
+  return <section className="import-page"><button className="back-link" onClick={onBack}><ChevronLeft size={17} />返回书架</button><PageHeading title="导入资料" subtitle="添加到本机书架" /><div className="import-options"><button className="import-option" onClick={onLocalImport} disabled={busy}><span className="import-option-icon blue"><Upload size={22} /></span><span><b>从设备选择</b><small>{busy ? '正在导入…' : 'PDF、Office、图片和其他文件'}</small></span><ChevronRight size={19} /></button><button className="import-option desktop-only" onClick={onRainImport}><span className="import-option-icon cyan"><GraduationCap size={22} /></span><span><b>长江雨课堂</b><small>扫码授权，自动筛选近期有课件的课程</small></span><ChevronRight size={19} /></button></div></section>
+}
+
+function flagOrder(document: DocumentRecord) { return document.pinnedAt ? 2 : document.starredAt ? 1 : 0 }
+
+function DocumentsShelf({ documents, mode, onMode, onOpen, onToggleStar, onLongPress, search, onImport }: { documents: DocumentRecord[]; mode: ViewMode; onMode: (mode: ViewMode) => void; onOpen: (document: DocumentRecord) => void; onToggleStar: (document: DocumentRecord) => void; onLongPress: (document: DocumentRecord, x: number, y: number) => void; search: string; onImport: () => void }) {
+  const [activeCourse, setActiveCourse] = useState('全部')
+  const courses = useMemo(() => [...new Set(documents.map(document => document.course).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh-CN')), [documents])
+  useEffect(() => { if (activeCourse !== '全部' && !courses.includes(activeCourse)) setActiveCourse('全部') }, [activeCourse, courses])
+  const visible = useMemo(() => [...documents].sort((a, b) => {
+    const flag = flagOrder(b) - flagOrder(a)
+    return flag || (a.course || '个人资料').localeCompare(b.course || '个人资料', 'zh-CN') || (b.lastReadAt ?? b.importedAt) - (a.lastReadAt ?? a.importedAt)
+  }).filter(document => activeCourse === '全部' || document.course === activeCourse), [documents, activeCourse])
+  return <section className="documents-shelf reference-library">
+    <div className="reference-library-heading"><div><span className="eyebrow">我的学习空间</span><h1>资料库</h1></div><span className="reference-library-count">{documents.length} 份资料</span></div>
+    <div className="reference-category-tabs" role="tablist" aria-label="课程分类"><button className={activeCourse === '全部' ? 'active' : ''} role="tab" aria-selected={activeCourse === '全部'} onClick={() => setActiveCourse('全部')}>全部</button>{courses.map(course => <button key={course} className={activeCourse === course ? 'active' : ''} role="tab" aria-selected={activeCourse === course} onClick={() => setActiveCourse(course)}>{course}</button>)}</div>
+    <div className="reference-library-tools"><span>{activeCourse === '全部' ? '全部课程' : activeCourse}</span><div className="view-switch"><button title="封面视图" aria-label="封面视图" className={mode === 'cover' ? 'active' : ''} onClick={() => onMode('cover')}><BookOpen size={16} /></button><button title="网格视图" aria-label="网格视图" className={mode === 'grid' ? 'active' : ''} onClick={() => onMode('grid')}><Grid2X2 size={16} /></button><button title="列表视图" aria-label="列表视图" className={mode === 'list' ? 'active' : ''} onClick={() => onMode('list')}><List size={16} /></button></div></div>
+    {visible.length ? <div className={`document-grid mode-${mode} reference-book-grid`}>{visible.map((document, index) => <DocumentTile key={document.id} document={document} index={index} onOpen={onOpen} onToggleStar={onToggleStar} onLongPress={onLongPress} />)}<button className="reference-add-book" onClick={onImport} aria-label="添加资料"><Plus size={30} strokeWidth={1.3} /><span>添加资料</span></button></div> : <EmptyState title={search ? '没有匹配的资料' : activeCourse === '全部' ? '资料库还是空的' : '这个课程还没有课件'} action={onImport} />}
+  </section>
+}
+
+function DocumentCollection({ documents, mode, onMode, onOpen, onToggleStar, onLongPress, emptyTitle, emptyAction }: { documents: DocumentRecord[]; mode: ViewMode; onMode: (mode: ViewMode) => void; onOpen: (document: DocumentRecord) => void; onToggleStar: (document: DocumentRecord) => void; onLongPress: (document: DocumentRecord, x: number, y: number) => void; emptyTitle: string; emptyAction: () => void }) {  return <div className="document-collection"><div className="collection-toolbar"><span>{documents.length ? `${documents.length} 份资料` : '资料列表'}</span><div className="view-switch"><button title="封面视图" aria-label="封面视图" className={mode === 'cover' ? 'active' : ''} onClick={() => onMode('cover')}><BookOpen size={16} /></button><button title="网格视图" aria-label="网格视图" className={mode === 'grid' ? 'active' : ''} onClick={() => onMode('grid')}><Grid2X2 size={16} /></button><button title="列表视图" aria-label="列表视图" className={mode === 'list' ? 'active' : ''} onClick={() => onMode('list')}><List size={16} /></button></div></div>{documents.length ? <div className={`document-grid mode-${mode}`}>{documents.map((document, index) => <DocumentTile key={document.id} document={document} index={index} onOpen={onOpen} onToggleStar={onToggleStar} onLongPress={onLongPress} />)}</div> : <EmptyState title={emptyTitle} action={emptyAction} />}</div>
+}
+
+function DocumentTile({ document, index, onOpen, onToggleStar, onLongPress }: { document: DocumentRecord; index: number; onOpen: (document: DocumentRecord) => void; onToggleStar?: (document: DocumentRecord) => void; onLongPress?: (document: DocumentRecord, x: number, y: number) => void }) {
+  const [coverUrl, setCoverUrl] = useState(() => document.cover ? URL.createObjectURL(document.cover) : '')
+  const coursePdf = Boolean(document.course) && document.extension.toLowerCase() === 'pdf'
+  const courseMeta = courseCoverMeta(document.name, document.course)
+  const pressTimer = useRef(0)
+  const pressStart = useRef({ x: 0, y: 0 })
+  const startPress = (x: number, y: number) => {
+    if (!onLongPress) return
+    pressStart.current = { x, y }
+    window.clearTimeout(pressTimer.current)
+    pressTimer.current = window.setTimeout(() => {
+      ;(navigator as unknown as { vibrate?: (ms: number) => void }).vibrate?.(12)
+      onLongPress(document, x, y)
+    }, 480)
+  }
+  const cancelPress = (x: number, y: number) => {
+    if (Math.abs(x - pressStart.current.x) > 12 || Math.abs(y - pressStart.current.y) > 12) window.clearTimeout(pressTimer.current)
+  }
+  useEffect(() => () => { window.clearTimeout(pressTimer.current) }, [])
+  const colorClass = coverColors[index % coverColors.length]
+  const icon = ['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(document.extension) ? <FileImage /> : <FileText />
+  useEffect(() => () => { if (coverUrl) URL.revokeObjectURL(coverUrl) }, [coverUrl])
+  useEffect(() => {
+    if (!coursePdf || refreshedCourseCovers.has(document.id)) return
+    let cancelled = false
+    const currentUrl = coverUrl
+    void (async () => {
+      let needsRefresh = !document.cover
+      if (document.cover) {
+        try {
+          const bitmap = await createImageBitmap(document.cover)
+          needsRefresh = bitmap.width < bitmap.height
+          bitmap.close()
+        } catch { needsRefresh = true }
+      }
+      if (!needsRefresh) {
+        refreshedCourseCovers.add(document.id)
+        return
+      }
+      if (cancelled) return
+      const source = await loadDocumentBlob(document)
+      const cover = await createCourseDocumentCover(source)
+      if (!cover || cancelled) return
+      await replaceDocumentCover(document, cover)
+      refreshedCourseCovers.add(document.id)
+      if (cancelled) return
+      const nextUrl = URL.createObjectURL(cover)
+      setCoverUrl(nextUrl)
+      if (currentUrl) URL.revokeObjectURL(currentUrl)
+    })().catch(() => undefined)
+    return () => { cancelled = true }
+  }, [coursePdf, document.id])
+  return <div className={`document-tile-wrap${coursePdf ? ' course-pdf-tile' : ''}`}><button className="document-tile" onClick={() => onOpen(document)}
+    onPointerDown={event => startPress(event.clientX, event.clientY)}
+    onPointerMove={event => cancelPress(event.clientX, event.clientY)}
+    onPointerUp={() => window.clearTimeout(pressTimer.current)}
+    onPointerCancel={() => window.clearTimeout(pressTimer.current)}
+    onContextMenu={event => { event.preventDefault(); onLongPress?.(document, event.clientX, event.clientY) }}
+    onDragStart={event => event.preventDefault()}><div className={`document-cover ${colorClass} ${coverUrl ? 'has-real-cover' : ''}`}>{document.pinnedAt && <span className="tile-flag tile-flag-pin">置顶</span>}{coverUrl ? <><img className="real-document-cover" src={coverUrl} alt="" />{coursePdf && <div className="course-cover-title"><span>{courseMeta.chapter || '课件'}</span><strong>{courseMeta.title}</strong></div>}</> : <><div className="cover-topline"><span>{document.extension.toUpperCase()}</span><span><MoreHorizontal size={16} /></span></div><div className="cover-decoration">{icon}</div><div className="cover-title">{document.name.replace(/\.[^.]+$/, '').slice(0, 30)}</div><div className="cover-footer"><span>{document.course || '个人资料'}</span><span className="cover-rule" /></div></>}{document.progress > 0 && <div className="reading-progress"><i style={{ width: `${document.progress}%` }} /></div>}</div><div className="document-info"><b title={document.name}>{coursePdf ? courseMeta.title : document.name.replace(/\.[^.]+$/, '')}</b><span>{coursePdf ? `${courseMeta.chapter || '课件'} · ${document.course}` : document.course || formatDate(document.lastReadAt ?? document.importedAt)}</span></div></button>{onToggleStar && <button type="button" className={`document-star${document.starredAt ? ' is-starred' : ''}`} aria-label={document.starredAt ? `取消收藏${document.name}` : `收藏${document.name}`} aria-pressed={Boolean(document.starredAt)} title={document.starredAt ? '取消收藏' : '收藏'} onClick={event => { event.stopPropagation(); onToggleStar(document) }}><Star size={15} fill={document.starredAt ? 'currentColor' : 'none'} /></button>}</div>
+}
+
+function TrashPage({ documents, onRestore, onPurge, onBack }: { documents: DocumentRecord[]; onRestore: (document: DocumentRecord) => void; onPurge: (document: DocumentRecord) => void; onBack: () => void }) {
+  return <section className="trash-page">
+    <button className="back-link" onClick={onBack}><ChevronLeft size={17} />返回</button>
+    <PageHeading title="最近删除" subtitle={documents.length ? `${documents.length} 份资料，可恢复或彻底删除` : '删除的资料会保留在这里'} />
+    {documents.length ? <div className="trash-list">{documents.map(document => <div className="trash-row" key={document.id}>
+      <span className="file-type-icon">{document.extension.toUpperCase().slice(0, 4)}</span>
+      <span className="trash-info"><b>{document.name}</b><small>{formatSize(document.size)} · 删除于 {formatDate(document.deletedAt)}</small></span>
+      <button className="button button-secondary" onClick={() => onRestore(document)}><RotateCcw size={15} />恢复</button>
+      <button className="button button-danger" onClick={() => onPurge(document)}><Trash2 size={15} />彻底删除</button>
+    </div>)}</div> : <div className="empty-state"><span className="empty-icon"><Trash2 size={23} /></span><b>最近删除是空的</b><p>在资料上点删除，文件会先移到这里，可随时恢复。</p><button className="button button-secondary" onClick={onBack}><ChevronLeft size={15} />返回</button></div>}
+  </section>
+}
+
+function EmptyState({ title, action }: { title: string; action: () => void }) {
+  return <div className="empty-state"><span className="empty-icon"><Folder size={23} /></span><b>{title}</b><p>导入本地文件后，它们会出现在这里。</p><button className="button button-secondary" onClick={action}><Upload size={15} />导入资料</button></div>
+}
+
+export function CoursesPage({ courses, documents, onBack, onCreate, onSelect, selectedCourse, onImport, onOpen, onRainImport }: { courses: string[]; documents: DocumentRecord[]; onBack: () => void; onCreate: () => void; onSelect: (course: string) => void; selectedCourse: string; onImport: () => void; onOpen: (document: DocumentRecord) => void; onRainImport: (file: File, course: string) => Promise<void> }) {
+  const [supported, setSupported] = useState<boolean | null>(null)
+  const [connectionState, setConnectionState] = useState('checking')
+  const [profileName, setProfileName] = useState('')
+  const [rainCourses, setRainCourses] = useState<{ classroom_id: string; course_name: string; classroom_name: string; semester_label?: string; teacher_name?: string; presentation_count?: number; courseware_count?: number; resolution_pending?: boolean }[]>([])
+  const [selectedClassroom, setSelectedClassroom] = useState('')
+  const [lessons, setLessons] = useState<{ lesson_id: string; lesson_name: string; presentation_ids: string[]; classroom: { course_name: string; classroom_name: string } }[]>([])
+  const [busyItem, setBusyItem] = useState('')
+  const [selectedPpts, setSelectedPpts] = useState<string[]>([])
+  const [pptStates, setPptStates] = useState<Record<string, string>>({})
+  const [batchRunning, setBatchRunning] = useState(false)
+  const batchLock = useRef(false)
+  const [batchSummary, setBatchSummary] = useState('')
+  const [plan, setPlan] = useState<Record<string, { page_count: number; duplicate_of?: string; reason?: string }>>({})
+  const [checkingVersions, setCheckingVersions] = useState(false)
+  const courseRequest = useRef(0)
+  const [loadingCourses, setLoadingCourses] = useState(false)
+  const [loadSeconds, setLoadSeconds] = useState(0)
+  const [connectorError, setConnectorError] = useState('')
+  const api = 'http://127.0.0.1:39742'
+  const courseDocs = documents.filter(document => document.course)
+
+  const loadRainCourses = async (refresh = false) => {
+    setLoadingCourses(true)
+    setConnectorError('')
+    const startedAt = Date.now()
+    const timer = window.setInterval(() => setLoadSeconds(Math.floor((Date.now() - startedAt) / 1000)), 500)
+    try {
+      const response = await fetch(`${api}/courses${refresh ? '?refresh=1' : ''}`)
+      const result = await response.json() as { courses?: typeof rainCourses; errors?: { course: string; error: string }[]; error?: string; state?: string }
+      if (response.status === 401 || result.state === 'disconnected') {
+        setConnectionState('disconnected')
+        setProfileName('')
+        setRainCourses([])
+        setSelectedClassroom('')
+        setLessons([])
+        setConnectorError(result.error || '雨课堂登录已失效，请重新扫码登录')
+      } else if (result.error) setConnectorError(result.error)
+      else {
+        setRainCourses(result.courses ?? [])
+        setConnectorError(result.errors?.[0]?.error ?? '')
+      }
+    } catch { setConnectorError('读取课程课件失败，请检查网络后重试。') }
+    finally { window.clearInterval(timer); setLoadSeconds(Math.floor((Date.now() - startedAt) / 1000)); setLoadingCourses(false) }
+  }
+
+  useEffect(() => { void invoke<boolean>('rain_import_supported').then(setSupported).catch(() => setSupported(false)) }, [])
+  useEffect(() => {
+    if (!supported) return
+    let live = true
+    let didLoadCourses = false
+    const updateStatus = async () => {
+      try {
+        const response = await fetch(`${api}/status`)
+        const data = await response.json() as { state: string; name?: string; message?: string }
+        if (!live) return
+        setConnectionState(data.state)
+        if (data.name) setProfileName(data.name)
+        if (data.message) setConnectorError(data.message)
+        if (data.state === 'connected' && !didLoadCourses) {
+          didLoadCourses = true
+          await loadRainCourses()
+        }
+      } catch {
+        if (live) setConnectionState('offline')
+      }
+    }
+    void updateStatus()
+    const timer = window.setInterval(() => void updateStatus(), 450)
+    return () => { live = false; window.clearInterval(timer) }
+  }, [supported])
+
+  const startLogin = async () => {
+    setConnectorError('')
+    try {
+      await fetch(`${api}/login`, { method: 'POST' })
+      setConnectionState('connecting')
+    } catch {
+      setConnectionState('offline')
+      setConnectorError('本机雨课堂连接器没有启动。请重新打开应用后再试。')
+    }
+  }
+
+  const switchAccount = async () => {
+    setBusyItem('account')
+    setConnectorError('')
+    try {
+      const response = await fetch(`${api}/logout`, { method: 'POST' })
+      const result = await response.json() as { error?: string }
+      if (!response.ok) throw new Error(result.error || '当前扫码还未结束')
+      setConnectionState('disconnected')
+      setProfileName('')
+      setRainCourses([])
+      setSelectedClassroom('')
+      setLessons([])
+    } catch (error) { setConnectorError(error instanceof Error ? error.message : '切换账号失败') }
+    finally { setBusyItem('') }
+  }
+
+  const selectCourse = async (classroomId: string) => {
+    if (batchLock.current) return
+    const requestId = ++courseRequest.current
+    setSelectedClassroom(classroomId)
+    setSelectedPpts([]); setPptStates({}); setPlan({}); setBatchSummary('')
+    setLessons([])
+    setConnectorError('')
+    setBusyItem(`course:${classroomId}`)
+    try {
+      const result = await fetch(`${api}/lessons?classroom_id=${encodeURIComponent(classroomId)}`).then(item => item.json()) as { lessons?: typeof lessons; error?: string }
+      if (requestId !== courseRequest.current) return
+      if (result.error) setConnectorError(result.error)
+      else setLessons(result.lessons ?? [])
+    } catch { setConnectorError('读取课堂课件失败，请检查网络后重试。') }
+    finally { if (requestId === courseRequest.current) setBusyItem('') }
+  }
+
+  const checkVersions = async () => {
+    const classroom = selectedClassroom
+    const requestId = courseRequest.current
+    setCheckingVersions(true); setConnectorError('')
+    try {
+      const response = await fetch(`${api}/plan?classroom_id=${encodeURIComponent(classroom)}`)
+      const result = await response.json() as { items?: ({ lesson_id: string; presentation_id: string; page_count: number; duplicate_of?: string; reason?: string })[]; error?: string }
+      if (!response.ok) throw new Error(result.error || '版本检查失败，请更新连接器后重试')
+      if (requestId !== courseRequest.current) return
+      const next = Object.fromEntries((result.items || []).map(item => [`${item.lesson_id}:${item.presentation_id}`, item]))
+      setPlan(next)
+      setSelectedPpts(ids => ids.filter(id => !next[id]?.duplicate_of))
+      return next
+    } catch (error) { if (requestId === courseRequest.current) setConnectorError(error instanceof Error ? error.message : '版本检查失败') }
+    finally { setCheckingVersions(false) }
+  }
+
+  const pptItems = lessons.flatMap(lesson => lesson.presentation_ids.map(presentationId => ({ lesson, presentationId, id: `${lesson.lesson_id}:${presentationId}` })))
+  const alreadySaved = (lesson: typeof lessons[number], pid: string) => documents.some(document => document.course === (lesson.classroom.course_name || lesson.classroom.classroom_name) && document.name.endsWith(`_${pid}.pdf`))
+  const selectableItems = pptItems.filter(item => !plan[item.id]?.duplicate_of && pptStates[item.id] !== '已保存' && !alreadySaved(item.lesson, item.presentationId))
+  const runDownloads = async (ids: string[]) => {
+    if (batchLock.current || !ids.length) return
+    batchLock.current = true; setBatchRunning(true); setConnectorError(''); setBatchSummary('')
+    const classroomId = selectedClassroom
+    const latestPlan = ids.length > 1 ? await checkVersions() : plan
+    if (ids.length > 1 && !latestPlan) { batchLock.current = false; setBatchRunning(false); return }
+    const requested = new Set(ids)
+    for (const id of ids) {
+      let replacement = latestPlan?.[id]?.duplicate_of
+      const visited = new Set<string>()
+      while (replacement && !visited.has(replacement)) {
+        visited.add(replacement); requested.add(replacement)
+        replacement = latestPlan?.[replacement]?.duplicate_of
+      }
+    }
+    const jobs = pptItems.filter(item => requested.has(item.id) && !latestPlan?.[item.id]?.duplicate_of && pptStates[item.id] !== '已保存' && !alreadySaved(item.lesson, item.presentationId))
+    let cursor = 0, completed = 0, failed = 0
+    let saveQueue: Promise<void> = Promise.resolve()
+    const update = (id: string, status: string) => setPptStates(previous => ({ ...previous, [id]: status }))
+    jobs.forEach(item => update(item.id, '等待下载'))
+    const worker = async () => {
+      while (cursor < jobs.length) {
+        const { lesson, presentationId, id } = jobs[cursor++]
+        try {
+          update(id, '下载中…')
+      const response = await fetch(`${api}/download`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ classroom_id: classroomId, lesson_id: lesson.lesson_id, presentation_id: presentationId }) })
+      if (!response.ok) {
+        const error = await response.json() as { error?: string }
+        throw new Error(error.error || '课件下载失败')
+      }
+      const blob = await response.blob()
+      const disposition = response.headers.get('Content-Disposition') ?? ''
+      const encodedName = disposition.match(/filename\*=UTF-8''([^;]+)/i)?.[1]
+      const filename = encodedName ? decodeURIComponent(encodedName) : `${lesson.lesson_name}.pdf`
+      const course = lesson.classroom.course_name || lesson.classroom.classroom_name
+      update(id, '等待保存…')
+      const saving = saveQueue.then(() => onRainImport(new File([blob], filename, { type: 'application/pdf' }), course))
+      saveQueue = saving.catch(() => undefined)
+      await saving
+      update(id, '已保存'); completed++
+      setSelectedPpts(previous => previous.filter(value => value !== id))
+        } catch (error) { failed++; update(id, `失败：${error instanceof Error ? error.message : '下载失败'}`) }
+        setBatchSummary(`已保存 ${completed} / ${jobs.length} 份，失败 ${failed} 份`)
+      }
+    }
+    try { await Promise.all([worker(), worker()]) }
+    finally { batchLock.current = false; setBatchRunning(false) }
+  }
+
+  const semesterGroups = rainCourses.reduce<Record<string, typeof rainCourses>>((groups, course) => { const key = course.semester_label || '未注明学期'; (groups[key] ??= []).push(course); return groups }, {})
+  return <section><button className="back-link" onClick={onBack}><ChevronLeft size={17} />返回导入</button><PageHeading title="课程中心" subtitle="已按最新学期、主修优先筛选有课件课程" actions={<button className="button button-secondary" onClick={onImport}><Upload size={16} />导入本地课件</button>} />
+    <div className="rain-panel">
+      <div className="rain-panel-head"><div className="rain-brand"><span className="rain-brand-icon"><GraduationCap size={19} /></span><span><b>长江雨课堂</b><small>微信确认即完成电脑端授权</small></span></div>{supported === false ? <span className="rain-status">Windows 桌面端</span> : connectionState === 'connected' ? <span className="rain-account-actions"><span className="rain-status online">已连接{profileName ? ` · ${profileName}` : ''}</span><button className="text-button" onClick={() => void switchAccount()} disabled={busyItem === 'account' || batchRunning || checkingVersions}>{busyItem === 'account' ? '切换中…' : '切换账号'}</button></span> : <span className={`rain-status ${connectionState === 'offline' ? 'offline' : ''}`}>{connectionState === 'waiting_scan' ? '等待微信确认' : connectionState === 'connecting' ? '正在获取二维码' : connectionState === 'error' ? '连接失败' : connectionState === 'offline' ? '连接器未启动' : connectionState === 'disconnected' ? '未登录' : '检查连接中'}</span>}</div>
+      {supported === false ? <div className="rain-unavailable"><QrCode size={22} /><span><b>雨课堂扫码导入需在 Windows 桌面版使用</b><small>从电脑选择并保存课件后，可在手机上导入文件继续阅读。</small></span></div> : supported === null ? <div className="rain-loading"><LoaderCircle size={18} />正在检查本机连接器…</div> : connectionState === 'connected' ? <div className="rain-picker">
+        <div className="rain-course-list"><div className="rain-list-title">有课件的课程 {rainCourses.length > 0 && <span>{rainCourses.length}</span>}{loadingCourses && <small> · 已用时 {loadSeconds} 秒</small>}<button className="text-button" onClick={() => void loadRainCourses(true)} disabled={loadingCourses}>刷新</button></div>{loadingCourses ? <div className="rain-loading"><LoaderCircle size={18} />正在读取各学期课堂和可保存课件…</div> : rainCourses.length ? Object.entries(semesterGroups).map(([semester, group]) => <div className="rain-semester-group" key={semester}><div className="rain-semester-label">{semester}</div>{group.map(course => <button key={course.classroom_id} className={`rain-course ${selectedClassroom === course.classroom_id ? 'active' : ''}`} disabled={batchRunning || checkingVersions} onClick={() => void selectCourse(course.classroom_id)}><span><b>{course.course_name || course.classroom_name}</b><small>{course.presentation_count ?? 0} 份课件 · {course.classroom_name}{course.teacher_name ? ` · ${course.teacher_name}` : ''}</small></span>{busyItem === `course:${course.classroom_id}` ? <LoaderCircle size={16} /> : <ChevronRight size={16} />}</button>)}</div>) : <p className="rain-empty">{connectorError || '没有发现可保存的 PPT 课件'}</p>}</div>
+        <div className="rain-lesson-list">
+          <div className="rain-list-title">{selectedClassroom ? '本课程课件' : '课程课件'}</div>
+          {lessons.length > 0 && <div className="rain-batch-toolbar">
+            <label><input type="checkbox" aria-label="全选可下载课件" checked={selectableItems.length > 0 && selectableItems.every(item => selectedPpts.includes(item.id))} disabled={batchRunning || checkingVersions || !selectableItems.length} onChange={event => setSelectedPpts(event.target.checked ? selectableItems.map(item => item.id) : [])} />全选</label>
+            <span>已选 {selectedPpts.length} / {selectableItems.length} 份</span>
+            <button className="button button-secondary" disabled={batchRunning || checkingVersions} onClick={() => void checkVersions()}>{checkingVersions ? '正在对比课件页…' : '检查重复版本'}</button>
+            <button className="button button-primary" disabled={batchRunning || checkingVersions || !selectedPpts.length} onClick={() => void runDownloads(selectedPpts)}>{batchRunning ? '批量保存中…' : `保存所选（${selectedPpts.length}）`}</button>
+            <small>最多同时下载 2 份，依次存入资料库。批量保存前可检查重复版本；仅跳过页图相同或被完整包含的版本，同名但无法确认的仍保留。</small>
+          </div>}
+          {batchSummary && <p role="status" className="rain-batch-summary">{batchSummary}{!batchRunning && '。失败项目可重新勾选重试。'}</p>}
+          {busyItem.startsWith('course:') ? <div className="rain-loading"><LoaderCircle size={18} />正在筛选本课程中可保存的 PPT 课件…</div> : lessons.length ? lessons.map(lesson => <article key={lesson.lesson_id} className="rain-lesson">
+            <div className="rain-lesson-title"><b>{lesson.lesson_name}</b><small>{lesson.presentation_ids.length} 个 PPT 课件</small></div>
+            {lesson.presentation_ids.map((presentationId, index) => {
+              const itemId = `${lesson.lesson_id}:${presentationId}`
+              const info = plan[itemId]
+              const duplicate = info?.duplicate_of
+              const source = duplicate && pptItems.find(item => item.id === duplicate)
+              const status = pptStates[itemId] || (alreadySaved(lesson, presentationId) ? '已保存' : '')
+              return <div key={presentationId} className={`rain-presentation-row ${duplicate ? 'rain-duplicate' : ''}`}>
+                <label className="rain-presentation-select"><input type="checkbox" aria-label={`选择 ${lesson.lesson_name} 第 ${index + 1} 份`} checked={selectedPpts.includes(itemId)} disabled={batchRunning || checkingVersions || !!duplicate || status === '已保存'} onChange={event => setSelectedPpts(previous => event.target.checked ? [...previous, itemId] : previous.filter(id => id !== itemId))} /><FileText size={15} /><span>{lesson.lesson_name}{lesson.presentation_ids.length > 1 ? ` · 第 ${index + 1} 份` : ''}{info && <small>{info.page_count ? `${info.page_count} 页` : '页数暂时无法确认，不自动排除'}</small>}</span></label>
+                <button className="text-button" disabled={batchRunning || checkingVersions || !!duplicate || status === '已保存'} onClick={() => void runDownloads([itemId])}>{status || (duplicate ? '批量保存时跳过' : '下载保存')}</button>
+                {status?.startsWith('失败') && <small className="rain-error">{status}</small>}
+                {duplicate && <small className="rain-duplicate-reason">{info.reason}，保留「{source ? source.lesson.lesson_name : duplicate}」（编号 {duplicate.split(':').pop()}）。</small>}
+              </div>
+            })}
+          </article>) : <p className="rain-empty">{connectorError || (selectedClassroom ? '这门课暂无可保存的 PPT 课件' : '选择一门正在学习的课程')}</p>}
+        </div>
+      </div> : <div className="rain-connect-body">{connectionState === 'waiting_scan' ? <div className="rain-qr"><img src={`${api}/qr?t=${connectionState}`} alt="长江雨课堂微信登录二维码" /><span>使用微信扫一扫并确认登录</span></div> : <div className="rain-qr-placeholder"><QrCode size={35} /><span>{connectionState === 'connecting' ? '正在连接雨课堂并获取实时二维码…' : '使用微信扫码登录雨课堂'}</span></div>}<div className="rain-connect-copy"><b>{connectionState === 'waiting_scan' ? '微信扫码以读取你的课堂' : '连接你的雨课堂账号'}</b><p>登录凭据仅保存在本机。课件仅从你有权访问的课堂中读取。</p>{connectorError && <p className="rain-error">{connectorError}</p>}<button className="button button-primary" onClick={() => void startLogin()} disabled={connectionState === 'connecting' || connectionState === 'waiting_scan'}><QrCode size={16} />{connectionState === 'waiting_scan' ? '等待微信确认' : connectionState === 'connecting' ? '正在连接…' : '微信扫码登录'}</button></div></div>}
+      {supported && connectorError && connectionState === 'connected' && <p className="rain-error rain-error-bottom">{connectorError}</p>}
+    </div>
+    <div className="course-saved-heading"><div><span className="section-eyebrow">本地资料库</span><h2>已保存的课程资料</h2></div><button className="text-button" onClick={onCreate}><Plus size={15} />添加课程</button></div>
+    <div className="course-layout"><div className="course-list">{courses.length ? courses.map((course, index) => <button key={course} className={`course-row ${selectedCourse === course ? 'active' : ''}`} onClick={() => onSelect(selectedCourse === course ? '' : course)}><span className={`course-avatar course-avatar-${index % 4}`}><GraduationCap size={19} /></span><span><b>{course}</b><small>{courseDocs.filter(document => document.course === course).length} 份资料</small></span><ChevronRight size={16} /></button>) : <button className="create-shelf-link" onClick={onCreate}><Plus size={16} />添加课程分类</button>}</div><div className="course-content"><div className="course-content-head"><div><span className="section-eyebrow">课程资料</span><h2>{selectedCourse || '全部课程'}</h2></div></div>{courseDocs.filter(document => !selectedCourse || document.course === selectedCourse).length ? courseDocs.filter(document => !selectedCourse || document.course === selectedCourse).map(document => <button key={document.id} className="course-doc-row" onClick={() => onOpen(document)}><span className="file-type-icon">{document.extension.toUpperCase().slice(0, 4)}</span><span><b>{document.name}</b><small>{formatSize(document.size)} · {formatDate(document.importedAt)}</small></span><ChevronRight size={16} /></button>) : <div className="course-empty"><BookOpen size={24} /><b>还没有保存的课件</b><p>从上方雨课堂列表勾选课件批量保存，或导入本地文件。</p></div>}</div></div>
+  </section>
+}
+
+function NotesPage({ notes, documents, onCreate, onEdit, onDelete, onExport }: { notes: NoteRecord[]; documents: DocumentRecord[]; onCreate: () => void; onEdit: (note: NoteRecord) => void; onDelete: (note: NoteRecord) => void; onExport: (note: NoteRecord) => void }) {
+  const [query, setQuery] = useState('')
+  const filtered = notes.filter(note => `${note.title} ${note.content}`.toLowerCase().includes(query.toLowerCase()))
+  return <section><PageHeading title="我的笔记" subtitle="想法、摘录和学习记录都放在这里" actions={<button className="button button-primary" onClick={onCreate}><Plus size={16} />新建笔记</button>} /><label className="notes-search"><Search size={16} /><input value={query} onChange={event => setQuery(event.target.value)} placeholder="搜索笔记内容" /></label>{filtered.length ? <div className="notes-list">{filtered.map(note => { const document = documents.find(item => item.id === note.documentId); return <article className="note-row" key={note.id}><button className="note-row-main" onClick={() => onEdit(note)}><span className="note-row-icon"><FileText size={17} /></span><span><b>{note.title}</b><small>{note.content ? note.content.slice(0, 120) : '还没有内容'}{document && ` · 关联 ${document.name}`}</small></span></button><time>{formatDate(note.updatedAt)}</time><button className="icon-button note-export" title="导出 Markdown" aria-label="导出 Markdown" onClick={() => onExport(note)}><ArrowDownUp size={16} /></button><button className="icon-button note-delete" title="删除笔记" aria-label="删除笔记" onClick={() => onDelete(note)}><X size={16} /></button></article> })}</div> : <EmptyState title={query ? '没有找到相关笔记' : '还没有笔记'} action={onCreate} />}</section>
+}
+
+function Reader({ document, shelves, url, onClose, onTrash, onToggleShelf, onNewNote }: { document: DocumentRecord; shelves: ShelfRecord[]; url: string; onClose: () => void; onTrash: () => void; onToggleShelf: (shelfId: string) => void; onNewNote: () => void }) {
+  const [text, setText] = useState('')
+  const [inspectorOpen, setInspectorOpen] = useState(false)
+  const [readerPanelTab, setReaderPanelTab] = useState<'page' | 'all' | 'outline'>('page')
+  const [finished, setFinished] = useState(document.progress >= 100)
+  useEffect(() => {
+    let last = Date.now()
+    const timer = window.setInterval(() => {
+      const now = Date.now()
+      if (globalThis.document.visibilityState === 'visible' && globalThis.document.hasFocus()) {
+        const date = new Date().toLocaleDateString('sv-SE')
+        const stored = JSON.parse(localStorage.getItem('reading-seconds') || '{}')
+        stored[date] = (stored[date] || 0) + Math.min(5, (now-last)/1000)
+        localStorage.setItem('reading-seconds', JSON.stringify(stored))
+      }
+      last = now
+    }, 5000)
+    return () => clearInterval(timer)
+  }, [])
+  const openExternal = async () => {
+    try {
+      const bridge = (window as unknown as { LibraryImport?: { beginExport: (name: string) => string; exportChunk: (id: string, data: string) => void; openExport: (id: string) => void } }).LibraryImport
+      if (bridge) {
+        const id = bridge.beginExport(document.name)
+        const bytes = new Uint8Array(await document.blob.arrayBuffer())
+        for (let offset = 0; offset < bytes.length; offset += 32768) bridge.exportChunk(id, btoa(String.fromCharCode(...bytes.subarray(offset, offset + 32768))))
+        bridge.openExport(id)
+      } else {
+        const anchor = globalThis.document.createElement('a'); anchor.href = url; anchor.download = document.name; anchor.click()
+      }
+    } catch (error) { window.alert(`无法打开：${String(error)}`) }
+  }
+  const imageType = document.blob.type.startsWith('image/')
+  const pdfType = document.extension === 'pdf'
+  const textType = ['txt', 'md', 'markdown', 'csv', 'log', 'json', 'yaml', 'yml'].includes(document.extension)
+  useEffect(() => () => URL.revokeObjectURL(url), [url])
+  useEffect(() => {
+    if (!textType) return
+    void document.blob.text().then(setText).catch(() => setText('此格式暂不支持预览，请在设备上使用对应应用打开。'))
+  }, [document, textType])
+
+  return <div className="reader-shell"><header className="reader-topbar"><button className="icon-button" aria-label="返回" onClick={onClose}><ChevronLeft size={21} /></button><span className="reader-title"><b>{document.name}</b><small>{document.extension.toUpperCase()} · {formatSize(document.size)}</small></span><button className="button button-secondary reader-note" onClick={onNewNote}><NotebookPen size={16} />写笔记</button><button className="button button-secondary reader-finish" onClick={() => { const next = !finished; void putDocument({ ...document, progress: next ? 100 : 0 }).then(() => setFinished(next)) }}>{finished ? "已读完" : "标记读完"}</button><button className="icon-button inspector-toggle" aria-label="显示笔记与目录" onClick={() => setInspectorOpen(!inspectorOpen)}><Info size={18} /></button><button className="icon-button" aria-label="移入最近删除" title="移入最近删除" onClick={onTrash}><MoreHorizontal size={20} /></button></header><div className="reader-body"><aside className="reader-rail"><button className="active" title="笔记"><FileText size={18} /></button><button title="阅读目录" disabled><List size={18} /></button></aside><div className="reader-content">{pdfType ? <PdfReader blob={document.blob} /> : imageType ? <img src={url} alt={document.name} /> : textType ? <pre>{text || '正在读取文件…'}</pre> : <div className="format-container"><FormatReader file={document.blob} extension={document.extension} url={url} /><button className="button button-secondary" onClick={() => void openExternal()}>其他应用打开</button></div>}</div><aside className={`reader-inspector ${inspectorOpen ? 'inspector-open' : ''}`}><div className="reader-panel-tabs" role="tablist" aria-label="阅读侧栏">{([['page', '本页笔记'], ['all', '全部笔记'], ['outline', '目录']] as const).map(([id, label]) => <button key={id} role="tab" aria-selected={readerPanelTab === id} className={readerPanelTab === id ? 'active' : ''} onClick={() => setReaderPanelTab(id)}>{label}</button>)}<button className="reader-panel-collapse" aria-label="收起侧栏" onClick={() => setInspectorOpen(false)}>‹‹</button></div>{readerPanelTab === 'outline' ? <div className="reader-panel-content"><div className="reader-outline-current"><span>当前阅读</span><b>{document.name.replace(/\.[^.]+$/, '')}</b></div><p className="reader-panel-empty">暂时无法识别此课件的目录</p></div> : <div className="reader-panel-content"><div className="reader-note-page">第 12 页（3）</div><button className="reader-note-card" onClick={onNewNote}><span className="reader-note-mark" /><b>为这一页添加笔记</b><small>选中内容后记录重点和疑问</small></button><div className="reader-note-empty">{readerPanelTab === 'page' ? '本页还没有笔记' : '还没有笔记'}</div><button className="reader-note-compose" onClick={onNewNote}>写下你的疑问或经验…<span>➤</span></button><button className="reader-panel-info" onClick={() => setReaderPanelTab('all')}>{document.name}<small>{formatSize(document.size)} · {formatDate(document.importedAt)}</small></button><div className="reader-shelf-controls"><span>所属书架</span><div>{document.shelfIds.map(id => { const shelf = shelves.find(item => item.id === id); return shelf ? <button key={id} onClick={() => onToggleShelf(id)}>{shelf.name} <X size={11} /></button> : null })}</div>{shelves.some(shelf => !document.shelfIds.includes(shelf.id)) && <select value="" aria-label="加入书架" onChange={event => event.target.value && onToggleShelf(event.target.value)}><option value="" disabled>加入书架…</option>{shelves.filter(shelf => !document.shelfIds.includes(shelf.id)).map(shelf => <option key={shelf.id} value={shelf.id}>{shelf.name}</option>)}</select>}</div><button className="inspector-action comment-placeholder" disabled><MessageCircle size={16} />课程评论区<small>预留</small></button></div>}</aside></div></div>
+}
+
+export default App
+
