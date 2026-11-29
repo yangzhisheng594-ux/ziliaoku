@@ -160,6 +160,48 @@
 
 ---
 
+## 第 5 轮（用户实测：全屏分散 + 缩放失效）
+
+检查点：`checkpoint-loop-r5-before`。用户全屏看课件时发现两个问题：组件分散、点缩放 PPT 大小不变。
+
+### 发现的问题
+
+| 编号 | 级别 | 问题 | 根因 |
+|---|---|---|---|
+| BUG-L5-01 | P0 | **缩放按钮无效**。点 +/− 数字变了，PPT 显示大小不动 | `PdfReader.tsx` 只把 zoom 乘进 canvas 位图尺寸，CSS `.pdf-page-wrap canvas { width:100% }` 把显示宽度锁死为容器宽 → 只变清晰度不变大小 |
+| BUG-L5-02 | P1 | **全屏后组件分散**。1920 宽下阅读器只占中间 1200px，两侧各空 360px | `LibraryRefresh.css:20` 的 `.pdf-reader { max-width:1200px; margin:auto }` 后加载，覆盖了前面的 `max-width:none` |
+| BUG-L5-03 | P2 | **顶部工具栏三段被拉开**。页码偏左、布局在中间、缩放跑到最右，中间大片空白 | `.pdf-zoom { margin-left:auto }` 把缩放组推到最右 |
+
+### 已修改内容
+
+1. `src/PdfReader.tsx`：按 zoom 计算 CSS 宽度并显式写入 `canvas.style.width`，位图再按 DPR 放大保清晰；宽度基准改为 `stage.clientWidth - padding - 余量`，上限 1400。
+2. `src/LibraryRefresh.css`：`.pdf-reader` 去掉 `max-width:1200px`，改 `max-width:none`，铺满工作区。
+3. `src/ReferenceRefresh.css`：`.pdf-page-wrap` 改 `width:fit-content`、canvas 改 `width:auto`；`.pdf-zoom` 去掉 `margin-left:auto`，三段紧凑居中；stage 用 `safe center` 双轴居中，放大后仍能滚到左/上边缘。
+4. 新增 `tests/loop/pdf-zoom-test.cjs`：1920×1080 注入真实 PDF，读 canvas 的 `getBoundingClientRect` 断言 100%/130%/80% 三档宽度等比变化，并测工具栏聚拢度。
+
+### 验证结果
+
+| 缩放 | canvas 显示宽 | 相对 100% | 结果 |
+|---|---|---|---|
+| 100% | 1368 px | 1.00 | 基准 |
+| 130% | 1759 px | 1.29 | PASS |
+| 80% | 1082 px | 0.79 | PASS |
+
+工具栏：宽 1488px，三段内容跨度 444px（占 30%），紧凑居中。阅读器从 1200px 限宽恢复为铺满（工具栏宽 1088 → 1488）。三视口工具栏回归仍全过。
+
+### 性能/体验变化
+
+- 无性能变化（CSS 宽度由 JS 写入，无额外重排循环）。
+- 体验提升：缩放真正生效且按 DPR 重新渲染不糊；全屏不再两侧大片空白；顶部三段集中。
+
+### 遗留风险
+
+- 以宽度贴合为准，竖版文档 130% 以上需要纵向+横向滚动（主流 PDF 阅读器行为）。
+- 「单页/双页/连续滚动」三个模式仍共用同一渲染逻辑，切「双页」不会真的并排两页（v1.1）。
+- 批注工具仍未真正绘制到画布（v1.1）。
+
+---
+
 ## 统计
 
 | 轮次 | 路径数 | 发现问题 | 已修复 | 遗留 |
@@ -168,7 +210,8 @@
 | R2 | 32 + 专项 | 1 | 1 | 2（v1.1） |
 | R3 | PDF 专项 × 3 视口 | 1 | 1 | 2（v1.1） |
 | R4 | PDF 专项 × 3 视口 | 1 | 1 | 2（v1.1） |
-| 合计 | 74+ + 6 | 6 | 6 | 2 |
+| R5 | PDF 缩放 × 3 档 + 布局 | 3 | 3 | 3（v1.1） |
+| 合计 | 74+ + 9 | 9 | 9 | 3 |
 
 ### 检查点（可回滚）
 
@@ -178,5 +221,6 @@
 | `checkpoint-loop-r2-before` | R2 修改前（R1 修复后） |
 | `checkpoint-loop-r3-before` | R3 修改前（R2 修复后） |
 | `checkpoint-loop-r4-before` | R4 修改前（v0.5.3） |
+| `checkpoint-loop-r5-before` | R5 修改前（v0.5.4） |
 
 回滚方式：`git reset --hard <tag>` 后重新 `npm run bundle` 打包。

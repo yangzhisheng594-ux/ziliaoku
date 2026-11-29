@@ -204,7 +204,9 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline-colo
 .pdf-thumb span { font-size: 10px; line-height: 14px; }
 .pdf-thumb.active { border: 2px solid #398be8; padding: 2px; color: #278bea; }
 .pdf-workspace { min-width: 0; flex: 1; height: 100%; display: flex; flex-direction: column; position: relative; }
-.pdf-toolbar { height: 48px; flex: 0 0 48px; display: flex; align-items: center; justify-content: center; gap: 20px; background: #fafbfc; border-bottom: 1px solid #e4e8ed; }
+/* Loop R5: 三段工具原本被 zoom 的 margin-left:auto 推散，全屏下中间空一大片。
+   改为三段紧凑居中，整体宽度随内容收缩。 */
+.pdf-toolbar { height: 48px; flex: 0 0 48px; display: flex; align-items: center; justify-content: center; gap: 16px; padding: 0 16px; background: #fafbfc; border-bottom: 1px solid #e4e8ed; }
 .pdf-page-nav, .pdf-zoom, .pdf-mode-switch { display: flex; align-items: center; gap: 5px; color: #687584; font-size: 11px; }
 .pdf-page-nav button, .pdf-zoom button { width: 28px; height: 28px; display: grid; place-items: center; border: 0; border-radius: 4px; background: transparent; color: #637182; }
 .pdf-page-nav button:hover, .pdf-zoom button:hover { background: #edf2f7; }
@@ -212,11 +214,13 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline-colo
 .pdf-mode-switch { gap: 0; padding: 3px; border: 1px solid #e1e6eb; border-radius: 6px; background: #fff; }
 .pdf-mode-switch button { height: 25px; padding: 0 10px; border: 0; border-radius: 4px; background: transparent; color: #74808e; font-size: 11px; white-space: nowrap; }
 .pdf-mode-switch button.active { color: #2589e8; background: #eaf4fd; }
-.pdf-zoom { margin-left: auto; margin-right: 12px; }
+.pdf-zoom { margin-left: 0; margin-right: 0; }
 .pdf-zoom span { min-width: 36px; text-align: center; }
-.pdf-stage { min-height: 0; flex: 1; width: 100%; display: flex; align-items: flex-start; justify-content: center; overflow: auto; padding: 15px 48px 72px; }
-.pdf-page-wrap { width: min(100%, 820px); flex: 0 0 auto; background: #fff; box-shadow: 0 2px 10px rgba(26,41,57,.13); }
-.pdf-page-wrap canvas { display: block; width: 100%; height: auto; }
+/* Loop R5: safe center 防止放大后左半边被裁切且无法滚到；页面改由 canvas 宽度驱动 */
+.pdf-stage { min-height: 0; flex: 1; width: 100%; display: flex; align-items: safe center; justify-content: safe center; overflow: auto; padding: 15px 48px 72px; }
+/* Loop R5: 容器改为随 canvas 实际宽度自适应，否则固定 820px 会把 zoom 后的画布夹回去 */
+.pdf-page-wrap { width: fit-content; max-width: none; flex: 0 0 auto; background: #fff; box-shadow: 0 2px 10px rgba(26,41,57,.13); }
+.pdf-page-wrap canvas { display: block; width: auto; max-width: none; height: auto; }
 .pdf-side-button { position: absolute; top: 50%; left: 10px; transform: translateY(-50%); z-index: 2; width: 34px; height: 48px; display: grid; place-items: center; border: 1px solid #e1e6eb; border-radius: 5px; background: rgba(255,255,255,.94); color: #627286; box-shadow: 0 2px 8px rgba(30,45,60,.08); }
 .pdf-side-button.right { left: auto; right: 10px; }
 .pdf-side-button:disabled { opacity: .35; }

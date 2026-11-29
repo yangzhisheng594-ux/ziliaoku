@@ -47,9 +47,22 @@ export function PdfReader({ blob }: { blob: Blob }) {
     void pdf.getPage(page).then(p => {
       if (!live || !canvas.current) return
       const element = canvas.current
-      const width = Math.min(element.parentElement?.clientWidth || 800, 1200)
-      const viewport = p.getViewport({ scale: width / p.getViewport({ scale: 1 }).width * Math.min(devicePixelRatio, 2) * zoom / 100 })
-      element.width = viewport.width; element.height = viewport.height
+      // Loop R5: 原来只放大 canvas 位图，CSS width:100% 把显示尺寸锁死，导致 zoom 无效。
+      // 现在按 zoom 计算 CSS 宽度并显式写入，位图再按 DPR 放大保证清晰度。
+      const stage = element.closest('.pdf-stage') as HTMLElement | null
+      // 减去左右 padding(96) 和 24px 余量：纵向滚动条出现时 clientWidth 会缩水，
+      // 不留余量会在 100% 时多出一条横向滚动条。
+      const available = Math.max(320, (stage?.clientWidth || 912) - 96 - 24)
+      // 以宽度贴合为准（主流 PDF 阅读器行为）：PPT 和文档都尽量撑满工作区，
+      // 超出高度时纵向滚动，而不是把页面缩小到两侧大片留白。
+      const baseWidth = Math.min(available, 1400)
+      const cssWidth = Math.round(baseWidth * zoom / 100)
+      const dpr = Math.min(devicePixelRatio, 2)
+      const viewport = p.getViewport({ scale: (cssWidth / p.getViewport({ scale: 1 }).width) * dpr })
+      element.width = viewport.width
+      element.height = viewport.height
+      element.style.width = `${cssWidth}px`
+      element.style.height = 'auto'
       render = p.render({ canvas: element, viewport })
       return render.promise
     }).catch(error => { if (live && error.name !== 'RenderingCancelledException') setError(String(error)) })
