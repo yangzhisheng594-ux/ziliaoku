@@ -241,3 +241,7 @@
   .pdf-reader .pdf-bottom-controls { bottom: 8px; overflow-x: auto; white-space: nowrap; }
   .pdf-reader .pdf-side-button { opacity: .75; }
 }
+
+/* 7) 「填满内容」模式：内容已按包围盒居中铺满，页面本身比舞台大出的部分是白边，
+      不需要滚动条（否则会看到可滚动的空白，正是用户反感的"大片空白"）。 */
+.pdf-reader.is-fillfit .pdf-stage { overflow: hidden; }

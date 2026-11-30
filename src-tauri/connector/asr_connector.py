@@ -24,6 +24,7 @@ import json
 import os
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -47,6 +48,26 @@ speaker_extractor: Any = None
 ocr_engine: Any = None
 speakers: dict[str, list[float]] = {}   # spk-1/2/3 -> embedding
 state_lock = threading.Lock()
+# 每个录音会话一条流：{sid: {"stream":..., "lock":..., "seen": 时间戳}}
+# 旧实现用 client_address[1] 做 key，浏览器 keep-alive 复用同一端口时不同录音会串流。
+asr_sessions: dict[str, dict[str, Any]] = {}
+session_lock = threading.Lock()
+SESSION_IDLE_SECONDS = 600
+MIN_SPEAKER_SAMPLES = int(SAMPLE_RATE * 0.8)   # 说话人判定至少 0.8s，否则 embedding 不可靠
+
+
+def get_session(sid: str) -> dict[str, Any]:
+    now = time.time()
+    with session_lock:
+        stale = [key for key, item in asr_sessions.items() if now - item["seen"] > SESSION_IDLE_SECONDS]
+        for key in stale:
+            asr_sessions.pop(key, None)
+        session = asr_sessions.get(sid)
+        if session is None:
+            session = {"stream": asr_recognizer.create_stream(), "lock": threading.Lock(), "seen": now}
+            asr_sessions[sid] = session
+        session["seen"] = now
+        return session
 
 
 def log(message: str) -> None:
@@ -59,6 +80,8 @@ def init_engines() -> None:
         import sherpa_onnx
 
         # sherpa-onnx 2.x 用工厂方法（OnlineRecognizer 构造器不再接受 kwargs）
+        # enable_endpoint_detection 必须显式打开：关着的时候 is_endpoint 永远为 False，
+        # 已确认语句永远不会吐出来，界面上只滚动一段越来越长的 partial。
         asr_recognizer = sherpa_onnx.OnlineRecognizer.from_paraformer(
             tokens=str(MODEL_ASR / "tokens.txt"),
             encoder=str(MODEL_ASR / "encoder.int8.onnx"),
@@ -67,6 +90,12 @@ def init_engines() -> None:
             sample_rate=SAMPLE_RATE,
             feature_dim=80,
             decoding_method="greedy_search",
+            enable_endpoint_detection=True,
+            # 课件/讲课的停顿通常在 1~2 秒：1.5s 断句比默认 2.4s 更贴合中文课堂，
+            # 又不会像 1.0s 那样把句子切碎。
+            rule1_min_trailing_silence=1.5,
+            rule2_min_trailing_silence=1.0,
+            rule3_min_utterance_length=15.0,
         )
         log("ASR 引擎已就绪")
     except Exception as exc:  # noqa: BLE001
@@ -114,7 +143,7 @@ def embedding_from_pcm(payload: str) -> list[float] | None:
     if speaker_extractor is None:
         return None
     samples = pcm_from_base64(payload)
-    if samples.size < SAMPLE_RATE // 2:
+    if samples.size < MIN_SPEAKER_SAMPLES:
         return None
     stream = speaker_extractor.create_stream()
     stream.accept_waveform(SAMPLE_RATE, samples.tolist())
@@ -184,7 +213,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/asr/accept":
                 self._asr_accept(body)
             elif self.path == "/asr/reset":
-                self._asr_reset()
+                self._asr_reset(body)
             elif self.path == "/speaker/enroll":
                 self._speaker_enroll(body)
             elif self.path == "/speaker/identify":
@@ -201,29 +230,39 @@ class Handler(BaseHTTPRequestHandler):
         if asr_recognizer is None:
             self._json({"error": "ASR 引擎未就绪"}, 503)
             return
-        stream = asr_streams.setdefault(self.client_address[1], asr_recognizer.create_stream())
+        sid = str(body.get("sid") or f"port-{self.client_address[1]}")
+        session = get_session(sid)
         samples = pcm_from_base64(body.get("pcm", ""))
-        if samples.size:
-            stream.accept_waveform(SAMPLE_RATE, samples.tolist())
         text: list[dict[str, Any]] = []
-        while asr_recognizer.is_ready(stream):
-            asr_recognizer.decode_stream(stream)
-        # sherpa-onnx 2.x: get_result() 直接返回 str（旧版返回带 .text 的对象）
-        def result_text() -> str:
-            result = asr_recognizer.get_result(stream)
-            return (result.text if hasattr(result, "text") else str(result)).strip()
+        with session["lock"]:
+            stream = session["stream"]
+            if samples.size:
+                stream.accept_waveform(SAMPLE_RATE, samples.tolist())
+            while asr_recognizer.is_ready(stream):
+                asr_recognizer.decode_stream(stream)
 
-        if asr_recognizer.is_endpoint(stream):
-            final = result_text()
-            if final:
-                text.append({"text": final})
-            asr_recognizer.reset(stream)
-        self._json({"text": text, "partial": result_text()})
+            # sherpa-onnx 2.x: get_result() 直接返回 str（旧版返回带 .text 的对象）
+            def result_text() -> str:
+                result = asr_recognizer.get_result(stream)
+                return (result.text if hasattr(result, "text") else str(result)).strip()
 
-    def _asr_reset(self) -> None:
-        stream = asr_streams.pop(self.client_address[1], None)
-        if stream is not None:
-            asr_recognizer.reset(stream)
+            if asr_recognizer.is_endpoint(stream):
+                final = result_text()
+                if final:
+                    text.append({"text": final})
+                asr_recognizer.reset(stream)
+            partial = result_text()
+        self._json({"text": text, "partial": partial})
+
+    def _asr_reset(self, body: dict[str, Any] | None = None) -> None:
+        sid = str((body or {}).get("sid") or f"port-{self.client_address[1]}")
+        with session_lock:
+            session = asr_sessions.pop(sid, None)
+        if session is not None:
+            try:
+                asr_recognizer.reset(session["stream"])
+            except Exception as exc:  # noqa: BLE001
+                log(f"重置流失败：{exc}")
         self._json({"ok": True})
 
     def _speaker_enroll(self, body: dict[str, Any]) -> None:
@@ -254,9 +293,6 @@ class Handler(BaseHTTPRequestHandler):
         result, _ = ocr_engine(np.asarray(image))
         lines = [{"text": item[1], "score": float(item[2])} for item in (result or [])]
         self._json({"lines": lines})
-
-
-asr_streams: dict[int, Any] = {}
 
 
 def main() -> None:
