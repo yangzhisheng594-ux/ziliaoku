@@ -43,6 +43,7 @@ export function Recorder() {
   const audioContextRef = useRef<AudioContext | null>(null)
   const processorRef = useRef<ScriptProcessorNode | null>(null)
   const sourceRef = useRef<MediaStreamAudioSourceNode | null>(null)
+  const silentGainRef = useRef<GainNode | null>(null)
   const startedAt = useRef(0)
   const pausedAt = useRef(0)
   const pausedTotal = useRef(0)
@@ -66,13 +67,30 @@ export function Recorder() {
       const [status, speakerStatus] = await Promise.all([getEngineStatus(), getSpeakers()])
       setEngine(status)
       setEnrolled(speakerStatus.speakers)
-    } catch (cause) {
+    } catch {
+      // 引擎 sidecar（385MB onefile）解压可能慢于应用启动，首次检测失败属正常，
+      // 顶部状态会显示「引擎未就绪」，不占用错误提示栏。
       setEngine(null)
-      setError(String(cause))
     } finally { setStatusLoading(false) }
   }, [])
 
-  useEffect(() => { void load().catch(e => setError(String(e))); void refreshEngine() }, [load, refreshEngine])
+  useEffect(() => {
+    void load().catch(e => setError(String(e)))
+    void refreshEngine()
+    // sidecar 首次解压较慢，前 60 秒每 5 秒重试一次直到三引擎就绪
+    let tries = 0
+    const timer = window.setInterval(() => {
+      tries += 1
+      if (tries > 12) { window.clearInterval(timer); return }
+      void getEngineStatus().then(status => {
+        if (status.ok && status.asr && status.speaker && status.ocr) {
+          setEngine(status)
+          window.clearInterval(timer)
+        }
+      }).catch(() => undefined)
+    }, 5000)
+    return () => window.clearInterval(timer)
+  }, [load, refreshEngine])
   useEffect(() => () => { if (audioUrl) URL.revokeObjectURL(audioUrl) }, [audioUrl])
 
   useEffect(() => {
@@ -128,10 +146,12 @@ export function Recorder() {
       recorderRef.current = recorder
 
       const context = new AudioContext()
+      await context.resume()
       audioContextRef.current = context
       const source = context.createMediaStreamSource(stream)
       sourceRef.current = source
-      const processor = context.createScriptProcessor(1600, 1, 1)
+      // bufferSize 必须是 256~16384 之间的 2 的幂；1600 会被 WebView2 抛 IndexSizeError
+      const processor = context.createScriptProcessor(2048, 1, 1)
       processorRef.current = processor
       processor.onaudioprocess = event => {
         const pcm = resampleTo16k(event.inputBuffer.getChannelData(0), context.sampleRate)
@@ -148,8 +168,14 @@ export function Recorder() {
           }).catch(() => undefined)
         }
       }
+      // 经静音 gain 连输出：ScriptProcessor 必须有下游才会触发 onaudioprocess，
+      // 但直连 destination 会把麦克风声音回放出来造成啸叫。
+      const silent = context.createGain()
+      silent.gain.value = 0
+      silentGainRef.current = silent
       source.connect(processor)
-      processor.connect(context.destination)
+      processor.connect(silent)
+      silent.connect(context.destination)
 
       startedAt.current = Date.now()
       pausedTotal.current = 0
@@ -168,6 +194,8 @@ export function Recorder() {
   const stopAudioGraph = () => {
     processorRef.current?.disconnect()
     sourceRef.current?.disconnect()
+    silentGainRef.current?.disconnect()
+    silentGainRef.current = null
     void audioContextRef.current?.close()
     processorRef.current = null
     sourceRef.current = null
@@ -208,8 +236,9 @@ export function Recorder() {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
       const context = new AudioContext()
+      await context.resume()
       const source = context.createMediaStreamSource(stream)
-      const processor = context.createScriptProcessor(1600, 1, 1)
+      const processor = context.createScriptProcessor(2048, 1, 1)
       const chunks: Int16Array[] = []
       let count = 0
       processor.onaudioprocess = event => {
@@ -226,7 +255,8 @@ export function Recorder() {
             .catch(cause => { setError(`校准失败：${String(cause)}`); setCalibrating(null) })
         }
       }
-      source.connect(processor); processor.connect(context.destination)
+      const silent = context.createGain(); silent.gain.value = 0
+      source.connect(processor); processor.connect(silent); silent.connect(context.destination)
     } catch (cause) { setError(`无法校准：${String(cause)}`); setCalibrating(null) }
   }
 
