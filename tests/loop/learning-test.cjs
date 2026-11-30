@@ -105,6 +105,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms))
   await ev(`document.querySelector('.document-tile')?.click()`); await sleep(2000)
   check('PDF 阅读器批注层存在', await ev(`!!document.querySelector('.annotation-overlay')`), true)
   check('批注工具只有四种真实能力', await ev(`document.querySelectorAll('.pdf-tools .pdf-tool-button').length`), 4)
+  check('左侧缩略图预览默认显示', await ev(`(()=>{const e=document.querySelector('.pdf-thumbnails');return !!e && getComputedStyle(e).display!=='none'})()`), true)
   await shot('annotation')
 
   check('无控制台错误', errors.length, 0)

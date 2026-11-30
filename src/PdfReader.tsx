@@ -26,7 +26,7 @@ export function PdfReader({ blob, documentId }: { blob: Blob; documentId: string
   const [activeTool, setActiveTool] = useState<AnnotationTool>('select')
   const [color, setColor] = useState('#398be8')
   const [strokeWidth, setStrokeWidth] = useState(2)
-  const [showThumbs, setShowThumbs] = useState(false)
+  const [showThumbs, setShowThumbs] = useState(true)
   // Loop R6: 舞台可用尺寸（已扣除 padding）。窗口缩放、全屏切换、侧栏收放都会触发重算。
   const [box, setBox] = useState({ w: 0, h: 0 })
   const go = (next: number) => setPage(Math.max(1, Math.min(pdf?.numPages ?? 1, next)))
