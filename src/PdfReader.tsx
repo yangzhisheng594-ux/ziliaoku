@@ -1,21 +1,19 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronLeft, ChevronRight, Highlighter, List, Minus, MousePointer2, Pen, Plus, RotateCcw, Shapes, StickyNote, Type, Eraser } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Highlighter, List, Minus, MousePointer2, Pen, Plus, RotateCcw, Eraser } from 'lucide-react'
 import * as pdfjs from 'pdfjs-dist'
 import worker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
+import { AnnotationLayer, AnnotationControls, type AnnotationTool } from './AnnotationLayer'
 pdfjs.GlobalWorkerOptions.workerSrc = worker
 
 type ReaderMode = 'single' | 'double' | 'scroll'
-const tools = [
+const tools: { id: AnnotationTool; label: string; icon: typeof Pen }[] = [
   { id: 'select', label: '选择', icon: MousePointer2 },
   { id: 'pen', label: '画笔', icon: Pen },
   { id: 'highlight', label: '高亮', icon: Highlighter },
-  { id: 'text', label: '文字', icon: Type },
-  { id: 'note', label: '便签', icon: StickyNote },
-  { id: 'shape', label: '形状', icon: Shapes },
   { id: 'erase', label: '橡皮擦', icon: Eraser },
 ]
 
-export function PdfReader({ blob }: { blob: Blob }) {
+export function PdfReader({ blob, documentId }: { blob: Blob; documentId: string }) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const thumbs = useRef<HTMLDivElement>(null)
   const stage = useRef<HTMLDivElement>(null)
@@ -25,8 +23,9 @@ export function PdfReader({ blob }: { blob: Blob }) {
   const [loading, setLoading] = useState(true)
   const [zoom, setZoom] = useState(100)
   const [mode, setMode] = useState<ReaderMode>('single')
-  const [activeTool, setActiveTool] = useState('select')
+  const [activeTool, setActiveTool] = useState<AnnotationTool>('select')
   const [color, setColor] = useState('#398be8')
+  const [strokeWidth, setStrokeWidth] = useState(2)
   const [showThumbs, setShowThumbs] = useState(false)
   // Loop R6: 舞台可用尺寸（已扣除 padding）。窗口缩放、全屏切换、侧栏收放都会触发重算。
   const [box, setBox] = useState({ w: 0, h: 0 })
@@ -128,11 +127,14 @@ export function PdfReader({ blob }: { blob: Blob }) {
         <div className="pdf-zoom"><button aria-label="缩小" onClick={() => setZoom(value => Math.max(50, value - 10))}><Minus size={15} /></button><span title="100% = 适应窗口">{zoom === 100 ? '适应' : `${zoom}%`}</span><button aria-label="放大" onClick={() => setZoom(value => Math.min(180, value + 10))}><Plus size={15} /></button><button aria-label="适应窗口" title="适应窗口" onClick={() => setZoom(100)}><RotateCcw size={15} /></button></div>
         <button className="pdf-thumbs-toggle" aria-label="页面缩略图" aria-pressed={showThumbs} title="页面缩略图" onClick={() => setShowThumbs(value => !value)}><List size={15} /></button>
       </header>
-      <div className="pdf-stage" ref={stage}><button className="pdf-side-button left" aria-label="上一页" disabled={!pdf || page === 1} onClick={() => go(page - 1)}><ChevronLeft size={23} /></button><div className="pdf-page-wrap"><canvas ref={canvas} /></div><button className="pdf-side-button right" aria-label="下一页" disabled={!pdf || page === pdf?.numPages} onClick={() => go(page + 1)}><ChevronRight size={23} /></button></div>
+      <div className="pdf-stage" ref={stage}><button className="pdf-side-button left" aria-label="上一页" disabled={!pdf || page === 1} onClick={() => go(page - 1)}><ChevronLeft size={23} /></button><div className="pdf-page-wrap"><AnnotationLayer documentId={documentId} page={page} tool={activeTool} color={color} width={strokeWidth}><canvas ref={canvas} /></AnnotationLayer></div><button className="pdf-side-button right" aria-label="下一页" disabled={!pdf || page === pdf?.numPages} onClick={() => go(page + 1)}><ChevronRight size={23} /></button></div>
       <div className="pdf-bottom-controls">
         <div className="pdf-tools" role="toolbar" aria-label="批注工具">{tools.map(({ id, label, icon: Icon }) => <button key={id} title={label} aria-label={label} aria-pressed={activeTool === id} className={`pdf-tool-button${activeTool === id ? ' active' : ''}`} onClick={() => setActiveTool(id)}><Icon size={17} /></button>)}</div>
         <span className="pdf-tool-separator" />
         <div className="pdf-colors">{['#f5df49', '#f1788f', '#a9d787', '#398be8'].map(value => <button key={value} className={`pdf-color-swatch${color === value ? ' active' : ''}`} style={{ '--swatch': value } as React.CSSProperties} title={`颜色 ${value}`} aria-label={`选择颜色 ${value}`} aria-pressed={color === value} onClick={() => setColor(value)} />)}</div>
+        <span className="pdf-tool-separator" />
+        <label className="pdf-stroke-width" title="笔迹粗细">粗细<input type="range" min="1" max="8" value={strokeWidth} onChange={event => setStrokeWidth(Number(event.target.value))} aria-label="笔迹粗细" /><span>{strokeWidth}</span></label>
+        <AnnotationControls documentId={documentId} page={page} />
         <span className="pdf-tool-separator" />
         <div className="pdf-pager"><button disabled={!pdf || page === 1} onClick={() => go(1)}>首页</button><input aria-label="快速翻页" type="range" min="1" max={pdf?.numPages ?? 1} value={page} disabled={!pdf} onChange={event => go(Number(event.target.value))} /><span>{pdf ? `${page} / ${pdf.numPages}` : '正在打开…'}</span><button disabled={!pdf || page === pdf.numPages} onClick={() => go(page + 1)}>下一页</button></div>
       </div>

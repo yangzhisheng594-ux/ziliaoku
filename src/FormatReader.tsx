@@ -1,11 +1,22 @@
 import { useEffect, useRef, useState } from 'react'
 import DOMPurify from 'dompurify'
 import JSZip from 'jszip'
+import { Eraser, Highlighter, MousePointer2, Pen } from 'lucide-react'
+import { AnnotationLayer, AnnotationControls, type AnnotationTool } from './AnnotationLayer'
 
-export function FormatReader({ file, extension, url }: { file: Blob; extension: string; url: string }) {
+/**
+ * 非 PDF 格式预览。PPTX 以列表模式纵向铺开，并在内容之上叠加批注层；
+ * 批注按 documentId 绑定本机存储，与 PDF 使用同一套笔迹数据结构。
+ */
+export function FormatReader({ file, extension, url, documentId }: { file: Blob; extension: string; url: string; documentId: string }) {
   const container = useRef<HTMLDivElement>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [tool, setTool] = useState<AnnotationTool>('select')
+  const [color, setColor] = useState('#398be8')
+  const [width, setWidth] = useState(2)
+  const annotatable = extension === 'pptx'
+
   useEffect(() => {
     let active = true
     const root = container.current
@@ -59,5 +70,21 @@ export function FormatReader({ file, extension, url }: { file: Blob; extension: 
     })().catch(error => { if (active) setError(`打开失败：${error.message}`) })
     return () => { active = false }
   }, [file, extension])
-  return <div className="format-reader">{error && <p role="alert">{error}</p>}{busy && <p className="format-busy" role="status">正在渲染幻灯片，文件较大时需要几秒…</p>}{['mp3','wav','ogg','m4a','aac'].includes(extension) && <audio controls src={url} />}{['mp4','webm','mov','m4v'].includes(extension) && <video controls src={url} style={{maxWidth:'100%'}} />}<div ref={container} /></div>
+
+  const content = <div ref={container} />
+  return <div className="format-reader">
+    {error && <p role="alert">{error}</p>}
+    {busy && <p className="format-busy" role="status">正在渲染幻灯片，文件较大时需要几秒…</p>}
+    {['mp3','wav','ogg','m4a','aac'].includes(extension) && <audio controls src={url} />}
+    {['mp4','webm','mov','m4v'].includes(extension) && <video controls src={url} style={{maxWidth:'100%'}} />}
+    {annotatable && <div className="ppt-annotation-toolbar" role="toolbar" aria-label="幻灯片批注">
+      {([['select', '选择', MousePointer2], ['pen', '画笔', Pen], ['highlight', '高亮', Highlighter], ['erase', '橡皮擦', Eraser]] as [AnnotationTool, string, typeof Pen][]).map(([id, label, Icon]) => <button key={id} title={label} aria-label={label} aria-pressed={tool === id} className={tool === id ? 'active' : ''} onClick={() => setTool(id)}><Icon size={16} /></button>)}
+      <span className="annotation-toolbar-divider" />
+      {['#f5df49', '#f1788f', '#a9d787', '#398be8'].map(value => <button key={value} className={`ppt-color-swatch${color === value ? ' active' : ''}`} style={{ background: value }} title={`颜色 ${value}`} aria-label={`选择颜色 ${value}`} onClick={() => setColor(value)} />)}
+      <span className="annotation-toolbar-divider" />
+      <input type="range" min="1" max="8" value={width} onChange={event => setWidth(Number(event.target.value))} aria-label="笔迹粗细" title="笔迹粗细" />
+      <AnnotationControls documentId={documentId} page={0} />
+    </div>}
+    {annotatable ? <AnnotationLayer documentId={documentId} page={0} tool={tool} color={color} width={width}>{content}</AnnotationLayer> : content}
+  </div>
 }

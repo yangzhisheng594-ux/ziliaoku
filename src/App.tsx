@@ -3,7 +3,7 @@ import { invoke } from '@tauri-apps/api/core'
 import {
   Archive, ArrowDownUp, BookOpen, Check, ChevronDown, ChevronLeft, ChevronRight,
   Compass, FileImage, FilePlus2, FileText, Folder, GraduationCap, Grid2X2, MessageCircle,
-  Home, Info, Library, List, LoaderCircle, Menu, MoreHorizontal, NotebookPen, Plus, QrCode, Search, Settings2,
+  Home, Info, Library, List, ListChecks, LoaderCircle, Menu, Mic, MoreHorizontal, NotebookPen, Plus, QrCode, Search, Settings2,
   Upload, X, Trash2, RotateCcw, Star, StarOff, Pin, PinOff,
 } from 'lucide-react'
 import {
@@ -18,22 +18,37 @@ import './ResponsiveFixes.css'
 import './ReferenceRefresh.css'
 import './LibraryRefresh.css'
 import './WeReadAlign.css'
+import './Learning.css'
 import { ShelfNavIcon } from './ShelfNavIcon'
 import { PdfReader } from './PdfReader'
 import { FormatReader } from './FormatReader'
 import { ProfilePage } from './ProfilePage'
 import { Community } from './Community'
+import { Recorder } from './Recorder'
+import { ExamCommunity } from './ExamCommunity'
+import { QuizPage } from './QuizPage'
 
-type Page = 'home' | 'shelf' | 'documents' | 'courses' | 'notes' | 'settings' | 'discover' | 'import' | 'trash'
+type Page = 'home' | 'shelf' | 'documents' | 'courses' | 'notes' | 'settings' | 'discover' | 'import' | 'trash' | 'record' | 'exam' | 'quiz'
 type ViewMode = 'cover' | 'grid' | 'list'
 
 const navItems: { id: Page; label: string; icon: typeof Home }[] = [
+  { id: 'record', label: '课堂录音', icon: Mic },
   { id: 'home', label: '资料', icon: BookOpen },
   { id: 'shelf', label: '分类', icon: Library },
   { id: 'documents', label: '资料库', icon: Archive },
   { id: 'courses', label: '课程中心', icon: GraduationCap },
   { id: 'notes', label: '我的笔记', icon: NotebookPen },
+  { id: 'exam', label: '真题社区', icon: GraduationCap },
+  { id: 'quiz', label: '刷题', icon: ListChecks },
   { id: 'discover', label: '别哭', icon: Compass },
+]
+
+const APP_VERSION = '0.6.0'
+const RELEASE_NOTES = [
+  '课堂录音：本机录音、手动时间点标记、回放与文稿编辑',
+  'PDF / PPT 批注：画笔、高亮、橡皮擦、撤销，笔迹与文件绑定本地保存',
+  '真题社区：搜索、热度排序、点赞收藏、投稿与公告',
+  '刷题：套题计时、整套统一出答案、本地错题本与收藏题',
 ]
 
 const coverColors = ['cover-blue', 'cover-green', 'cover-rose', 'cover-ink', 'cover-lilac', 'cover-mint']
@@ -60,9 +75,9 @@ function formatDate(timestamp: number | null) {
 }
 
 function App() {
-  const [page, updatePage] = useState<Page>('documents')
+  const [page, updatePage] = useState<Page>('record')
   const pageHistory = useRef<Page[]>([])
-  const currentPage = useRef<Page>('home')
+  const currentPage = useRef<Page>('record')
   const setPage = (next: Page) => { if (next !== currentPage.current) { pageHistory.current.push(currentPage.current); currentPage.current = next; updatePage(next) } }
   const [documents, setDocuments] = useState<DocumentRecord[]>([])
   const [shelves, setShelves] = useState<ShelfRecord[]>([])
@@ -93,7 +108,12 @@ function App() {
   selectedCourseRef.current = selectedCourse
   const reloadRef = useRef<() => Promise<void>>(async () => {})
   const [mobileNav, setMobileNav] = useState(false)
+  const [showUpdate, setShowUpdate] = useState(false)
   const fileInput = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    if (localStorage.getItem('ziliaoku-last-version') !== APP_VERSION) setShowUpdate(true)
+  }, [])
 
   useEffect(() => {
     const back = () => {
@@ -385,7 +405,7 @@ function App() {
     URL.revokeObjectURL(url)
   }
 
-  const pageTitle = page === 'home' ? '资料' : page === 'shelf' ? '分类' : page === 'documents' ? '资料库' : page === 'courses' ? '课程中心' : page === 'notes' ? '笔记' : page === 'discover' ? '别哭' : page === 'trash' ? '最近删除' : page === 'import' ? '导入' : '我'
+  const pageTitle = page === 'record' ? '课堂录音' : page === 'exam' ? '真题社区' : page === 'quiz' ? '刷题' : page === 'home' ? '资料' : page === 'shelf' ? '分类' : page === 'documents' ? '资料库' : page === 'courses' ? '课程中心' : page === 'notes' ? '笔记' : page === 'discover' ? '别哭' : page === 'trash' ? '最近删除' : page === 'import' ? '导入' : '我'
 
   if (selectedDocument) {
     const url = URL.createObjectURL(selectedDocument.blob)
@@ -424,6 +444,9 @@ function App() {
           {page === 'import' && <ImportPage busy={busy} onBack={() => setPage('home')} onLocalImport={() => pickFiles()} onRainImport={() => setPage('courses')} />}
           {page === 'courses' && <CoursesPage courses={courseNames} documents={liveDocuments} onBack={() => setPage('import')} onCreate={() => { setDraftName(''); setModal('course') }} onSelect={setSelectedCourse} selectedCourse={selectedCourse} onImport={() => pickFiles()} onOpen={document => void openDocument(document)} onRainImport={async (file, course) => { if (!await importFiles([file], course)) throw new Error("保存失败") }} />}
           {page === 'notes' && <NotesPage notes={notes} documents={liveDocuments} onCreate={() => { setSelectedNote(null); setDraftNoteTitle(''); setDraftNoteContent(''); setModal('note') }} onEdit={note => { setSelectedNote(note); setDraftNoteTitle(note.title); setDraftNoteContent(note.content); setModal('note') }} onDelete={note => void deleteNote(note.id).then(reload)} onExport={exportNote} />}
+          {page === 'record' && <Recorder />}
+          {page === 'exam' && <ExamCommunity />}
+          {page === 'quiz' && <QuizPage />}
           {page === 'discover' && <Community />}
           {page === 'trash' && <TrashPage documents={documents.filter(document => document.deletedAt)} onRestore={document => void restoreDocument(document)} onPurge={document => void purgeDocument(document)} onBack={() => setPage('settings')} />}
           {page === 'settings' && <ProfilePage documents={liveDocuments} noteCount={notes.length} shelfCount={shelves.length} trashCount={documents.filter(document => document.deletedAt).length} onNavigate={setPage} onOpen={document => void openDocument(document)} />}
@@ -442,8 +465,9 @@ function App() {
         <div className="modal-heading"><div><h2>{modal === 'shelf' ? '新建书架' : modal === 'course' ? '添加课程' : selectedNote?.id ? '编辑笔记' : '新建笔记'}</h2><p>{modal === 'shelf' ? '为一组资料建立一个新书架。' : modal === 'course' ? '课程名称会用于整理导入的课件。' : '笔记内容只保存在本机。'}</p></div><button className="icon-button" aria-label="关闭" onClick={() => setModal(null)}><X size={18} /></button></div>
         {modal === 'note' ? <><input className="note-title-input" autoFocus value={draftNoteTitle} onChange={event => setDraftNoteTitle(event.target.value)} placeholder="笔记标题" /><textarea className="note-content-input" value={draftNoteContent} onChange={event => setDraftNoteContent(event.target.value)} placeholder="记录想法、摘录和待办…" /><div className="modal-footer"><span>Markdown · 自动保存在本机</span><button className="button button-primary" onClick={() => void saveNote()}><Check size={16} />保存笔记</button></div></> : <><label className="field-label">名称<input autoFocus value={draftName} onChange={event => setDraftName(event.target.value)} onKeyDown={event => event.key === 'Enter' && (modal === 'shelf' ? void createShelf() : addCourse())} placeholder={modal === 'shelf' ? '例如：阅读清单' : '例如：现代文学导论'} /></label><div className="modal-footer"><button className="button button-secondary" onClick={() => setModal(null)}>取消</button><button className="button button-primary" onClick={() => modal === 'shelf' ? void createShelf() : addCourse()}><Plus size={16} />{modal === 'shelf' ? '创建书架' : '添加课程'}</button></div></>}
       </div></div>}
+      {showUpdate && <div className="modal-backdrop"><div className="modal update-modal" role="dialog" aria-modal="true"><div className="modal-heading"><div><h2>更新到 {APP_VERSION}</h2><p>本次新增功能</p></div><button className="icon-button" aria-label="关闭" onClick={() => { localStorage.setItem('ziliaoku-last-version', APP_VERSION); setShowUpdate(false) }}><X size={18} /></button></div><ul className="update-notes">{RELEASE_NOTES.map(note => <li key={note}>{note}</li>)}</ul><div className="modal-footer"><span>音频、批注、错题只存本机</span><button className="button button-primary" onClick={() => { localStorage.setItem('ziliaoku-last-version', APP_VERSION); setShowUpdate(false) }}><Check size={16} />知道了</button></div></div></div>}
       {toast && <div className="toast"><Check size={16} />{toast}</div>}
-      <nav className="mobile-tabbar"><button className={page === 'home' ? 'active' : ''} onClick={() => setPage('home')}><ShelfNavIcon kind="book" /><span>资料</span></button><button className={['documents', 'shelf', 'courses', 'import'].includes(page) ? 'active' : ''} onClick={() => setPage('documents')}><ShelfNavIcon kind="stack" /><span>库</span></button><button className={page === 'discover' ? 'active' : ''} onClick={() => setPage('discover')}><ShelfNavIcon kind="planet" /><span>别哭</span></button><button className={['settings', 'notes', 'trash'].includes(page) ? 'active' : ''} onClick={() => setPage('settings')}><ShelfNavIcon kind="person" /><span>我</span></button></nav>
+      <nav className="mobile-tabbar"><button className={page === 'record' ? 'active' : ''} onClick={() => setPage('record')}><Mic size={19} /><span>录音</span></button><button className={page === 'home' ? 'active' : ''} onClick={() => setPage('home')}><ShelfNavIcon kind="book" /><span>资料</span></button><button className={['documents', 'shelf', 'courses', 'import'].includes(page) ? 'active' : ''} onClick={() => setPage('documents')}><ShelfNavIcon kind="stack" /><span>库</span></button><button className={page === 'exam' ? 'active' : ''} onClick={() => setPage('exam')}><GraduationCap size={19} /><span>真题</span></button><button className={page === 'quiz' ? 'active' : ''} onClick={() => setPage('quiz')}><ListChecks size={19} /><span>刷题</span></button><button className={['settings', 'notes', 'trash', 'discover'].includes(page) ? 'active' : ''} onClick={() => setPage('settings')}><ShelfNavIcon kind="person" /><span>我</span></button></nav>
     </div>
   )
 }
@@ -852,7 +876,7 @@ function Reader({ document, shelves, url, onClose, onTrash, onToggleShelf, onNew
     void document.blob.text().then(setText).catch(() => setText('此格式暂不支持预览，请在设备上使用对应应用打开。'))
   }, [document, textType])
 
-  return <div className={`reader-shell${pdfType ? ' is-pdf' : ''}`}><header className="reader-topbar"><button className="icon-button" aria-label="返回" onClick={onClose}><ChevronLeft size={21} /></button><span className="reader-title"><b>{document.name}</b><small>{document.extension.toUpperCase()} · {formatSize(document.size)}</small></span><button className="button button-secondary reader-note" onClick={onNewNote}><NotebookPen size={16} />写笔记</button><button className="button button-secondary reader-finish" onClick={() => { const next = !finished; void putDocument({ ...document, progress: next ? 100 : 0 }).then(() => setFinished(next)) }}>{finished ? "已读完" : "标记读完"}</button><button className="icon-button inspector-toggle" aria-label="显示笔记与目录" onClick={() => setInspectorOpen(!inspectorOpen)}><Info size={18} /></button><button className="icon-button" aria-label="移入最近删除" title="移入最近删除" onClick={onTrash}><MoreHorizontal size={20} /></button></header><div className="reader-body"><aside className="reader-rail"><button className="active" title="笔记"><FileText size={18} /></button><button title="阅读目录" disabled><List size={18} /></button></aside><div className="reader-content">{pdfType ? <PdfReader blob={document.blob} /> : imageType ? <img src={url} alt={document.name} /> : textType ? <pre>{text || '正在读取文件…'}</pre> : <div className="format-container"><FormatReader file={document.blob} extension={document.extension} url={url} /><button className="button button-secondary" onClick={() => void openExternal()}>其他应用打开</button></div>}</div><aside className={`reader-inspector ${inspectorOpen ? 'inspector-open' : ''}`}><div className="reader-panel-tabs" role="tablist" aria-label="阅读侧栏">{([['page', '本页笔记'], ['all', '全部笔记'], ['outline', '目录']] as const).map(([id, label]) => <button key={id} role="tab" aria-selected={readerPanelTab === id} className={readerPanelTab === id ? 'active' : ''} onClick={() => setReaderPanelTab(id)}>{label}</button>)}<button className="reader-panel-collapse" aria-label="收起侧栏" onClick={() => setInspectorOpen(false)}>‹‹</button></div>{readerPanelTab === 'outline' ? <div className="reader-panel-content"><div className="reader-outline-current"><span>当前阅读</span><b>{document.name.replace(/\.[^.]+$/, '')}</b></div><p className="reader-panel-empty">暂时无法识别此课件的目录</p></div> : <div className="reader-panel-content"><div className="reader-note-page">阅读进度 {Math.round(document.progress || 0)}%</div><button className="reader-note-card" onClick={onNewNote}><span className="reader-note-mark" /><b>为这一页添加笔记</b><small>选中内容后记录重点和疑问</small></button><div className="reader-note-empty">{readerPanelTab === 'page' ? '本页还没有笔记' : '还没有笔记'}</div><button className="reader-note-compose" onClick={onNewNote}>写下你的疑问或经验…<span>➤</span></button><button className="reader-panel-info" onClick={() => setReaderPanelTab('all')}>{document.name}<small>{formatSize(document.size)} · {formatDate(document.importedAt)}</small></button><div className="reader-shelf-controls"><span>所属书架</span><div>{document.shelfIds.map(id => { const shelf = shelves.find(item => item.id === id); return shelf ? <button key={id} onClick={() => onToggleShelf(id)}>{shelf.name} <X size={11} /></button> : null })}</div>{shelves.some(shelf => !document.shelfIds.includes(shelf.id)) && <select value="" aria-label="加入书架" onChange={event => event.target.value && onToggleShelf(event.target.value)}><option value="" disabled>加入书架…</option>{shelves.filter(shelf => !document.shelfIds.includes(shelf.id)).map(shelf => <option key={shelf.id} value={shelf.id}>{shelf.name}</option>)}</select>}</div><button className="inspector-action comment-placeholder" disabled><MessageCircle size={16} />课程评论区<small>预留</small></button></div>}</aside></div></div>
+  return <div className={`reader-shell${pdfType ? ' is-pdf' : ''}`}><header className="reader-topbar"><button className="icon-button" aria-label="返回" onClick={onClose}><ChevronLeft size={21} /></button><span className="reader-title"><b>{document.name}</b><small>{document.extension.toUpperCase()} · {formatSize(document.size)}</small></span><button className="button button-secondary reader-note" onClick={onNewNote}><NotebookPen size={16} />写笔记</button><button className="button button-secondary reader-finish" onClick={() => { const next = !finished; void putDocument({ ...document, progress: next ? 100 : 0 }).then(() => setFinished(next)) }}>{finished ? "已读完" : "标记读完"}</button><button className="icon-button inspector-toggle" aria-label="显示笔记与目录" onClick={() => setInspectorOpen(!inspectorOpen)}><Info size={18} /></button><button className="icon-button" aria-label="移入最近删除" title="移入最近删除" onClick={onTrash}><MoreHorizontal size={20} /></button></header><div className="reader-body"><aside className="reader-rail"><button className="active" title="笔记"><FileText size={18} /></button><button title="阅读目录" disabled><List size={18} /></button></aside><div className="reader-content">{pdfType ? <PdfReader blob={document.blob} documentId={document.id} /> : imageType ? <img src={url} alt={document.name} /> : textType ? <pre>{text || '正在读取文件…'}</pre> : <div className="format-container"><FormatReader file={document.blob} extension={document.extension} url={url} documentId={document.id} /><button className="button button-secondary" onClick={() => void openExternal()}>其他应用打开</button></div>}</div><aside className={`reader-inspector ${inspectorOpen ? 'inspector-open' : ''}`}><div className="reader-panel-tabs" role="tablist" aria-label="阅读侧栏">{([['page', '本页笔记'], ['all', '全部笔记'], ['outline', '目录']] as const).map(([id, label]) => <button key={id} role="tab" aria-selected={readerPanelTab === id} className={readerPanelTab === id ? 'active' : ''} onClick={() => setReaderPanelTab(id)}>{label}</button>)}<button className="reader-panel-collapse" aria-label="收起侧栏" onClick={() => setInspectorOpen(false)}>‹‹</button></div>{readerPanelTab === 'outline' ? <div className="reader-panel-content"><div className="reader-outline-current"><span>当前阅读</span><b>{document.name.replace(/\.[^.]+$/, '')}</b></div><p className="reader-panel-empty">暂时无法识别此课件的目录</p></div> : <div className="reader-panel-content"><div className="reader-note-page">阅读进度 {Math.round(document.progress || 0)}%</div><button className="reader-note-card" onClick={onNewNote}><span className="reader-note-mark" /><b>为这一页添加笔记</b><small>选中内容后记录重点和疑问</small></button><div className="reader-note-empty">{readerPanelTab === 'page' ? '本页还没有笔记' : '还没有笔记'}</div><button className="reader-note-compose" onClick={onNewNote}>写下你的疑问或经验…<span>➤</span></button><button className="reader-panel-info" onClick={() => setReaderPanelTab('all')}>{document.name}<small>{formatSize(document.size)} · {formatDate(document.importedAt)}</small></button><div className="reader-shelf-controls"><span>所属书架</span><div>{document.shelfIds.map(id => { const shelf = shelves.find(item => item.id === id); return shelf ? <button key={id} onClick={() => onToggleShelf(id)}>{shelf.name} <X size={11} /></button> : null })}</div>{shelves.some(shelf => !document.shelfIds.includes(shelf.id)) && <select value="" aria-label="加入书架" onChange={event => event.target.value && onToggleShelf(event.target.value)}><option value="" disabled>加入书架…</option>{shelves.filter(shelf => !document.shelfIds.includes(shelf.id)).map(shelf => <option key={shelf.id} value={shelf.id}>{shelf.name}</option>)}</select>}</div><button className="inspector-action comment-placeholder" disabled><MessageCircle size={16} />课程评论区<small>预留</small></button></div>}</aside></div></div>
 }
 
 export default App
