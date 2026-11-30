@@ -194,7 +194,7 @@
   .reader-shell.is-pdf .reader-rail { display: none; }
 }
 
-/* 2) 左侧缩略图栏：默认隐藏，顶部目录按钮可展开 */
+/* 2) 左侧缩略图栏：默认显示，顶部目录按钮可收起 */
 .pdf-reader.thumbs-hidden .pdf-thumbnails { display: none; }
 
 /* 3) 舞台占满阅读区；两条工具栏悬浮，不再吃掉页面高度 */

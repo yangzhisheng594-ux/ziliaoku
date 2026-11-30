@@ -84,31 +84,67 @@ export function PdfReader({ blob, documentId }: { blob: Blob; documentId: string
     return () => { live = false; render?.cancel() }
   }, [pdf, page, zoom, box.w, box.h])
 
+  // 缩略图栏：渲染全部页面占位，canvas 进入可视区才真正渲染（IntersectionObserver 懒加载）。
+  // 旧逻辑只渲染当前页附近 9 页，导致多页课件无法滚动浏览全部缩略图。
   useEffect(() => {
     if (!pdf || !thumbs.current || !showThumbs) return
     let live = true
     const container = thumbs.current
     container.replaceChildren()
-    const first = Math.max(1, Math.min(page - 4, pdf.numPages - 8))
-    const last = Math.min(pdf.numPages, first + 8)
-    for (let index = first; index <= last; index += 1) {
-      const item = document.createElement('button')
-      item.className = `pdf-thumb${index === page ? ' active' : ''}`
-      item.title = `第 ${index} 页`
-      item.setAttribute('aria-label', `第 ${index} 页`)
-      item.onclick = () => setPage(index)
-      const thumb = document.createElement('canvas')
-      const label = document.createElement('span'); label.textContent = String(index)
-      item.append(thumb, label); container.append(item)
+    const rendered = new Set<number>()
+    const renderThumb = (index: number, canvas: HTMLCanvasElement) => {
+      if (rendered.has(index)) return
+      rendered.add(index)
       void pdf.getPage(index).then(p => {
         if (!live) return
         const viewport = p.getViewport({ scale: 94 / p.getViewport({ scale: 1 }).width })
-        thumb.width = viewport.width; thumb.height = viewport.height
-        return p.render({ canvas: thumb, viewport }).promise
-      }).catch(() => undefined)
+        canvas.width = viewport.width; canvas.height = viewport.height
+        return p.render({ canvas, viewport }).promise
+      }).catch(error => { rendered.delete(index); console.error('缩略图渲染失败', index, String(error)) })
     }
-    return () => { live = false }
-  }, [pdf, page, showThumbs])
+    const items: HTMLElement[] = []
+    for (let index = 1; index <= pdf.numPages; index += 1) {
+      const item = document.createElement('button')
+      item.className = 'pdf-thumb'
+      item.dataset.index = String(index)
+      item.title = `第 ${index} 页`
+      item.setAttribute('aria-label', `第 ${index} 页`)
+      item.onclick = () => setPage(index)
+      item.append(document.createElement('canvas'))
+      const label = document.createElement('span'); label.textContent = String(index)
+      item.append(label); container.append(item); items.push(item)
+    }
+    // 按可视区渲染：首屏先渲染，滚动时补渲染进入视口的页，避免一次性渲染上百页卡住。
+    const renderVisible = () => {
+      if (!live) return
+      const top = container.scrollTop
+      const bottom = top + container.clientHeight + 160
+      for (const item of items) {
+        const index = Number(item.dataset.index)
+        if (rendered.has(index)) continue
+        if (item.offsetTop > bottom || item.offsetTop + item.offsetHeight < top - 160) continue
+        const canvas = item.querySelector('canvas')
+        if (canvas) renderThumb(index, canvas)
+      }
+    }
+    renderVisible()
+    container.addEventListener('scroll', renderVisible, { passive: true })
+    return () => { live = false; container.removeEventListener('scroll', renderVisible) }
+  }, [pdf, showThumbs])
+
+  // 翻页只更新 active 态并将当前缩略图滚入可视区，不重建 DOM（保留用户滚动位置）
+  useEffect(() => {
+    if (!showThumbs || !thumbs.current) return
+    const container = thumbs.current
+    const items = Array.from(container.querySelectorAll<HTMLElement>('.pdf-thumb'))
+    items.forEach((item, i) => item.classList.toggle('active', i + 1 === page))
+    const current = items[page - 1]
+    if (!current) return
+    const top = current.offsetTop
+    const bottom = top + current.offsetHeight
+    if (top < container.scrollTop) container.scrollTop = Math.max(0, top - 8)
+    else if (bottom > container.scrollTop + container.clientHeight) container.scrollTop = bottom - container.clientHeight + 8
+  }, [page, showThumbs, pdf])
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => { if (event.key === 'ArrowLeft') go(page - 1); if (event.key === 'ArrowRight' || event.key === ' ') { event.preventDefault(); go(page + 1) } }
