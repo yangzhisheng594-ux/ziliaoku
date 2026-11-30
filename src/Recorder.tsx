@@ -2,10 +2,19 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { BookmarkCheck, Check, Flag, ImagePlus, Mic, Pause, Play, RefreshCw, Sparkles, Square, Trash2, UserRound, X } from 'lucide-react'
 import {
   acceptAudio, DEFAULT_SPEAKER_NAMES, enrollSpeaker, getEngineStatus, getSpeakers, identifySpeaker,
-  newTranscriptLine, recognizeImage, resampleTo16k, resetAsr, SPEAKER_IDS,
+  newSessionId, newTranscriptLine, recognizeImage, resampleTo16k, resetAsr, SPEAKER_IDS, toPcm16,
   type EngineStatus, type OcrLine, type SpeakerId, type TranscriptLine,
 } from './lib/asrEngine'
 import { formatDuration, getAll, newId, put, remove, type Mark, type Recording } from './lib/localStore'
+
+/** 流式模型不输出标点：长句补句号、疑问句补问号，文稿可读性明显提升。 */
+function withTailPunctuation(text: string): string {
+  const trimmed = text.trim()
+  if (!trimmed) return ''
+  if (/[。！？!?…；;]$/.test(trimmed)) return trimmed
+  if (/(吗|呢|么|嘛)$/.test(trimmed)) return `${trimmed}？`
+  return trimmed.length >= 10 ? `${trimmed}。` : trimmed
+}
 
 /** 课堂录音：音频、转写、说话人数据全部本机处理。 */
 export function Recorder() {
@@ -52,6 +61,20 @@ export function Recorder() {
   const speakerRef = useRef<SpeakerId | 'unknown'>('unknown')
   const lastIdentifyAt = useRef(0)
   const elapsedRef = useRef(0)
+  // 分片串行发送：旧实现每 42ms 就并发发一次 HTTP，服务端多线程乱序写同一个流，
+  // 字词会被打乱——这是"识别糟糕"最主要的原因。这里改成攒 0.3s 一片、严格串行。
+  const queueRef = useRef<Int16Array[]>([])
+  const sendingRef = useRef(false)
+  const lastPushAt = useRef(0)
+  const sessionRef = useRef('')
+  const speakerBufferRef = useRef<Int16Array>(new Int16Array(0))
+  const pausedRef = useRef(false)
+  // 极简能量 VAD：安静段整段置零再送识别。paraformer 没有内置 VAD，
+  // 把底噪喂进去会在句首吐出一串"幻觉字"（实测出现过"脚的的"这类开头），
+  // 所以先在客户端做静音门限，保留 4 帧挂尾避免切掉字头。
+  const noiseFloorRef = useRef(70)
+  const hangoverRef = useRef(0)
+  const enrolledRef = useRef<SpeakerId[]>([])
   const audioRef = useRef<HTMLAudioElement>(null)
   const [audioUrl, setAudioUrl] = useState('')
   const imageRef = useRef<HTMLInputElement>(null)
@@ -92,6 +115,7 @@ export function Recorder() {
     return () => window.clearInterval(timer)
   }, [load, refreshEngine])
   useEffect(() => () => { if (audioUrl) URL.revokeObjectURL(audioUrl) }, [audioUrl])
+  useEffect(() => { enrolledRef.current = enrolled }, [enrolled])
 
   useEffect(() => {
     if (!recording || paused) return
@@ -102,17 +126,75 @@ export function Recorder() {
     return () => window.clearInterval(timer)
   }, [recording, paused])
 
-  // 实时分片：每 100ms 送一次 16k PCM16 到本地引擎；识别结果立即上屏。
-  const pushAudio = useCallback((pcm: Int16Array) => {
+  // 实时分片：攒约 0.3 秒（16k 下约 5000 点）送一次，串行发送保证顺序；识别结果立即上屏。
+  const flushQueue = useCallback(() => {
+    if (sendingRef.current) return
+    const pending = queueRef.current
+    if (!pending.length) return
+    queueRef.current = []
+    const total = pending.reduce((sum, item) => sum + item.length, 0)
+    if (!total) return
+    const merged = new Int16Array(total)
+    let cursor = 0
+    for (const item of pending) { merged.set(item, cursor); cursor += item.length }
     const offset = elapsedRef.current
-    void acceptAudio(pcm).then(result => {
+    sendingRef.current = true
+    void acceptAudio(merged, sessionRef.current).then(result => {
       for (const item of result.text) {
-        if (!item.text.trim()) continue
-        const line = newTranscriptLine(speakerRef.current, item.text, offset, true)
+        const text = withTailPunctuation(item.text)
+        if (!text.trim()) continue
+        const line = newTranscriptLine(speakerRef.current, text, offset, true)
         linesRef.current = [...linesRef.current, line]
         setLines(linesRef.current)
       }
       setPartial(result.partial || '')
+    }).catch(() => undefined).finally(() => {
+      sendingRef.current = false
+      // 期间又攒了新分片，继续发（永远只有一条请求在飞）
+      if (queueRef.current.length) flushQueue()
+    })
+  }, [])
+
+  // 安静段置零：噪声底随环境缓慢跟随，门限取噪声底的 2.4 倍（不低于 45）。
+  const gateNoise = (pcm: Int16Array) => {
+    let sum = 0
+    for (let i = 0; i < pcm.length; i += 1) sum += pcm[i] * pcm[i]
+    const rms = Math.sqrt(sum / Math.max(1, pcm.length))
+    const floor = noiseFloorRef.current
+    const gate = Math.max(floor * 2.4, 45)
+    if (rms > gate) { hangoverRef.current = 4 } else { if (hangoverRef.current > 0) hangoverRef.current -= 1 }
+    noiseFloorRef.current = floor * 0.95 + Math.min(rms, floor * 2) * 0.05
+    // 不硬置零：整段抹平会让模型在"突然出声"的第一帧吐出重复字，
+    // 改成压到 1/16 的残量，保留极低电平的自然过渡。
+    if (hangoverRef.current <= 0 && rms <= gate) {
+      for (let i = 0; i < pcm.length; i += 1) pcm[i] = (pcm[i] / 16) | 0
+    }
+    return pcm
+  }
+
+  const pushAudio = useCallback((pcm: Int16Array) => {
+    queueRef.current.push(pcm)
+    const now = Date.now()
+    if (now - lastPushAt.current >= 300) { lastPushAt.current = now; flushQueue() }
+  }, [flushQueue])
+
+  const appendSpeakerWindow = (pcm: Int16Array) => {
+    const previous = speakerBufferRef.current
+    const combined = new Int16Array(previous.length + pcm.length)
+    combined.set(previous, 0)
+    combined.set(pcm, previous.length)
+    // 只保留最近 2 秒（32k 点，约 64KB），足够算一次 CAM++ embedding
+    speakerBufferRef.current = combined.length > 32000 ? combined.slice(combined.length - 32000) : combined
+  }
+
+  const maybeIdentify = useCallback(() => {
+    if (!enrolledRef.current.length) return
+    if (speakerBufferRef.current.length < 16000) return // 至少 1 秒有效音频，服务端才算得出 embedding
+    void identifySpeaker(speakerBufferRef.current).then(result => {
+      if (result.speaker === 'unknown') return
+      if (result.speaker === speakerRef.current) return
+      speakerRef.current = result.speaker
+      setCurrentSpeaker(result.speaker)
     }).catch(() => undefined)
   }, [])
 
@@ -140,13 +222,17 @@ export function Recorder() {
           blob, marks: marksRef.current, transcript,
         }
         void put('recordings', record).then(() => { void load(); setDraftTitle(record.title) }).catch(e => setError(String(e)))
-        void resetAsr().catch(() => undefined)
+        // 等最后一批分片识别完再清状态，否则收尾那句话会被丢掉
+        const finishedSession = sessionRef.current
+        window.setTimeout(() => { void resetAsr(finishedSession).catch(() => undefined) }, 1200)
       }
       recorder.start(1000)
       recorderRef.current = recorder
 
-      const context = new AudioContext()
+      const context = new AudioContext({ sampleRate: 16000, latencyHint: 'interactive' })
       await context.resume()
+      // 让浏览器/WebView 内部完成 48k→16k 的高质量重采样；拿不到 16k 才走本地兜底重采样
+      const sessionRate = context.sampleRate
       audioContextRef.current = context
       const source = context.createMediaStreamSource(stream)
       sourceRef.current = source
@@ -154,19 +240,14 @@ export function Recorder() {
       const processor = context.createScriptProcessor(2048, 1, 1)
       processorRef.current = processor
       processor.onaudioprocess = event => {
-        const pcm = resampleTo16k(event.inputBuffer.getChannelData(0), context.sampleRate)
-        pushAudio(pcm)
-        // 每 5 秒做一次说话人判定，避免每帧都调用
+        if (pausedRef.current) return
+        const frame = event.inputBuffer.getChannelData(0)
+        const pcm = sessionRate === 16000 ? toPcm16(frame) : resampleTo16k(frame, sessionRate)
+        pushAudio(gateNoise(pcm))
+        appendSpeakerWindow(pcm)
+        // 每 6 秒做一次说话人判定（用最近 2 秒窗口，服务端才凑得够 embedding 长度）
         const now = Date.now()
-        if (speakerRef.current === 'unknown' || now - lastIdentifyAt.current > 5000) {
-          lastIdentifyAt.current = now
-          void identifySpeaker(pcm).then(result => {
-            if (result.speaker !== 'unknown') {
-              speakerRef.current = result.speaker
-              setCurrentSpeaker(result.speaker)
-            }
-          }).catch(() => undefined)
-        }
+        if (now - lastIdentifyAt.current > 6000) { lastIdentifyAt.current = now; maybeIdentify() }
       }
       // 经静音 gain 连输出：ScriptProcessor 必须有下游才会触发 onaudioprocess，
       // 但直连 destination 会把麦克风声音回放出来造成啸叫。
@@ -181,6 +262,15 @@ export function Recorder() {
       pausedTotal.current = 0
       elapsedRef.current = 0
       speakerRef.current = 'unknown'
+      speakerBufferRef.current = new Int16Array(0)
+      queueRef.current = []
+      sendingRef.current = false
+      lastPushAt.current = 0
+      lastIdentifyAt.current = 0
+      noiseFloorRef.current = 70
+      hangoverRef.current = 0
+      sessionRef.current = newSessionId()
+      pausedRef.current = false
       setCurrentSpeaker('unknown')
       setElapsed(0)
       setRecording(true)
@@ -205,11 +295,12 @@ export function Recorder() {
   const pause = () => {
     const recorder = recorderRef.current
     if (!recorder) return
-    if (paused) { recorder.resume(); pausedTotal.current += Date.now() - pausedAt.current; setPaused(false) }
-    else { recorder.pause(); pausedAt.current = Date.now(); setPaused(true) }
+    if (paused) { recorder.resume(); pausedRef.current = false; pausedTotal.current += Date.now() - pausedAt.current; setPaused(false) }
+    else { recorder.pause(); pausedRef.current = true; pausedAt.current = Date.now(); setPaused(true) }
   }
 
   const stop = () => {
+    flushQueue()
     recorderRef.current?.stop()
     streamRef.current?.getTracks().forEach(track => track.stop())
     stopAudioGraph()
@@ -235,14 +326,15 @@ export function Recorder() {
     setCalibrating(id); setError('')
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-      const context = new AudioContext()
+      const context = new AudioContext({ sampleRate: 16000 })
       await context.resume()
       const source = context.createMediaStreamSource(stream)
       const processor = context.createScriptProcessor(2048, 1, 1)
       const chunks: Int16Array[] = []
       let count = 0
       processor.onaudioprocess = event => {
-        chunks.push(resampleTo16k(event.inputBuffer.getChannelData(0), context.sampleRate))
+        const frame = event.inputBuffer.getChannelData(0)
+        chunks.push(context.sampleRate === 16000 ? toPcm16(frame) : resampleTo16k(frame, context.sampleRate))
         count += 1
         if (count >= 30) {
           processor.disconnect(); source.disconnect(); void context.close()
