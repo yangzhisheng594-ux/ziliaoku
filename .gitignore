@@ -16,6 +16,10 @@ __pycache__/
 *.py[cod]
 src-tauri/target/
 src-tauri/binaries/
+src-tauri/resources/models/
+.venv-asr/
+models/
+
 src-tauri/gen/android/.gradle/
 src-tauri/gen/android/build/
 src-tauri/gen/android/app/build/

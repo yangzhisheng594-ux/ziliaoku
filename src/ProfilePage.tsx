@@ -17,7 +17,7 @@ export function ProfilePage({ documents, noteCount, shelfCount, trashCount, onNa
   return <section className="personal-page weread-me">
     <header className="me-header">
       <img src="/app-icon.png" alt=""/>
-      <div className="me-name-row"><h1>我</h1><span className="me-badge">0.6.2</span></div>
+      <div className="me-name-row"><h1>我</h1><span className="me-badge">0.7.0</span></div>
     </header>
     <div className="me-group me-duo">
       <button onClick={()=>setFilter('time')}><span className="personal-symbol orange"><Clock/></span><span className="me-duo-text"><b>阅读时长</b><small>{Math.floor(total/60)} 分钟</small></span></button>
@@ -39,6 +39,6 @@ export function ProfilePage({ documents, noteCount, shelfCount, trashCount, onNa
     <div className="me-group me-list">
       <button onClick={()=>onNavigate('trash')}><span className="personal-symbol grey"><Trash2/></span><span className="me-list-text"><b>最近删除</b><small>{trashCount ? `${trashCount} 份，可恢复或彻底删除` : '删除的资料会保留在这里'}</small></span><ChevronRight size={18}/></button>
     </div>
-    <div className="personal-version">资料哭 · 0.6.2</div>
+    <div className="personal-version">资料哭 · 0.7.0</div>
   </section>
 }

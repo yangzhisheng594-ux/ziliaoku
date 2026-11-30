@@ -2,6 +2,9 @@ use tauri::Manager;
 #[cfg(target_os = "windows")]
 use tauri_plugin_shell::process::CommandChild;
 
+#[cfg(target_os = "windows")]
+struct AsrChild(std::sync::Mutex<Option<CommandChild>>);
+
 #[tauri::command]
 fn rain_import_supported() -> bool {
   cfg!(target_os = "windows")
@@ -65,8 +68,24 @@ pub fn run() {
           .spawn()?;
         app.manage(std::sync::Mutex::<Option<CommandChild>>::new(Some(child)));
         tauri::async_runtime::spawn(async move {
-          while events.recv().await.is_some() {}
+            while events.recv().await.is_some() {}
         });
+
+        // 本地语音引擎 sidecar：失败不影响主应用（前端会显示「引擎未就绪」）
+        let asr = app
+            .handle()
+            .shell()
+            .sidecar("asr-connector")
+            .and_then(|command| command.spawn());
+        match asr {
+            Ok((mut events, child)) => {
+                app.manage(AsrChild(std::sync::Mutex::new(Some(child))));
+                tauri::async_runtime::spawn(async move {
+                    while events.recv().await.is_some() {}
+                });
+            }
+            Err(error) => eprintln!("[asr-connector] 启动失败：{error}"),
+        }
       }
       if cfg!(debug_assertions) {
         app.handle().plugin(
@@ -84,6 +103,14 @@ pub fn run() {
       if matches!(event, tauri::RunEvent::Exit) {
         if let Some(child) = app_handle.try_state::<std::sync::Mutex<Option<CommandChild>>>() {
           if let Ok(mut process) = child.lock() {
+            if let Some(process) = process.take() {
+              let _ = process.kill();
+            }
+          }
+        }
+        // 本地语音引擎随主应用退出
+        if let Some(asr) = app_handle.try_state::<AsrChild>() {
+          if let Ok(mut process) = asr.0.lock() {
             if let Some(process) = process.take() {
               let _ = process.kill();
             }

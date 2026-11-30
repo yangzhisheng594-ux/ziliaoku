@@ -176,3 +176,34 @@
   .mobile-tabbar button svg { width: 18px; height: 18px; }
   .pdf-bottom-controls .pdf-stroke-width input { width: 40px; flex-basis: 40px; }
 }
+
+/* 本地语音引擎：说话人 / 实时转写 / 重点 / OCR */
+.recorder-privacy.ready { color: #2f8a5b; border-color: #cfe5d9; }
+.speaker-panel, .transcript-panel, .keypoint-panel, .ocr-panel { border: 1px solid var(--line); border-radius: 8px; background: #fff; padding: 0 14px 14px; margin-bottom: 12px; }
+.speaker-panel .recorder-subhead b, .keypoint-panel .recorder-subhead b, .ocr-panel .recorder-subhead b { display: flex; align-items: center; gap: 6px; }
+.speaker-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.speaker-item { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--line); border-radius: 6px; }
+.speaker-name { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; border: 0; background: transparent; padding: 0; font-size: 13px; color: var(--ink); text-align: left; }
+.speaker-name span { font-size: 10px; color: var(--ink-3); }
+.speaker-calibrate { padding: 4px 0; border: 1px solid var(--line); border-radius: 4px; background: #fff; color: var(--accent); font-size: 11px; }
+.speaker-calibrate:disabled { color: var(--ink-3); }
+.speaker-edit { display: flex; align-items: center; gap: 4px; }
+.speaker-edit input { min-width: 0; width: 100%; padding: 4px 5px; border: 1px solid var(--accent); border-radius: 3px; font-size: 12px; }
+.speaker-edit button { flex-shrink: 0; border: 0; background: transparent; color: var(--accent); }
+.speaker-hint { margin: 10px 0 0; font-size: 11px; color: var(--ink-3); }
+.transcript-list { max-height: 320px; overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; }
+.transcript-line { display: flex; align-items: baseline; gap: 9px; padding: 8px 10px; border-bottom: 1px solid var(--line); font-size: 12px; line-height: 1.6; }
+.transcript-line:last-child { border-bottom: 0; }
+.transcript-line.is-partial { color: var(--ink-3); background: #fbfcfd; }
+.transcript-time { flex-shrink: 0; border: 0; background: transparent; color: var(--accent); font-size: 10px; font-variant-numeric: tabular-nums; }
+.transcript-line b { flex-shrink: 0; color: var(--ink-2); font-weight: 600; }
+.transcript-line > span:last-child { flex: 1; overflow-wrap: anywhere; }
+.keypoint-row { display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 7px 0; border: 0; border-bottom: 1px solid var(--line); background: transparent; text-align: left; font-size: 12px; color: var(--ink-2); }
+.keypoint-row:last-child { border-bottom: 0; }
+.keypoint-row svg { flex-shrink: 0; color: var(--accent); }
+.keypoint-row span { flex-shrink: 0; color: var(--accent); font-size: 10px; }
+.ocr-result { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.ocr-result label { display: flex; align-items: center; gap: 8px; }
+.ocr-result input { flex: 1; padding: 6px 8px; border: 1px solid var(--line); border-radius: 4px; font-size: 12px; }
+.ocr-result small { color: var(--ink-3); font-size: 10px; }
+@media (max-width: 760px) { .speaker-grid { grid-template-columns: 1fr 1fr; } }
