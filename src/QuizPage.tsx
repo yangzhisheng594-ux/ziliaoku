@@ -10,6 +10,7 @@ export function QuizPage() {
   const [submitted, setSubmitted] = useState(false)
   const [elapsed, setElapsed] = useState(0)
   const [reviews, setReviews] = useState<ReviewItem[]>([])
+  const [allQuestions, setAllQuestions] = useState<QuizQuestion[]>([])
   const [comments, setComments] = useState<Comment[]>([])
   const [draft, setDraft] = useState('')
   const [message, setMessage] = useState('')
@@ -19,13 +20,21 @@ export function QuizPage() {
   const pausedTotal = useRef(0)
 
   const loadReviews = async () => setReviews(await getAll<ReviewItem>('reviews'))
+  const loadAllQuestions = async () => setAllQuestions(await getAll<QuizQuestion>('questions'))
   useEffect(() => {
     void (async () => {
       await ensureSeed()
+      await loadAllQuestions()
       await loadReviews()
       setComments(await getAll<Comment>('comments'))
     })().catch(e => setMessage(String(e)))
   }, [])
+
+  // 错题本/收藏题依赖全量题目：刷新后只靠内存里的当前套题会变成空列表
+  useEffect(() => {
+    if (tab === 'sets') return
+    void loadAllQuestions().catch(() => undefined)
+  }, [tab])
 
   useEffect(() => {
     if (!setId || submitted) return
@@ -74,10 +83,10 @@ export function QuizPage() {
 
   const score = useMemo(() => questions.filter(q => answers[q.id] === q.answer).length, [questions, answers])
   const list = useMemo(() => {
-    if (tab === 'wrong') return questions.filter(q => (reviews.find(r => r.questionId === q.id)?.wrongCount ?? 0) > 0)
-    if (tab === 'favorite') return questions.filter(q => reviews.find(r => r.questionId === q.id)?.favorite)
+    if (tab === 'wrong') return allQuestions.filter(q => (reviews.find(r => r.questionId === q.id)?.wrongCount ?? 0) > 0)
+    if (tab === 'favorite') return allQuestions.filter(q => reviews.find(r => r.questionId === q.id)?.favorite)
     return questions
-  }, [tab, questions, reviews])
+  }, [tab, questions, allQuestions, reviews])
   const hiddenCount = comments.filter(c => c.status === 'hidden').length
 
   if (setId) return <section className="quiz-page">
@@ -89,7 +98,7 @@ export function QuizPage() {
       {submitted && <div className="quiz-analysis"><b>{answers[question.id] === question.answer ? <><Check size={15} />回答正确</> : <><X size={15} />回答错误 · 正确答案 {'ABCD'[question.answer]}</>}</b><p>{question.analysis}</p><small>{question.source === 'ai' ? 'AI 生成模拟题' : '真题'} · {question.course}</small></div>}
     </article>)}</div>
     {!submitted ? <div className="quiz-submit"><span>已作答 {Object.keys(answers).length} / {questions.length}</span><button className="button button-primary" onClick={() => void submit()}><Flag size={16} />提交整套</button></div> : <div className="quiz-result"><b>得分 {score} / {questions.length}</b><span>用时 {formatDuration(elapsed)}</span><button className="button button-secondary" onClick={() => void openSet(setId)}><RotateCcw size={15} />再做一次</button></div>}
-    <div className="quiz-comments"><div className="recorder-subhead"><b>评论区</b><small>先发后审 · 敏感词自动隐藏</small></div>{comments.filter(c => c.targetId === setId && c.status === 'visible').map(c => <p key={c.id}><MessageCircle size={14} />{c.body}<time>{new Date(c.createdAt).toLocaleDateString('zh-CN')}</time></p>)}{hiddenCount > 0 && <small className="quiz-hidden-note">{hiddenCount} 条评论因敏感词被隐藏</small>}<div className="quiz-comment-input"><input value={draft} onChange={e => setDraft(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') void sendComment() }} placeholder="写下你的想法…" /><button className="button button-secondary" onClick={() => void sendComment()}><Send size={15} />发布</button></div><small className="quiz-no-dm">社区已关闭私信，禁止私下交易。</small></div>
+    <div className="quiz-comments"><div className="recorder-subhead"><b>评论区</b><small>发布前校验敏感词</small></div>{comments.filter(c => c.targetId === setId && c.status === 'visible').map(c => <p key={c.id}><MessageCircle size={14} />{c.body}<time>{new Date(c.createdAt).toLocaleDateString('zh-CN')}</time></p>)}{hiddenCount > 0 && <small className="quiz-hidden-note">{hiddenCount} 条评论因敏感词被隐藏</small>}<div className="quiz-comment-input"><input value={draft} onChange={e => setDraft(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') void sendComment() }} placeholder="写下你的想法…" /><button className="button button-secondary" onClick={() => void sendComment()}><Send size={15} />发布</button></div><small className="quiz-no-dm">社区已关闭私信，禁止私下交易。</small></div>
   </section>
 
   return <section className="quiz-page">

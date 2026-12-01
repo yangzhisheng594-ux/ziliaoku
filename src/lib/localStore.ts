@@ -13,7 +13,8 @@ export type Recording = {
   title: string
   createdAt: number
   durationMs: number
-  blob: Blob
+  /** 手机端系统语音与录音抢麦克风时只存文稿，没有音频文件 */
+  blob?: Blob
   marks: Mark[]
   transcript: string
 }
@@ -161,10 +162,10 @@ export function filterSensitive(text: string) {
 export const BAD_WORDS = SENSITIVE
 
 const seedMaterials: Omit<Material, 'id'>[] = [
-  { title: '水域生态学 · 期末复习提纲', course: '水域生态学', subject: '专业课', kind: 'pdf', source: 'seed', netdiskUrl: '', tags: ['期末', '提纲'], likes: 128, createdAt: Date.now() - 86400000 * 2, status: 'approved', fileName: '' },
-  { title: '高等数学（下）· 历年真题合集', course: '高等数学', subject: '公共课', kind: 'pdf', source: 'seed', netdiskUrl: '', tags: ['真题', '高数'], likes: 96, createdAt: Date.now() - 86400000 * 5, status: 'approved', fileName: '' },
-  { title: '大学英语四级 · 写作模板', course: '大学英语', subject: '公共课', kind: 'image', source: 'seed', netdiskUrl: '', tags: ['四级', '写作'], likes: 74, createdAt: Date.now() - 86400000 * 8, status: 'approved', fileName: '' },
-  { title: '普通生物学 · 章节思维导图', course: '普通生物学', subject: '专业课', kind: 'image', source: 'seed', netdiskUrl: '', tags: ['导图'], likes: 52, createdAt: Date.now() - 86400000 * 12, status: 'approved', fileName: '' },
+  { title: '水域生态学 · 期末复习提纲', course: '水域生态学', subject: '专业课', kind: 'pdf', source: 'seed', netdiskUrl: '', tags: ['期末', '提纲'], likes: 0, createdAt: Date.now() - 86400000 * 2, status: 'approved', fileName: '' },
+  { title: '高等数学（下）· 历年真题合集', course: '高等数学', subject: '公共课', kind: 'pdf', source: 'seed', netdiskUrl: '', tags: ['真题', '高数'], likes: 0, createdAt: Date.now() - 86400000 * 5, status: 'approved', fileName: '' },
+  { title: '大学英语四级 · 写作模板', course: '大学英语', subject: '公共课', kind: 'image', source: 'seed', netdiskUrl: '', tags: ['四级', '写作'], likes: 0, createdAt: Date.now() - 86400000 * 8, status: 'approved', fileName: '' },
+  { title: '普通生物学 · 章节思维导图', course: '普通生物学', subject: '专业课', kind: 'image', source: 'seed', netdiskUrl: '', tags: ['导图'], likes: 0, createdAt: Date.now() - 86400000 * 12, status: 'approved', fileName: '' },
 ]
 
 const seedQuestions: Omit<QuizQuestion, 'id'>[] = [
@@ -204,3 +205,4 @@ export function formatDuration(ms: number) {
   const ss = String(total % 60).padStart(2, '0')
   return `${mm}:${ss}`
 }
+

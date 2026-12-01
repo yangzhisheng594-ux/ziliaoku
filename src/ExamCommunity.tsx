@@ -14,6 +14,7 @@ export function ExamCommunity() {
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState<'latest' | 'hot'>('hot')
   const [favorites, setFavorites] = useState<string[]>([])
+  const [liked, setLiked] = useState<string[]>([])
   const [section, setSection] = useState<'feed' | 'announce' | 'favorite' | 'feedback'>('feed')
   const [form, setForm] = useState(false)
   const [title, setTitle] = useState('')
@@ -30,9 +31,10 @@ export function ExamCommunity() {
 
   const load = async () => {
     await ensureSeed()
-    const [rows, fav] = await Promise.all([getAll<Material>('materials'), getMeta<string[]>('favorite-materials', [])])
+    const [rows, fav, likedRows] = await Promise.all([getAll<Material>('materials'), getMeta<string[]>('favorite-materials', []), getMeta<string[]>('liked-materials', [])])
     setMaterials(rows)
     setFavorites(fav)
+    setLiked(likedRows)
   }
   useEffect(() => { void load().catch(e => setMessage(String(e))) }, [])
 
@@ -46,7 +48,11 @@ export function ExamCommunity() {
   const toggleLike = async (id: string) => {
     const current = materials.find(item => item.id === id)
     if (!current) return
-    await put('materials', { ...current, likes: current.likes + 1 })
+    const isLiked = liked.includes(id)
+    const next = isLiked ? liked.filter(item => item !== id) : [...liked, id]
+    await setMeta('liked-materials', next)
+    setLiked(next)
+    await put('materials', { ...current, likes: Math.max(0, current.likes + (isLiked ? -1 : 1)) })
     await load()
   }
 
@@ -58,7 +64,7 @@ export function ExamCommunity() {
 
   const download = (item: Material) => {
     if (item.netdiskUrl) { window.open(item.netdiskUrl, '_blank', 'noopener,noreferrer'); return }
-    setMessage('这份资料的网盘链接待运营补充，可先收藏。')
+    setMessage('这是演示用的站内资料，还没有附文件；正式资料会带网盘链接。可先收藏等更新。')
   }
 
   const submit = async () => {
@@ -116,17 +122,18 @@ export function ExamCommunity() {
       <div className="exam-list">{visible.map(item => <article className="exam-card" key={item.id}>
         <div className="exam-card-icon">{item.kind === 'pdf' ? 'PDF' : '图'}</div>
         <div className="exam-card-main"><b>{item.title}</b><small>{item.course} · {item.subject}{item.tags.length ? ` · ${item.tags.join(' / ')}` : ''}</small><span>{new Date(item.createdAt).toLocaleDateString('zh-CN')} · {item.source === 'seed' ? '站内存量' : '用户投稿'}</span></div>
-        <div className="exam-card-actions"><button title="点赞" aria-label="点赞" className={item.likes ? 'liked' : ''} onClick={() => void toggleLike(item.id)}><Heart size={16} />{item.likes}</button><button title="收藏" aria-label="收藏" className={favorites.includes(item.id) ? 'favorited' : ''} onClick={() => void toggleFavorite(item.id)}><Star size={16} /></button><button className="button button-secondary" onClick={() => download(item)}><Download size={15} />免费下载</button></div>
+        <div className="exam-card-actions"><button title={liked.includes(item.id) ? '取消点赞' : '点赞'} aria-label={liked.includes(item.id) ? '取消点赞' : '点赞'} aria-pressed={liked.includes(item.id)} className={liked.includes(item.id) ? 'liked' : ''} onClick={() => void toggleLike(item.id)}><Heart size={16} />{item.likes}</button><button title="收藏" aria-label="收藏" className={favorites.includes(item.id) ? 'favorited' : ''} onClick={() => void toggleFavorite(item.id)}><Star size={16} /></button>{item.netdiskUrl ? <button className="button button-secondary" onClick={() => download(item)}><Download size={15} />免费下载</button> : <button className="button button-secondary" title="演示资料暂未附文件，等运营补充网盘链接" onClick={() => download(item)}><Download size={15} />暂无文件</button>}</div>
       </article>)}{!visible.length && <div className="community-empty">没有找到匹配的资料。</div>}</div>
       {mine.length > 0 && <div className="exam-mine"><div className="recorder-subhead"><b>我的投稿</b><small>{mine.length} 份</small></div>{mine.map(item => <div className="exam-mine-row" key={item.id}><span>{item.title}</span><em className={item.status === 'approved' ? 'approved' : ''}>{item.status === 'approved' ? '已通过' : '审核中'}</em></div>)}</div>}
     </>}
 
     {section === 'announce' && <div className="exam-announce">{ANNOUNCEMENTS.map(item => <article key={item.id}><span className="announce-icon"><Bell size={16} /></span><div><b>{item.title}</b><p>{item.body}</p><time>{item.at}</time></div></article>)}</div>}
 
-    {section === 'favorite' && <div className="exam-list">{materials.filter(item => favorites.includes(item.id)).map(item => <article className="exam-card" key={item.id}><div className="exam-card-icon">{item.kind === 'pdf' ? 'PDF' : '图'}</div><div className="exam-card-main"><b>{item.title}</b><small>{item.course} · {item.subject}</small></div><div className="exam-card-actions"><button className="button button-secondary" onClick={() => void toggleFavorite(item.id)}><Star size={15} />取消收藏</button><button className="button button-primary" onClick={() => download(item)}><Download size={15} />下载</button></div></article>)}{!favorites.length && <div className="community-empty">还没有收藏的资料。</div>}</div>}
+    {section === 'favorite' && <div className="exam-list">{materials.filter(item => favorites.includes(item.id)).map(item => <article className="exam-card" key={item.id}><div className="exam-card-icon">{item.kind === 'pdf' ? 'PDF' : '图'}</div><div className="exam-card-main"><b>{item.title}</b><small>{item.course} · {item.subject}</small></div><div className="exam-card-actions"><button className="button button-secondary" onClick={() => void toggleFavorite(item.id)}><Star size={15} />取消收藏</button>{item.netdiskUrl ? <button className="button button-primary" onClick={() => download(item)}><Download size={15} />下载</button> : <button className="button button-primary" title="演示资料暂未附文件" onClick={() => download(item)}><Download size={15} />暂无文件</button>}</div></article>)}{!favorites.length && <div className="community-empty">还没有收藏的资料。</div>}</div>}
 
     {section === 'feedback' && <div className="exam-feedback"><p>收集 bug 与需求。反馈只保存在本机，运营定期查看。</p><div className="exam-feedback-types"><button className={feedbackType === 'bug' ? 'active' : ''} onClick={() => setFeedbackType('bug')}>问题反馈</button><button className={feedbackType === 'idea' ? 'active' : ''} onClick={() => setFeedbackType('idea')}>功能建议</button></div><textarea value={feedbackBody} onChange={e => setFeedbackBody(e.target.value)} rows={5} placeholder="描述遇到的问题或想要的功能…" /><button className="button button-primary" onClick={() => void submitFeedback()}><Send size={15} />提交反馈</button></div>}
 
     <div className="exam-privacy"><ShieldCheck size={15} /><span>社区已关闭私信；删除发布内容后前端立即隐藏，后台留备份用于风控。</span><Check size={14} /></div>
   </section>
 }
+

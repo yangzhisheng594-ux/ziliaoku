@@ -20,6 +20,8 @@ import androidx.core.view.WindowInsetsCompat
 class MainActivity : TauriActivity() {
   override val handleBackNavigation = false
   private var lastBack = 0L
+  private var webViewRef: WebView? = null
+  private var nativeAsr: NativeAsr? = null
   private val incoming = mutableMapOf<String, PendingImport>()
   private val exports = mutableMapOf<String, File>()
   data class PendingImport(val file: File, val mime: String, val hash: String)
@@ -88,6 +90,10 @@ class MainActivity : TauriActivity() {
   override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); acceptFiles(intent) }
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
+    webViewRef = webView
+    val asr = NativeAsr(this) { webViewRef }
+    nativeAsr = asr
+    webView.addJavascriptInterface(asr.Bridge(), "NativeAsr")
     ViewCompat.setOnApplyWindowInsetsListener(webView) { view, insets ->
       val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
       view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
@@ -110,5 +116,17 @@ class MainActivity : TauriActivity() {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
     acceptFiles(intent)
+  }
+
+  override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
+    super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    nativeAsr?.onPermissionResult(requestCode, grantResults)
+  }
+
+  override fun onDestroy() {
+    nativeAsr?.release()
+    nativeAsr = null
+    webViewRef = null
+    super.onDestroy()
   }
 }

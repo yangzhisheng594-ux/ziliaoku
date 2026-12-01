@@ -5,7 +5,23 @@ import {
   newSessionId, newTranscriptLine, recognizeImage, resampleTo16k, resetAsr, SPEAKER_IDS, toPcm16,
   type EngineStatus, type OcrLine, type SpeakerId, type TranscriptLine,
 } from './lib/asrEngine'
+import {
+  cancelNativeAsr, hasNativeAsrBridge, nativeAsrAvailable, startNativeAsr, stopNativeAsr, subscribeNativeAsr,
+  type NativeAsrEvent,
+} from './lib/nativeAsr'
 import { formatDuration, getAll, newId, put, remove, type Mark, type Recording } from './lib/localStore'
+
+/** 跑在哪种壳里：安卓原生包 / Windows 桌面包 / 浏览器预览。决定走本机引擎还是系统语音服务。 */
+type Platform = 'android' | 'desktop' | 'web'
+
+function detectPlatform(): Platform {
+  if (typeof window === 'undefined') return 'web'
+  // 浏览器里用 ?platform=android 强制走手机分支，Loop 的 UI 门禁靠它验证安卓形态
+  const forced = new URLSearchParams(window.location.search).get('platform')
+  if (forced === 'android' || forced === 'desktop') return forced
+  if (!('__TAURI_INTERNALS__' in window)) return 'web'
+  return /Android/i.test(navigator.userAgent) ? 'android' : 'desktop'
+}
 
 /** 流式模型不输出标点：长句补句号、疑问句补问号，文稿可读性明显提升。 */
 function withTailPunctuation(text: string): string {
@@ -45,6 +61,14 @@ export function Recorder() {
   const [ocrError, setOcrError] = useState('')
   const [ocrBusy, setOcrBusy] = useState(false)
   const [, refreshMarks] = useState(0)
+  const [platform] = useState<Platform>(detectPlatform)
+  const isAndroid = platform === 'android'
+  const [nativeState, setNativeState] = useState<'unknown' | 'ready' | 'missing' | 'listening' | 'unavailable'>('unknown')
+  const [hint, setHint] = useState('')
+  // 安卓系统语音服务可能被录音占用（小米/华为部分机型同时只允许一个采集源），
+  // 连续两次音频类错误就把转写降级掉、保住录音文件，并明确提示，而不是让用户干等。
+  const nativeAudioFailures = useRef(0)
+  const audioOnlyRef = useRef(false)
 
   const recorderRef = useRef<MediaRecorder | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
@@ -99,6 +123,8 @@ export function Recorder() {
 
   useEffect(() => {
     void load().catch(e => setError(String(e)))
+    // 安卓没有 sidecar，探测 127.0.0.1:39743 只会白等 60 秒
+    if (isAndroid) return
     void refreshEngine()
     // sidecar 首次解压较慢，前 60 秒每 5 秒重试一次直到三引擎就绪
     let tries = 0
@@ -116,6 +142,57 @@ export function Recorder() {
   }, [load, refreshEngine])
   useEffect(() => () => { if (audioUrl) URL.revokeObjectURL(audioUrl) }, [audioUrl])
   useEffect(() => { enrolledRef.current = enrolled }, [enrolled])
+
+  const appendTranscript = useCallback((text: string, offsetMs: number) => {
+    const last = linesRef.current[linesRef.current.length - 1]
+    // 系统识别偶尔会把同一句回吐两次，相邻完全重复的直接丢掉
+    if (last && last.text === text) return
+    linesRef.current = [...linesRef.current, newTranscriptLine('unknown', text, offsetMs, true)]
+    setLines(linesRef.current)
+  }, [])
+
+  const handleNativeEvent = useCallback((event: NativeAsrEvent) => {
+    if (event.type === 'partial') { setPartial(event.text); return }
+    if (event.type === 'final') {
+      setPartial('')
+      const text = withTailPunctuation(event.text)
+      if (text) appendTranscript(text, Math.max(0, Date.now() - startedAt.current - pausedTotal.current))
+      nativeAudioFailures.current = 0
+      return
+    }
+    if (event.type === 'state') {
+      if (event.listening) setNativeState('listening')
+      return
+    }
+    if (event.type === 'permission-needed') { setHint('需要麦克风权限才能开始转写，请在系统弹窗里允许'); return }
+    if (event.type === 'permission') {
+      if (!event.granted) { setError('没有麦克风权限，手机版无法转写'); setNativeState('missing') }
+      return
+    }
+    if (event.type !== 'error') return
+    // 0=ERROR_AUDIO 3=ERROR_AUDIO? 安卓常量：NETWORK_TIMEOUT 1 / NETWORK 2 / AUDIO 3 / SERVER 4 / CLIENT 5
+    if (event.code === 7 || event.code === 6) { setHint('没听到声音，等着你说话就行'); return }
+    if (event.code === 3 || event.code === 5) {
+      nativeAudioFailures.current += 1
+      if (nativeAudioFailures.current >= 2) {
+        audioOnlyRef.current = true
+        setNativeState('unavailable')
+        setHint('系统语音服务和录音抢麦克风，这台机器上先只保存录音；换桌面版可实时转写')
+        stopNativeAsr()
+      }
+      return
+    }
+    setError(event.message)
+  }, [appendTranscript])
+
+  // 安卓：接本机语音识别的推送事件；浏览器预览/桌面版没有这个桥
+  useEffect(() => {
+    if (!isAndroid) return
+    if (!hasNativeAsrBridge() || !nativeAsrAvailable()) { setNativeState('missing'); return }
+    setNativeState('ready')
+    const unsubscribe = subscribeNativeAsr(handleNativeEvent)
+    return () => { unsubscribe(); cancelNativeAsr() }
+  }, [isAndroid, handleNativeEvent])
 
   useEffect(() => {
     if (!recording || paused) return
@@ -198,7 +275,79 @@ export function Recorder() {
     }).catch(() => undefined)
   }, [])
 
-  const start = async () => {
+  const saveRecording = (blob: Blob | undefined) => {
+    const now = Date.now()
+    const transcript = linesRef.current.map(line => `[${formatDuration(line.offsetMs)}] ${line.text}`).join('\n')
+    const record: Recording = {
+      id: newId('rec'), title: `课堂录音 ${new Date(now).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`,
+      createdAt: now, durationMs: Math.max(0, now - startedAt.current - pausedTotal.current),
+      blob, marks: marksRef.current, transcript,
+    }
+    void put('recordings', record).then(() => {
+      void load()
+      setDraftTitle(record.title)
+      // 本次录音已落库：清掉实时转写与计时，避免"还在录音/计时没归零"的错觉
+      linesRef.current = []; setLines([])
+      marksRef.current = []; setMarks([])
+      setPartial('')
+      setElapsed(0); elapsedRef.current = 0
+      setOpenId(record.id)
+      setDraftTitle(record.title); setDraftTranscript(record.transcript)
+      setHint('已保存到录音记录')
+      window.requestAnimationFrame(() => {
+        document.querySelector('.recorder-item.active .recorder-detail')?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+      })
+    }).catch(e => setError(String(e)))
+  }
+
+  /** 安卓：系统语音识别负责转写，MediaRecorder 尽力留一份音频；两者冲突时保录音。 */
+  const startAndroid = async () => {
+    setError(''); setHint('')
+    marksRef.current = []
+    linesRef.current = []
+    setMarks([]); setLines([]); setPartial('')
+    startedAt.current = Date.now()
+    pausedTotal.current = 0
+    elapsedRef.current = 0
+    pausedRef.current = false
+    nativeAudioFailures.current = 0
+    audioOnlyRef.current = false
+    setElapsed(0); setCurrentSpeaker('unknown')
+    if (!hasNativeAsrBridge()) { setError('手机版录音需要在安卓 App 内打开'); return }
+    if (!nativeAsrAvailable()) {
+      audioOnlyRef.current = true
+      setNativeState('missing')
+      setHint('这台手机没有可用的系统语音服务，本轮只保存音频；桌面版可实时转写')
+    } else if (startNativeAsr()) {
+      setNativeState('listening')
+    } else {
+      audioOnlyRef.current = true
+      setHint('语音识别启动失败，本轮只保存音频')
+    }
+    setRecording(true)
+    setPaused(false)
+    refreshMarks(v => v + 1)
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') { setHint('这台设备不支持音频采集，只能保留文稿'); return }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      streamRef.current = stream
+      chunksRef.current = []
+      const recorder = new MediaRecorder(stream)
+      recorder.ondataavailable = event => { if (event.data.size) chunksRef.current.push(event.data) }
+      recorder.onstop = () => {
+        const blob = chunksRef.current.length ? new Blob(chunksRef.current, { type: recorder.mimeType || 'audio/webm' }) : undefined
+        saveRecording(blob)
+      }
+      recorder.start(1000)
+      recorderRef.current = recorder
+    } catch {
+      setHint('麦克风被占用，音频可能存不下来（转写照常）')
+    }
+  }
+
+  const start = async () => { if (isAndroid) { await startAndroid(); return } await startDesktop() }
+
+  const startDesktop = async () => {
     setError('')
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
       setError('当前环境不支持录音，请使用 Windows 桌面版。'); return
@@ -221,7 +370,17 @@ export function Recorder() {
           createdAt: now, durationMs: Math.max(0, now - startedAt.current - pausedTotal.current),
           blob, marks: marksRef.current, transcript,
         }
-        void put('recordings', record).then(() => { void load(); setDraftTitle(record.title) }).catch(e => setError(String(e)))
+        void put('recordings', record).then(() => {
+          void load()
+          setDraftTitle(record.title)
+          linesRef.current = []; setLines([])
+          marksRef.current = []; setMarks([])
+          setElapsed(0); elapsedRef.current = 0
+          setOpenId(record.id); setDraftTranscript(record.transcript)
+          window.requestAnimationFrame(() => {
+            document.querySelector('.recorder-item.active .recorder-detail')?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+          })
+        }).catch(e => setError(String(e)))
         // 等最后一批分片识别完再清状态，否则收尾那句话会被丢掉
         const finishedSession = sessionRef.current
         window.setTimeout(() => { void resetAsr(finishedSession).catch(() => undefined) }, 1200)
@@ -293,6 +452,23 @@ export function Recorder() {
   }
 
   const pause = () => {
+    if (isAndroid) {
+      if (paused) {
+        if (!audioOnlyRef.current) { startNativeAsr(); setNativeState('listening') }
+        recorderRef.current?.resume()
+        pausedRef.current = false
+        pausedTotal.current += Date.now() - pausedAt.current
+        setPaused(false)
+      } else {
+        stopNativeAsr()
+        setNativeState('ready')
+        recorderRef.current?.pause()
+        pausedRef.current = true
+        pausedAt.current = Date.now()
+        setPaused(true)
+      }
+      return
+    }
     const recorder = recorderRef.current
     if (!recorder) return
     if (paused) { recorder.resume(); pausedRef.current = false; pausedTotal.current += Date.now() - pausedAt.current; setPaused(false) }
@@ -300,6 +476,20 @@ export function Recorder() {
   }
 
   const stop = () => {
+    if (isAndroid) {
+      stopNativeAsr()
+      setNativeState('ready')
+      try { recorderRef.current?.stop() } catch { saveRecording(undefined) }
+      streamRef.current?.getTracks().forEach(track => track.stop())
+      recorderRef.current = null
+      streamRef.current = null
+      setRecording(false)
+      setPaused(false)
+      setPartial('')
+      setElapsed(0)
+      elapsedRef.current = 0
+      return
+    }
     flushQueue()
     recorderRef.current?.stop()
     streamRef.current?.getTracks().forEach(track => track.stop())
@@ -318,9 +508,17 @@ export function Recorder() {
     refreshMarks(v => v + 1)
   }
 
-  // 重点知识点提取：优先手动标记；无标记时按信号词规则从转写中抽取候选。
+  // 重点知识点提取：手动标记只锁定最接近的那一句，再合并信号词命中的句子，避免整段转写都算"重点"
   const KEYPOINT_SIGNALS = ['重点', '考点', '期末', '考试', '结论', '注意', '记住', '定义', '重要']
-  const keyPoints = lines.filter(line => marks.some(mark => Math.abs(mark.offsetMs - line.offsetMs) < 5000) || KEYPOINT_SIGNALS.some(word => line.text.includes(word)))
+  const keyPoints = (() => {
+    if (!lines.length) return []
+    const marked = marks
+      .map(mark => lines.reduce((best, line) => Math.abs(line.offsetMs - mark.offsetMs) < Math.abs(best.offsetMs - mark.offsetMs) ? line : best, lines[0]))
+      .filter(Boolean)
+    const bySignal = lines.filter(line => KEYPOINT_SIGNALS.some(word => line.text.includes(word)))
+    const merged = [...marked, ...bySignal].filter((line, index, all) => all.findIndex(item => item.id === line.id) === index)
+    return merged.slice(0, 6)
+  })()
 
   const startCalibration = async (id: SpeakerId) => {
     setCalibrating(id); setError('')
@@ -373,7 +571,11 @@ export function Recorder() {
   const open = (record: Recording) => {
     setOpenId(record.id); setDraftTitle(record.title); setDraftTranscript(record.transcript)
     if (audioUrl) URL.revokeObjectURL(audioUrl)
-    setAudioUrl(URL.createObjectURL(record.blob))
+    setAudioUrl(record.blob ? URL.createObjectURL(record.blob) : '')
+    // 手机上详情展开在列表行下方，常常落在视口外，主动滚到可见位置
+    window.requestAnimationFrame(() => {
+      document.querySelector('.recorder-item.active .recorder-detail')?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    })
   }
 
   const saveMeta = async () => {
@@ -394,13 +596,16 @@ export function Recorder() {
 
   return <section className="recorder-page">
     <header className="recorder-head">
-      <div><h1>课堂录音</h1><p>本地实时转写 · 说话人区分 · 重点提取；音频不上传服务器</p></div>
-      <button className={`recorder-privacy${engine?.asr && engine?.speaker && engine?.ocr ? ' ready' : ''}`} onClick={() => void refreshEngine()} disabled={statusLoading} title="点击重新检测引擎">
+      <div><h1>课堂录音</h1><p>{isAndroid ? '手机本机实时转写 · 重点标记；音频与文稿只存本机' : '本地实时转写 · 说话人区分 · 重点提取；音频不上传服务器'}</p></div>
+      {isAndroid ? <span className={`recorder-privacy${nativeState === 'ready' || nativeState === 'listening' ? ' ready' : ''}`}>
+        <Mic size={14} />{nativeState === 'missing' ? '无系统语音服务' : nativeState === 'unavailable' ? '仅录音模式' : nativeState === 'listening' ? '正在转写' : '本机语音识别'}
+      </span> : <button className={`recorder-privacy${engine?.asr && engine?.speaker && engine?.ocr ? ' ready' : ''}`} onClick={() => void refreshEngine()} disabled={statusLoading} title="点击重新检测引擎">
         <RefreshCw size={14} />{statusLoading ? '检测中' : engine?.asr && engine?.speaker && engine?.ocr ? '本地引擎就绪' : '引擎未就绪'}
-      </button>
+      </button>}
     </header>
 
     {error && <p role="alert" className="rain-error">{error}</p>}
+    {hint && <p role="status" className="recorder-hint">{hint}</p>}
 
     <div className={`recorder-panel${recording ? ' is-recording' : ''}`}>
       <div className="recorder-status"><span className={`recorder-dot${recording && !paused ? ' live' : ''}`} /><b>{recording ? paused ? '已暂停' : '正在录音' : '准备录音'}</b><strong>{formatDuration(elapsed)}</strong></div>
@@ -415,7 +620,7 @@ export function Recorder() {
       {recording && <div className="recorder-mark-input"><input value={markLabel} onChange={e => setMarkLabel(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') addMark() }} placeholder="重点说明（可留空）" /><small>{marks.length} 个标记</small></div>}
     </div>
 
-    <div className="speaker-panel">
+    {!isAndroid && <div className="speaker-panel">
       <div className="recorder-subhead"><b><UserRound size={15} />说话人</b><small>点击名称可改名；校准后自动区分</small></div>
       <div className="speaker-grid">{SPEAKER_IDS.map(id => <div className="speaker-item" key={id}>
         {editingSpeaker === id ? <div className="speaker-edit"><input autoFocus value={draftSpeakerName} onChange={e => setDraftSpeakerName(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') saveSpeakerName() }} /><button aria-label="保存名称" onClick={saveSpeakerName}><Check size={14} /></button><button aria-label="取消" onClick={() => setEditingSpeaker(null)}><X size={14} /></button></div> : <>
@@ -424,33 +629,33 @@ export function Recorder() {
         </>}
       </div>)}</div>
       <p className="speaker-hint">校准时对着麦克风说 3 秒（例如"我是老师"）。未校准时用静音间隔粗略分段。</p>
-    </div>
+    </div>}
 
     <div className="transcript-panel">
-      <div className="recorder-subhead"><b>实时转写</b><small>{lines.length} 句 · {currentSpeaker === 'unknown' ? '说话人待识别' : speakerLabel(currentSpeaker)}</small></div>
-      <div className="transcript-list" aria-live="polite">
-        {lines.map(line => <div className="transcript-line" key={line.id}><button className="transcript-time" onClick={() => jump(line.offsetMs)}>{formatDuration(line.offsetMs)}</button><b>{speakerLabel(line.speaker)}</b><span>{line.text}</span></div>)}
-        {partial && <div className="transcript-line is-partial"><span className="transcript-time">{formatDuration(elapsed)}</span><b>{speakerLabel(currentSpeaker)}</b><span>{partial}…</span></div>}
+      <div className="recorder-subhead"><b>实时转写</b><small>{isAndroid ? `${lines.length} 句 · 手机本机识别` : `${lines.length} 句 · ${currentSpeaker === 'unknown' ? '说话人待识别' : speakerLabel(currentSpeaker)}`}</small></div>
+      <div className={`transcript-list${!lines.length && !partial ? ' is-empty' : ''}`} aria-live="polite">
+        {lines.map(line => <div className="transcript-line" key={line.id}>{isAndroid ? <span className="transcript-stamp">{formatDuration(line.offsetMs)}</span> : <button className="transcript-time" onClick={() => jump(line.offsetMs)}>{formatDuration(line.offsetMs)}</button>}{!isAndroid && <b>{speakerLabel(line.speaker)}</b>}<span>{line.text}</span></div>)}
+        {partial && <div className="transcript-line is-partial"><span className="transcript-stamp">{formatDuration(elapsed)}</span><span>{partial}…</span></div>}
         {!lines.length && !partial && <div className="community-empty">开始录音后，转写文字会实时显示在这里。</div>}
       </div>
     </div>
 
     {keyPoints.length > 0 && <div className="keypoint-panel"><div className="recorder-subhead"><b><Sparkles size={15} />重点知识点</b><small>{keyPoints.length} 条（手动标记 + 关键词提取）</small></div>{keyPoints.map(line => <button className="keypoint-row" key={line.id} onClick={() => jump(line.offsetMs)}><BookmarkCheck size={14} /><span>{formatDuration(line.offsetMs)}</span>{line.text}</button>)}</div>}
 
-    <div className="ocr-panel">
+    {!isAndroid && <div className="ocr-panel">
       <div className="recorder-subhead"><b><ImagePlus size={15} />图片转文字</b><small>本地 OCR，识别结果可编辑</small></div>
       <input ref={imageRef} className="visually-hidden" type="file" accept="image/*" onChange={e => { const file = e.target.files?.[0]; if (file) void handleOcr(file) }} />
       <button className="button button-secondary" onClick={() => imageRef.current?.click()} disabled={ocrBusy}>{ocrBusy ? '识别中…' : '选择图片'}</button>
       {ocrError && <p role="alert" className="rain-error">{ocrError}</p>}
       {ocrLines.length > 0 && <div className="ocr-result">{ocrLines.map((line, i) => <label key={i}><input defaultValue={line.text} aria-label={`OCR 第 ${i + 1} 行`} /><small>{Math.round(line.score * 100)}%</small></label>)}</div>}
-    </div>
+    </div>}
 
     <div className="recorder-list"><div className="recorder-subhead"><b>录音记录</b><small>{recordings.length} 条</small></div>
       {recordings.length ? recordings.map(record => <article className={`recorder-item${openId === record.id ? ' active' : ''}`} key={record.id}>
         <button className="recorder-item-main" onClick={() => open(record)}><span className="recorder-item-icon"><Mic size={17} /></span><span><b>{record.title}</b><small>{new Date(record.createdAt).toLocaleString('zh-CN')} · {formatDuration(record.durationMs)} · {record.marks.length} 个标记</small></span></button>
         <button className="icon-button" aria-label="删除录音" onClick={() => { if (window.confirm('删除这条录音？')) void remove('recordings', record.id).then(() => { if (openId === record.id) setOpenId(''); void load() }) }}><Trash2 size={16} /></button>
         {openId === record.id && <div className="recorder-detail">
-          <audio ref={audioRef} src={audioUrl} controls preload="metadata" />
+          {record.blob ? <audio ref={audioRef} src={audioUrl} controls preload="metadata" /> : <p className="recorder-audio-note">这条录音只留了文稿与时间点：手机版音频未留存，桌面版会存完整音频。</p>}
           <label className="field-label">标题<input value={draftTitle} onChange={e => setDraftTitle(e.target.value)} /></label>
           <label className="field-label">转写文稿（可修改）<textarea value={draftTranscript} onChange={e => setDraftTranscript(e.target.value)} rows={5} /></label>
           {record.marks.length > 0 && <div className="recorder-detail-marks">{record.marks.map(mark => <button key={mark.id} onClick={() => jump(mark.offsetMs)}>{formatDuration(mark.offsetMs)} · {mark.label}</button>)}</div>}

@@ -1,0 +1,348 @@
+{
+  "schema": 1,
+  "issues": [
+    {
+      "id": "MOB-001",
+      "title": "手机端录音转写不可用：ASR 依赖 127.0.0.1:39743 的 Python sidecar，Android 上没有该进程",
+      "severity": "P0",
+      "area": "android-asr",
+      "status": "fixed",
+      "roundCreated": 0,
+      "evidence": [
+        "src/lib/asrEngine.ts 固定 BASE=http://127.0.0.1:39743",
+        "docs/16 手机端标注「⏸ 预留」"
+      ],
+      "notes": [
+        "方向：Android 走原生 SpeechRecognizer 桥，桌面保持 sidecar",
+        "新增 NativeAsr.kt(系统 SpeechRecognizer) + nativeAsr.ts；Recorder 按平台分流，桌面仍走 sidecar"
+      ]
+    },
+    {
+      "id": "MOB-002",
+      "title": "AndroidManifest 无 RECORD_AUDIO 权限，WebView 无法取麦克风",
+      "severity": "P0",
+      "area": "android-permission",
+      "status": "fixed",
+      "roundCreated": 0,
+      "evidence": [
+        "src-tauri/gen/android/app/src/main/AndroidManifest.xml 只有 INTERNET"
+      ],
+      "notes": [
+        "AndroidManifest 加 RECORD_AUDIO + RecognitionService queries"
+      ]
+    },
+    {
+      "id": "MOB-003",
+      "title": "录音页未做手机形态适配：四列说话人卡片、双列工具栏、桌面字号在 390px 下拥挤",
+      "severity": "P1",
+      "area": "mobile-ui",
+      "status": "fixed",
+      "roundCreated": 0,
+      "evidence": [
+        "Recorder.tsx 结构未区分平台",
+        "App.css .recorder-* 默认桌面栅格"
+      ],
+      "notes": [
+        "Learning.css 新增 ≤480px 录音页规则；主按钮 50px、转写区 46vh"
+      ]
+    },
+    {
+      "id": "MOB-004",
+      "title": "手机端无说话人校准与 OCR（依赖桌面本地引擎），需要明确降级而不是显示「引擎未就绪」",
+      "severity": "P2",
+      "area": "mobile-ui",
+      "status": "fixed",
+      "roundCreated": 0,
+      "evidence": [
+        "Recorder.tsx 顶部状态直连 getEngineStatus"
+      ],
+      "notes": [
+        "安卓隐藏说话人/OCR，顶部改成本机语音识别状态文案"
+      ]
+    },
+    {
+      "status": "verified",
+      "severity": "P1",
+      "evidence": [
+        "门禁自身异常：预览服务 http://127.0.0.1:4180/ 未就绪"
+      ],
+      "notes": [
+        "R2 首次失败",
+        "R4 门禁通过自动关闭"
+      ],
+      "roundCreated": 2,
+      "id": "GATE-MOBILE-UI",
+      "title": "安卓视口 UI未通过：门禁自身异常：预览服务 http://127.0.0.1:4180/ 未就绪",
+      "area": "gate:mobile-ui",
+      "roundClosed": 4
+    },
+    {
+      "status": "open",
+      "severity": "P2",
+      "evidence": [
+        "NativeAsr.kt 连续两次 AUDIO/CLIENT 错误后自动降级为仅录音"
+      ],
+      "notes": [],
+      "roundCreated": 0,
+      "id": "GEN-001",
+      "title": "手机端音频与系统语音识别可能抢麦克风，部分机型只能二选一",
+      "area": "android-asr"
+    },
+    {
+      "status": "verified",
+      "severity": "P0",
+      "evidence": [
+        "\u001b[1m\u001b[92m   Compiling\u001b[0m fern v0.7.1\n\u001b[1m\u001b[92m   Compiling\u001b[0m os_pipe v1.2.3\n\u001b[1m\u001b[92m   Compiling\u001b[0m reqwest v0.13.5\n\u001b[1m\u001b[92m   Compiling\u001b[0m shared_child v1.1.2\n\u001b[1m\u001b[92m   Compiling\u001b[0m android_logger v0.15.1\n\u001b[1m\u001b[92m   Compiling\u001b[0m open v5.4.5\n\u001b[1m\u001b[92m   Compiling\u001b[0m sqlx-sqlite v0.8.6\n\u001b[1m\u001b[92m   Compiling\u001b[0m tauri-plugin v2.7.2\n\u001b[1m\u001b[92m   Compiling\u001b[0m tauri-build v2.7.4\n\u001b[1m\u001b[92m   Compiling\u001b[0m tauri-codegen v2.7.4\n\u001b[1m\u001b[92m   Compiling\u001b[0m sqlx-macros-core v0.8.6\n\u001b[1m\u001b[92m   Compiling\u001b[0m sqlx-macros v0.8.6\n\u001b[1m\u001b[92m   Compiling\u001b[0m tauri v2.12.5\n\u001b[1m\u001b[92m   Compiling\u001b[0m tauri-macros v2.7.4\n\u001b[1m\u001b[92m   Compiling\u001b[0m tauri-plugin-fs v2.7.1\n\u001b[1m\u001b[92m   Compiling\u001b[0m tauri-plugin-shell v2.6.0\n\u001b[1m\u001b[92m   Compiling\u001b[0m tauri-plugin-sql v2.6.0\n\u001b[1m\u001b[92m   Compiling\u001b[0m tauri"
+      ],
+      "notes": [
+        "R6 首次失败",
+        "R12 门禁通过自动关闭"
+      ],
+      "roundCreated": 6,
+      "id": "GATE-ANDROID",
+      "title": "Android APK 构建未通过：\u001b[1m\u001b[92m   Compiling\u001b[0m fern v0.7.1",
+      "area": "gate:android",
+      "roundClosed": 12
+    },
+    {
+      "status": "verified",
+      "severity": "P1",
+      "evidence": [
+        "water set 答 B/B/B 后刷新，错题本徽标 1、列表显示\"还没有错题\""
+      ],
+      "notes": [
+        "QuizPage: 错题本/收藏题改用全量 questions(allQuestions)，刷新后不再为空",
+        "R18 四项门禁通过：typecheck/web/mobile-ui/android"
+      ],
+      "roundCreated": 0,
+      "id": "GEN-002",
+      "title": "错题本/收藏题刷新后列表为空（徽标有数、列表空白）",
+      "area": "quiz",
+      "roundClosed": 0
+    },
+    {
+      "status": "verified",
+      "severity": "P1",
+      "evidence": [
+        "128→129→130，无 unlike、无本机 liked 集合"
+      ],
+      "notes": [
+        "ExamCommunity: 新增 liked-materials 本机集合，点赞可取消且不再无限叠加",
+        "R18 四项门禁通过：typecheck/web/mobile-ui/android"
+      ],
+      "roundCreated": 0,
+      "id": "GEN-003",
+      "title": "真题点赞不可取消且可无限叠加",
+      "area": "exam",
+      "roundClosed": 0
+    },
+    {
+      "status": "verified",
+      "severity": "P1",
+      "evidence": [
+        "EmptyState 固定\"导入资料\"，NotesPage 传 onCreate"
+      ],
+      "notes": [
+        "App EmptyState: 增加 label/icon/hint 参数，NotesPage 传「新建笔记」",
+        "R18 四项门禁通过：typecheck/web/mobile-ui/android"
+      ],
+      "roundCreated": 0,
+      "id": "GEN-004",
+      "title": "笔记页空态按钮文案与动作不一致",
+      "area": "notes",
+      "roundClosed": 0
+    },
+    {
+      "status": "verified",
+      "severity": "P1",
+      "evidence": [
+        "结束后显示\"准备录音 00:04\""
+      ],
+      "notes": [
+        "Recorder: stop() 与 saveRecording 落库后归零计时并清空实时转写/标记",
+        "R18 四项门禁通过：typecheck/web/mobile-ui/android"
+      ],
+      "roundCreated": 0,
+      "id": "GEN-005",
+      "title": "录音结束计时不归零且转写/重点残留",
+      "area": "recorder",
+      "roundClosed": 0
+    },
+    {
+      "status": "verified",
+      "severity": "P1",
+      "evidence": [
+        "详情 top=733，视口 844、tabbar 768 起"
+      ],
+      "notes": [
+        "Recorder: open()/saveRecording 后 scrollIntoView，详情自动滚入视口",
+        "R18 四项门禁通过：typecheck/web/mobile-ui/android"
+      ],
+      "roundCreated": 0,
+      "id": "GEN-006",
+      "title": "录音详情展开在视口外，需手动滚动",
+      "area": "recorder",
+      "roundClosed": 0
+    },
+    {
+      "status": "verified",
+      "severity": "P1",
+      "evidence": [
+        "recorder-item 无 display:flex，子元素纵向堆叠"
+      ],
+      "notes": [
+        "Learning.css: recorder-item 改为 flex 容器、recorder-detail 独占整行",
+        "R18 四项门禁通过：typecheck/web/mobile-ui/android"
+      ],
+      "roundCreated": 0,
+      "id": "GEN-007",
+      "title": "录音列表项布局错乱：删除按钮换行、卡片过高",
+      "area": "recorder",
+      "roundClosed": 0
+    },
+    {
+      "status": "verified",
+      "severity": "P2",
+      "evidence": [
+        "子 tab 26×38、点赞 49×18、收藏 28×18"
+      ],
+      "notes": [
+        "Learning.css: 手机端子 tab/点赞/收藏/删除/阅读器按钮统一 ≥44px",
+        "R18 四项门禁通过：typecheck/web/mobile-ui/android"
+      ],
+      "roundCreated": 0,
+      "id": "GEN-008",
+      "title": "手机端触控目标小于 44px",
+      "area": "mobile-ui",
+      "roundClosed": 0
+    },
+    {
+      "status": "verified",
+      "severity": "P1",
+      "evidence": [
+        "4/4 netdiskUrl 为空，点免费下载只提示待补充"
+      ],
+      "notes": [
+        "ExamCommunity: 无网盘链接改显「暂无文件」并给出解释提示",
+        "R18 四项门禁通过：typecheck/web/mobile-ui/android"
+      ],
+      "roundCreated": 0,
+      "id": "GEN-009",
+      "title": "种子真题资料全部无法下载",
+      "area": "exam",
+      "roundClosed": 0
+    },
+    {
+      "status": "verified",
+      "severity": "P2",
+      "evidence": [
+        "两个入口 onNavigate(\"shelf\")，榜单对应页标题\"别哭\""
+      ],
+      "notes": [
+        "App: 首页快捷入口改为 书架/真题/社区；我页「书单」更名「书架」",
+        "R18 四项门禁通过：typecheck/web/mobile-ui/android"
+      ],
+      "roundCreated": 0,
+      "id": "GEN-010",
+      "title": "首页快捷入口语义错位：分类/书单同页、榜单进社区",
+      "area": "home",
+      "roundClosed": 0
+    },
+    {
+      "status": "verified",
+      "severity": "P2",
+      "evidence": [
+        "录音页首屏被\"搜索资料、课程或笔记\"占据"
+      ],
+      "notes": [
+        "App: 录音页隐藏全局搜索框，避免占用首屏",
+        "R18 四项门禁通过：typecheck/web/mobile-ui/android"
+      ],
+      "roundCreated": 0,
+      "id": "GEN-011",
+      "title": "录音页顶部全局搜索框占用首屏且与页面无关",
+      "area": "mobile-ui",
+      "roundClosed": 0
+    },
+    {
+      "status": "verified",
+      "severity": "P3",
+      "evidence": [
+        "输入\"加微信\"提示已阻止发布，隐藏计数始终 0"
+      ],
+      "notes": [
+        "QuizPage: 文案改为「发布前校验敏感词」，与拦截实现一致",
+        "R18 四项门禁通过：typecheck/web/mobile-ui/android"
+      ],
+      "roundCreated": 0,
+      "id": "GEN-012",
+      "title": "评论敏感词文案称自动隐藏，实际阻止发布",
+      "area": "quiz",
+      "roundClosed": 0
+    },
+    {
+      "status": "verified",
+      "severity": "P2",
+      "evidence": [
+        "点删除书架图标立即删除"
+      ],
+      "notes": [
+        "App: 删除书架增加 confirm 二次确认，并说明资料不受影响",
+        "R18 四项门禁通过：typecheck/web/mobile-ui/android"
+      ],
+      "roundCreated": 0,
+      "id": "GEN-013",
+      "title": "删除书架无二次确认",
+      "area": "shelf",
+      "roundClosed": 0
+    },
+    {
+      "status": "verified",
+      "severity": "P2",
+      "evidence": [
+        "标记 1 个，因 5 秒窗口把相邻句都算重点"
+      ],
+      "notes": [
+        "Recorder: 重点只取最接近标记的一句 + 信号词命中句，最多 6 条",
+        "R18 四项门禁通过：typecheck/web/mobile-ui/android"
+      ],
+      "roundCreated": 0,
+      "id": "GEN-014",
+      "title": "重点知识点信噪比低：3 句转写产出 2 条重点",
+      "area": "recorder",
+      "roundClosed": 0
+    },
+    {
+      "status": "verified",
+      "severity": "P3",
+      "evidence": [
+        "本机无其他用户却显示上百赞"
+      ],
+      "notes": [
+        "localStore: 种子资料点赞数改为 0，不再展示编造热度",
+        "R18 四项门禁通过：typecheck/web/mobile-ui/android"
+      ],
+      "roundCreated": 0,
+      "id": "GEN-015",
+      "title": "种子资料点赞数为编造数据 128/96/74/52",
+      "area": "exam",
+      "roundClosed": 0
+    },
+    {
+      "status": "verified",
+      "severity": "P3",
+      "evidence": [
+        "空态框约 460px 高"
+      ],
+      "notes": [
+        "Learning.css: 转写空态改为紧凑空态，不再占满首屏",
+        "R18 四项门禁通过：typecheck/web/mobile-ui/android"
+      ],
+      "roundCreated": 0,
+      "id": "GEN-016",
+      "title": "转写空态面板占屏过大，首屏只见空框",
+      "area": "recorder",
+      "roundClosed": 0
+    }
+  ]
+}

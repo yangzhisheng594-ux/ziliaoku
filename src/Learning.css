@@ -44,7 +44,7 @@
 .recorder-mark-row > span { width: 18px; color: var(--ink-3); }
 .recorder-mark-row button { padding: 2px 7px; border: 1px solid var(--line); border-radius: 3px; background: #f7f9fc; color: var(--accent); font-variant-numeric: tabular-nums; }
 .recorder-mark-row b { font-weight: 500; color: var(--ink-2); }
-.recorder-item { margin-bottom: 8px; padding: 12px 14px; }
+.recorder-item { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px; padding: 12px 14px; }
 .recorder-item.active { border-color: #cfe0f8; }
 .recorder-item-main { display: flex; align-items: center; gap: 11px; flex: 1; text-align: left; min-width: 0; }
 .recorder-item-icon, .exam-card-icon, .quiz-set-icon { display: grid; place-items: center; flex-shrink: 0; width: 34px; height: 34px; border-radius: 6px; background: var(--bg); color: var(--accent); font-size: 10px; font-weight: 700; }
@@ -52,7 +52,7 @@
 .recorder-item-main b { font-size: 13px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .recorder-item-main small { font-size: 11px; color: var(--ink-3); }
 .recorder-item > .icon-button { flex-shrink: 0; }
-.recorder-detail { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+.recorder-detail { flex: 1 0 100%; margin-top: 8px; padding-top: 14px; border-top: 1px solid var(--line); }
 .recorder-detail audio { width: 100%; height: 36px; margin-bottom: 12px; }
 .recorder-detail-marks { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0; }
 .recorder-detail-marks button { padding: 4px 8px; border: 1px solid var(--line); border-radius: 4px; background: #fff; font-size: 11px; color: var(--accent); }
@@ -192,6 +192,8 @@
 .speaker-edit button { flex-shrink: 0; border: 0; background: transparent; color: var(--accent); }
 .speaker-hint { margin: 10px 0 0; font-size: 11px; color: var(--ink-3); }
 .transcript-list { max-height: 320px; overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; }
+.transcript-list.is-empty { min-height: 0; display: grid; place-items: center; padding: 18px 10px; }
+.transcript-list.is-empty .community-empty { margin: 0; }
 .transcript-line { display: flex; align-items: baseline; gap: 9px; padding: 8px 10px; border-bottom: 1px solid var(--line); font-size: 12px; line-height: 1.6; }
 .transcript-line:last-child { border-bottom: 0; }
 .transcript-line.is-partial { color: var(--ink-3); background: #fbfcfd; }
@@ -207,3 +209,83 @@
 .ocr-result input { flex: 1; padding: 6px 8px; border: 1px solid var(--line); border-radius: 4px; font-size: 12px; }
 .ocr-result small { color: var(--ink-3); font-size: 10px; }
 @media (max-width: 760px) { .speaker-grid { grid-template-columns: 1fr 1fr; } }
+
+/* ---------------- 手机形态：录音页（安卓重点适配） ----------------
+   390 / 360 / 412 三档像素宽度下：主按钮 ≥46px 高、工具栏不挤成两行、
+   转写区用可视高度而不是固定 320px，避免长课看不到最新一句。 */
+.recorder-hint { margin: 0 0 10px; padding: 9px 11px; border-radius: 7px; background: #fff8e8; color: #87610f; font-size: 11px; line-height: 1.55; }
+.recorder-audio-note { margin: 0 0 12px; color: var(--ink-3); font-size: 11px; line-height: 1.6; }
+.transcript-stamp { flex-shrink: 0; color: var(--ink-3); font-size: 10px; font-variant-numeric: tabular-nums; }
+
+@media (max-width: 480px) {
+  .recorder-page { max-width: none; padding-bottom: calc(14px + env(safe-area-inset-bottom)); }
+  .recorder-head { gap: 8px; margin-bottom: 12px; }
+  .recorder-head h1 { font-size: 19px; margin-bottom: 3px; }
+  .recorder-head p { font-size: 11px; line-height: 1.55; }
+  .recorder-privacy { padding: 6px 10px; font-size: 11px; }
+
+  .recorder-panel { padding: 14px 14px 16px; border-radius: 10px; }
+  .recorder-panel.is-recording { border-color: #bfd8f7; }
+  .recorder-status { font-size: 12px; }
+  .recorder-status strong { font-size: 18px; }
+  .recorder-wave { height: 32px; margin: 10px 0 14px; gap: 2px; }
+  .recorder-wave i { width: 2px; }
+
+  .recorder-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .recorder-actions:has(.recorder-main) { grid-template-columns: 1fr; }
+  .recorder-actions .button { width: 100%; min-height: 46px; padding: 0 8px; font-size: 13px; }
+  .recorder-main { min-width: 0; width: 100%; min-height: 50px; font-size: 15px; gap: 7px; }
+
+  .recorder-mark-input { gap: 8px; margin-top: 12px; padding-top: 12px; }
+  .recorder-mark-input input { padding: 10px 11px; font-size: 13px; }
+  .recorder-mark-input small { font-size: 10px; }
+
+  .recorder-subhead { margin: 18px 0 9px; }
+  .recorder-subhead b { font-size: 13px; }
+  .recorder-subhead small { font-size: 10px; }
+
+  .speaker-panel, .transcript-panel, .keypoint-panel, .ocr-panel { padding: 0 12px 12px; border-radius: 10px; }
+  .speaker-grid { grid-template-columns: 1fr 1fr; gap: 7px; }
+  .speaker-item { padding: 9px; }
+  .speaker-calibrate { min-height: 36px; font-size: 12px; }
+
+  .transcript-list { max-height: 46vh; border-radius: 8px; }
+  .transcript-line { gap: 8px; padding: 10px; font-size: 13px; line-height: 1.65; }
+  .transcript-line b { font-size: 11px; }
+
+  .keypoint-row { min-height: 40px; font-size: 13px; }
+
+  .ocr-result input { min-height: 38px; font-size: 13px; }
+
+  .recorder-item { padding: 10px 12px; }
+  .recorder-item-main { gap: 9px; }
+  .recorder-item-main b { font-size: 13px; }
+  .recorder-item-main small { font-size: 10px; }
+  .recorder-item > .icon-button { width: 36px; height: 36px; }
+  .recorder-detail audio { height: 42px; }
+  .recorder-detail-marks button { min-height: 34px; font-size: 12px; }
+  .recorder-detail .modal-footer { gap: 8px; }
+  .recorder-detail .modal-footer > span { flex: 1 1 100%; font-size: 10px; line-height: 1.4; }
+  .recorder-detail .modal-footer .button { min-height: 42px; flex: 1; }
+}
+
+/* 手机端最小可点区域：>=44px，避免食指误触（实测 26×38 的子 tab、49×18 的点赞都太小） */
+@media (max-width: 760px) {
+  .exam-tabs button { min-height: 44px; padding: 12px 6px; }
+  .exam-card-actions > button:not(.button) { min-width: 44px; min-height: 44px; justify-content: center; border-radius: 6px; }
+  .quiz-question-head button { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; margin: -8px -8px -8px 0; }
+  .quiz-list-row { gap: 8px; }
+  .quiz-list-row > .icon-button { width: 44px; height: 44px; }
+  .recorder-item > .icon-button { width: 44px; height: 44px; }
+  .reader-topbar .icon-button, .reader-topbar .button { min-height: 44px; }
+  .reader-topbar .icon-button { min-width: 44px; }
+  .shelf-remove { width: 40px; height: 40px; }
+}
+
+@media (max-width: 360px) {
+  .recorder-actions { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .recorder-actions .button { padding: 0 5px; font-size: 12px; }
+  .recorder-status strong { font-size: 16px; }
+  .transcript-list { max-height: 42vh; }
+}
+

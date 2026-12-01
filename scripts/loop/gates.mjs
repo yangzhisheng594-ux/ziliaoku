@@ -1,0 +1,493 @@
+/**
+ * 门禁集合：每条都是「可自动判定」的客观检查，不需要人看。
+ * 全部返回 { id, title, status: pass|fail|skip, detail, metrics, artifacts }。
+ */
+import { spawn, spawnSync, execFileSync } from 'node:child_process'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { join, relative } from 'node:path'
+import { launchChrome, waitForPage, connectCdp } from './cdp.mjs'
+
+const isWin = process.platform === 'win32'
+
+export function makeRunner({ root, config, log }) {
+  const baseEnv = { ...process.env }
+  for (const [key, value] of Object.entries(config.env || {})) {
+    if (key === 'CARGO_BIN') continue
+    if (value) baseEnv[key] = value
+  }
+  const pathParts = []
+  if (config.env?.CARGO_BIN) pathParts.push(config.env.CARGO_BIN)
+  if (config.env?.ANDROID_HOME) pathParts.push(join(config.env.ANDROID_HOME, 'platform-tools'))
+  if (config.env?.JAVA_HOME) pathParts.push(join(config.env.JAVA_HOME, 'bin'))
+  const merged = { ...baseEnv, PATH: [...pathParts, baseEnv.PATH || baseEnv.Path || ''].join(isWin ? ';' : ':') }
+  if (isWin) { delete merged.Path; merged.Path = merged.PATH }
+
+  return function run(command, args, { timeout = 300000, cwd = root, shell = isWin, extraEnv = {}, name } = {}) {
+    return new Promise(resolve => {
+      const startedAt = Date.now()
+      const child = spawn(command, args, { cwd, env: { ...merged, ...extraEnv }, shell, windowsHide: true })
+      let stdout = ''
+      let stderr = ''
+      let timer = null
+      let timedOut = false
+      const finish = (code, signal) => {
+        if (timer) clearTimeout(timer)
+        resolve({ code, signal, timedOut, ms: Date.now() - startedAt, stdout, stderr, name: name || command })
+      }
+      child.stdout?.on('data', chunk => { stdout += chunk.toString() })
+      child.stderr?.on('data', chunk => { stderr += chunk.toString() })
+      child.on('error', error => { stderr += String(error.message); finish(-1, null) })
+      child.on('close', (code, signal) => finish(code, signal))
+      if (timeout) {
+        timer = setTimeout(() => {
+          timedOut = true
+          try {
+            if (isWin && child.pid) spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true })
+            else child.kill('SIGKILL')
+          } catch { /* 忽略 */ }
+        }, timeout)
+      }
+      if (log) log(`$ ${command} ${args}`)
+    })
+  }
+}
+
+function tail(text, lines = 40, chars = 3000) {
+  const sliced = String(text || '').trim().split(/\r?\n/).slice(-lines).join('\n')
+  return sliced.length > chars ? `${sliced.slice(0, chars)}\n…（截断）` : sliced
+}
+
+function which(root, relativePath) {
+  return existsSync(join(root, relativePath))
+}
+
+export const gates = {
+  /** 环境门禁：工具链齐不齐，决定后面能不能跑 */
+  async env(ctx) {
+    const { run, config } = ctx
+    const checks = []
+    const javaHome = config.env.JAVA_HOME
+    const java = await run(join(javaHome, 'bin', 'java.exe'), ['-version'], { timeout: 30000, shell: false })
+    checks.push({ name: 'JDK17', ok: java.code === 0, detail: tail(java.stderr || java.stdout, 2, 200) })
+
+    const cargo = await run(join(config.env.CARGO_BIN, 'cargo.exe'), ['-V'], { timeout: 30000, shell: false })
+    checks.push({ name: 'cargo', ok: cargo.code === 0, detail: tail(cargo.stdout, 1, 200) })
+
+    const rustlib = join(config.env.CARGO_BIN, '..', 'lib', 'rustlib')
+    const targets = ['aarch64-linux-android', 'armv7-linux-androideabi', 'x86_64-linux-android']
+    const installed = existsSync(rustlib) ? readdirSync(rustlib) : []
+    const missingTargets = targets.filter(target => !installed.includes(target))
+    checks.push({ name: 'rust-android-targets', ok: missingTargets.length === 0, detail: missingTargets.length ? `缺 ${missingTargets.join(',')}` : 'aarch64/armv7/x86_64 均在' })
+
+    const ndk = join(config.env.ANDROID_HOME, 'ndk', '28.2.13676358')
+    checks.push({ name: 'NDK', ok: existsSync(ndk), detail: ndk })
+
+    const adb = await run(config.env.ADB, ['version'], { timeout: 30000, shell: false })
+    checks.push({ name: 'adb', ok: adb.code === 0, detail: tail(adb.stdout, 1, 200) })
+
+    const platforms = existsSync(join(config.env.ANDROID_HOME, 'platforms')) ? readdirSync(join(config.env.ANDROID_HOME, 'platforms')) : []
+    checks.push({ name: 'android-platform', ok: platforms.includes('android-37.0') || platforms.includes('android-36'), detail: platforms.join(',') })
+
+    const ok = checks.every(check => check.ok)
+    return { status: ok ? 'pass' : 'fail', detail: checks.filter(check => !check.ok).map(check => `${check.name}: ${check.detail}`).join('；') || '工具链齐全', metrics: { checks } }
+  },
+
+  /** 类型门禁 */
+  async typecheck(ctx) {
+    const result = await ctx.run('npx', ['tsc', '-b'], { timeout: ctx.config.timeouts.typecheck })
+    return { status: result.code === 0 ? 'pass' : 'fail', detail: result.code === 0 ? `${result.ms}ms` : tail(result.stdout + result.stderr), metrics: { ms: result.ms } }
+  },
+
+  /** 静态检查 */
+  async lint(ctx) {
+    const result = await ctx.run('npx', ['oxlint'], { timeout: ctx.config.timeouts.lint })
+    return { status: result.code === 0 ? 'pass' : 'fail', detail: tail(`${result.stdout}\n${result.stderr}`, 12, 1200), metrics: { ms: result.ms } }
+  },
+
+  /** 前端产物 */
+  async web(ctx) {
+    const result = await ctx.run('npx', ['vite', 'build'], { timeout: ctx.config.timeouts.web })
+    const dist = join(ctx.root, 'dist', 'index.html')
+    const ok = result.code === 0 && existsSync(dist)
+    return { status: ok ? 'pass' : 'fail', detail: ok ? `dist 已生成，${result.ms}ms` : tail(result.stdout + result.stderr), metrics: { ms: result.ms } }
+  },
+
+  /** 手机形态门禁：真 Chrome、三档安卓视口、横向溢出/主按钮尺寸/截图 */
+  async mobileUi(ctx) {
+    const { root, config, outDir } = ctx
+    const port = 4181
+    const previewPort = 4180
+    // 预览服务是常驻进程，不能用 run()（它会等进程退出），单独 spawn 后手动收尾。
+    // 必须显式 --host 127.0.0.1：vite preview 默认只监听 ::1，fetch 127.0.0.1 会被拒。
+    const previewChild = ctx.spawn('npx', ['vite', 'preview', '--host', '127.0.0.1', '--port', String(previewPort), '--strictPort'])
+    try {
+      await waitHttp(`http://127.0.0.1:${previewPort}/`, 20000)
+      const { child: chrome } = launchChrome({ chromePath: config.env.CHROME, port, url: `http://127.0.0.1:${previewPort}/` })
+      try {
+        const page = await waitForPage(port)
+        const cdp = await connectCdp(page.webSocketDebuggerUrl)
+        try {
+          await cdp.send('Page.enable')
+          await cdp.send('Runtime.enable')
+          mkdirSync(outDir, { recursive: true })
+          const results = []
+          // 两遍：普通浏览器形态 + 强制安卓分支（?platform=android，验证说话人面板/桌面专属模块真的消失了）
+          const plans = [
+            ...config.viewports.map(viewport => ({ viewport, label: viewport.name, query: '' })),
+            ...config.viewports
+              .filter(viewport => ['390x844', '360x800'].includes(viewport.name))
+              .map(viewport => ({ viewport, label: `android-${viewport.name}`, query: '?platform=android' })),
+          ]
+          for (const { viewport, label, query } of plans) {
+            await cdp.send('Emulation.setDeviceMetricsOverride', { width: viewport.width, height: viewport.height, deviceScaleFactor: viewport.scale, mobile: true })
+            await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 })
+            const loaded = waitLoad(cdp, 10000)
+            await cdp.send('Page.navigate', { url: `http://127.0.0.1:${previewPort}/${query}` })
+            await loaded
+            await sleep(2200)
+            // 干净 profile 每次都会弹「更新到 x.y.z」发布说明，挡住半屏，先关掉再测
+            await cdp.evaluate(DISMISS_SCRIPT)
+            await sleep(400)
+            const probe = await cdp.evaluate(PROBE_SCRIPT)
+            const file = join(outDir, `mobile-${label}.png`)
+            await cdp.screenshot(file)
+            results.push({ viewportName: label, forcedAndroid: Boolean(query), ...probe, screenshot: relative(root, file) })
+          }
+          const failing = results.filter(item =>
+            !item.recorderVisible || item.overflowPx > 1 || item.mainButtonHeight < 44 || (item.forcedAndroid && item.speakerPanel))
+          return {
+            status: failing.length ? 'fail' : 'pass',
+            detail: failing.length
+              ? failing.map(item => `${item.viewportName}: ${[
+                !item.recorderVisible && '录音页不可见',
+                item.overflowPx > 1 && `横向溢出 ${item.overflowPx}px`,
+                item.mainButtonHeight < 44 && `主按钮高 ${item.mainButtonHeight}px`,
+                item.forcedAndroid && item.speakerPanel && '安卓分支仍显示说话人面板',
+              ].filter(Boolean).join('、')}`).join('；')
+              : `${results.length} 个安卓视口用例（含 2 个强制安卓分支）无溢出，主按钮 ≥44px`,
+            metrics: { viewports: results },
+            artifacts: results.map(item => item.screenshot),
+          }
+        } finally { cdp.close() }
+      } finally { killTree(chrome) }
+    } finally { killTree(previewChild) }
+  },
+
+  /** Android 出包门禁 */
+  async android(ctx) {
+    const { root, config, outDir } = ctx
+    // NDK 的 ld.lld 在 Windows 上读不了含中文的路径（报 "cannot find version script"），
+    // 所以安卓构建统一在纯 ASCII 镜像目录里跑；源码仍以中文目录为准，先镜像过去。
+    const buildRoot = config.env.ANDROID_BUILD_ROOT || root
+    const prepared = await prepareBuildMirror(ctx, root, buildRoot)
+    if (!prepared.ok) {
+      return { status: 'fail', detail: `镜像目录准备失败：${prepared.detail}`, metrics: {} }
+    }
+    // 不走 `tauri android build`：本机创建符号链接会返回 os error 2（链接其实建成功了），
+    // tauri CLI 把 jniLibs 的 .so 软链当硬失败。改成「cargo 出 .so → 复制成真文件 → 跳过 rust 任务直接 gradle 出包」。
+    const rustTarget = config.android?.rustTarget || 'aarch64-linux-android'
+    const abi = config.android?.abi || 'arm64-v8a'
+    const profile = config.android?.profile === 'release' ? 'release' : 'debug'
+    const variant = config.android?.variant || 'universal'
+    const cargo = join(config.env.CARGO_BIN || '', 'cargo.exe')
+    const gradleDir = join(buildRoot, 'src-tauri', 'gen', 'android')
+    const soSrc = join(buildRoot, 'src-tauri', 'target', rustTarget, profile, 'libapp_lib.so')
+
+    const cargoArgs = ['build', '--target', rustTarget, '--lib', '--features', 'tauri/custom-protocol']
+    if (profile === 'release') cargoArgs.push('--release')
+    // 直接调 cargo 时没人替我们指 NDK，必须自己把 clang/ar/linker 注入环境（tauri CLI 内部也是这么干的）
+    const ndkBin = join(config.env.NDK_HOME || '', 'toolchains', 'llvm', 'prebuilt', 'windows-x86_64', 'bin')
+    const clangCmd = join(ndkBin, `aarch64-linux-android${config.android?.minSdk || 24}-clang.cmd`)
+    const clangXXCmd = join(ndkBin, `aarch64-linux-android${config.android?.minSdk || 24}-clang++.cmd`)
+    const ndkEnv = {
+      ANDROID_NDK_HOME: config.env.NDK_HOME,
+      ANDROID_NDK_ROOT: config.env.NDK_HOME,
+      CC_aarch64_linux_android: clangCmd,
+      CXX_aarch64_linux_android: clangXXCmd,
+      AR_aarch64_linux_android: join(ndkBin, 'llvm-ar.exe'),
+      CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER: clangCmd,
+    }
+    const rustBuild = await ctx.run(cargo, cargoArgs, { timeout: config.timeouts.android, cwd: join(buildRoot, 'src-tauri'), shell: false, extraEnv: ndkEnv })
+    let fullLog = `$ ${cargo} ${cargoArgs.join(' ')}\nexit=${rustBuild.code} ms=${rustBuild.ms}\n\n${tail(rustBuild.stdout + rustBuild.stderr, 40, 4000)}\n`
+    if (rustBuild.code !== 0 || !existsSync(soSrc)) {
+      fullLog += `\n!! 没有产出 ${soSrc}`
+      mkdirSync(outDir, { recursive: true })
+      writeFileSync(join(outDir, 'android-build.log'), fullLog, 'utf8')
+      const errors = (rustBuild.stdout + rustBuild.stderr).split(/\r?\n/).filter(line => /error[:[]|error: |undefined reference|cannot find|failed to/.test(line)).slice(-25).join('\n')
+      return { status: 'fail', detail: `Rust 编译失败：\n${errors || tail(rustBuild.stdout + rustBuild.stderr, 30, 2500)}`, metrics: { ms: rustBuild.ms }, artifacts: [relative(root, join(outDir, 'android-build.log'))] }
+    }
+
+    // tauri 的 dev 标记 = !custom_protocol：少了 --features tauri/custom-protocol 会编成 dev 模式，
+    // 手机上空有 assets 也会去连 http://localhost:1420 然后白屏（R14 线上事故就是这么来的）。
+    const devFlag = readTauriDevFlag(join(buildRoot, 'src-tauri', 'target'), rustTarget, profile)
+    fullLog += `\ntauri dev flag = ${devFlag}\n`
+    if (devFlag !== false) {
+      mkdirSync(outDir, { recursive: true })
+      writeFileSync(join(outDir, 'android-build.log'), fullLog, 'utf8')
+      return { status: 'fail', detail: `编译成了 dev 模式（dev=${devFlag}）：手机会去连 localhost:1420 直接白屏。cargo 必须带 --features tauri/custom-protocol`, metrics: { devFlag }, artifacts: [relative(root, join(outDir, 'android-build.log'))] }
+    }
+
+    const jniDir = join(buildRoot, 'src-tauri', 'gen', 'android', 'app', 'src', 'main', 'jniLibs', abi)
+    rmSync(jniDir, { recursive: true, force: true })
+    mkdirSync(jniDir, { recursive: true })
+    copyFileSync(soSrc, join(jniDir, 'libapp_lib.so'))
+
+    // 前端产物必须真的进 APK 的 assets/。mobile 端 WebView 从 assets 读 index.html，
+    // 只靠 .so 里的 asset 表会直接白屏（R14 就是踩了这个坑）；tauri CLI 平时替我们做这一步，直连 gradle 就得自己做。
+    const distDir = join(root, 'dist')
+    if (!existsSync(join(distDir, 'index.html')) && !existsSync(join(buildRoot, 'dist', 'index.html'))) {
+      const webBuild = await ctx.run('npm', ['run', 'build'], { timeout: config.timeouts.web, cwd: root })
+      fullLog += `\n$ npm run build\nexit=${webBuild.code}\n${tail(webBuild.stdout + webBuild.stderr, 20, 2000)}\n`
+    }
+    const dist = existsSync(join(distDir, 'index.html')) ? distDir : join(buildRoot, 'dist')
+    const assetsDir = join(buildRoot, 'src-tauri', 'gen', 'android', 'app', 'src', 'main', 'assets')
+    mkdirSync(assetsDir, { recursive: true })
+    // 用 robocopy 而不是 fs.cpSync：本机文件层对 cpSync 的内部覆盖写会返回 ESRCH（源和目标都在），robocopy 稳。
+    const copyAssets = await ctx.run('robocopy', [dist, assetsDir, '/E', '/NFL', '/NDL', '/NJH', '/NJS', '/NC', '/NS'], { cwd: dist, timeout: 120000, shell: false })
+    fullLog += `\n$ robocopy dist→assets exit=${copyAssets.code}\n${tail(copyAssets.stdout, 5, 500)}\n`
+    if (copyAssets.code >= 8) {
+      mkdirSync(outDir, { recursive: true })
+      writeFileSync(join(outDir, 'android-build.log'), fullLog, 'utf8')
+      return { status: 'fail', detail: `前端产物复制到 assets 失败：${tail(copyAssets.stdout + copyAssets.stderr, 10, 1500)}`, artifacts: [relative(root, join(outDir, 'android-build.log'))] }
+    }
+
+    const capital = profile === 'release' ? 'Release' : 'Debug'
+    const assembleTask = `assemble${variant[0].toUpperCase()}${variant.slice(1)}${capital}`
+    const skipRust = ['rustBuildUniversal', 'rustBuildArm64', 'rustBuildArm', 'rustBuildX86', 'rustBuildX86_64']
+      .flatMap(name => [`-x`, `${name}${capital}`])
+    const gradle = await ctx.run(join(gradleDir, 'gradlew.bat'), [assembleTask, ...skipRust, '--console=plain'], {
+      timeout: config.timeouts.android, cwd: gradleDir, shell: true,
+    })
+    fullLog += `\n$ gradlew ${assembleTask} (cwd=${gradleDir})\nexit=${gradle.code} ms=${gradle.ms}\n\n${gradle.stdout}\n${gradle.stderr}`
+    mkdirSync(outDir, { recursive: true })
+    writeFileSync(join(outDir, 'android-build.log'), fullLog, 'utf8')
+    if (gradle.code !== 0) {
+      const errors = fullLog.split(/\r?\n/).filter(line => /error[:[]|error: |FAILURE|Execution failed|undefined reference|cannot find/.test(line)).slice(-25).join('\n')
+      return { status: 'fail', detail: errors || tail(fullLog, 30, 3000), metrics: { ms: rustBuild.ms + gradle.ms }, artifacts: [relative(root, join(outDir, 'android-build.log'))] }
+    }
+
+    const apks = findNewestApks(join(buildRoot, 'src-tauri/gen/android/app/build/outputs/apk'))
+    if (!apks.length) return { status: 'fail', detail: '构建成功但没找到 APK', artifacts: [relative(root, join(outDir, 'android-build.log'))] }
+    const apk = apks[0]
+    const sizeMb = Number((statSync(apk).size / 1024 / 1024).toFixed(1))
+    const permissions = await readApkPermissions(config.env.AAPT2, apk)
+    const badging = readApkBadging(config.env.AAPT2, apk)
+    const required = config.android.requiredPermissions
+    const missing = required.filter(name => !permissions.includes(name))
+    const entries = readApkEntries(apk)
+    const hasFrontend = entries.includes('assets/index.html')
+    const checks = [
+      { name: 'permissions', ok: missing.length === 0, detail: missing.length ? `缺 ${missing.join(',')}` : '录音/联网权限齐全' },
+      { name: 'native-code', ok: badging.nativeCode.includes(abi), detail: `ABI ${badging.nativeCode.join(',') || '无'}（期望 ${abi}）` },
+      { name: 'launchable', ok: Boolean(badging.launchable), detail: badging.launchable || '没有启动 Activity' },
+      { name: 'version', ok: Boolean(badging.versionName), detail: `${badging.packageName} v${badging.versionName}` },
+      { name: 'frontend-assets', ok: hasFrontend, detail: hasFrontend ? `assets/ 内共 ${entries.filter(item => item.startsWith('assets/')).length} 个文件` : 'APK 里没有 assets/index.html，装到手机上必白屏' },
+    ]
+    const failed = checks.filter(item => !item.ok)
+    return {
+      status: failed.length ? 'fail' : 'pass',
+      detail: failed.length
+        ? failed.map(item => `${item.name}: ${item.detail}`).join(' · ')
+        : `${apk.split('\\').pop()} · ${sizeMb}MB · ${badging.packageName} v${badging.versionName} · ${badging.nativeCode.join(',')} · 权限齐全`,
+      metrics: { apk, sizeMb, profile, permissions, badging, checks, ms: rustBuild.ms + gradle.ms },
+      artifacts: [relative(root, join(outDir, 'android-build.log'))],
+    }
+  },
+
+  /** 真机门禁：没插手机就 skip，插了才装、启、截屏、抓崩溃 */
+  async device(ctx) {
+    const { root, config, outDir } = ctx
+    const devices = await ctx.run(config.env.ADB, ['devices', '-l'], { timeout: 30000, shell: false })
+    const lines = devices.stdout.split(/\r?\n/).filter(line => /\tdevice\b/.test(line))
+    if (!lines.length) return { status: 'skip', detail: '未连接安卓设备/模拟器，跳过真机验证' }
+    const serial = lines[0].split('\t')[0]
+    const adb = (...args) => ctx.run(config.env.ADB, ['-s', serial, ...args], { timeout: config.timeouts.device, shell: false })
+    const buildRoot = config.env.ANDROID_BUILD_ROOT || root
+    const apks = findNewestApks(join(buildRoot, 'src-tauri/gen/android/app/build/outputs/apk'))
+    if (!apks.length) return { status: 'skip', detail: '没有可安装的 APK' }
+    const install = await adb('install', '-r', '-g', apks[0])
+    if (install.code !== 0) return { status: 'fail', detail: tail(install.stdout + install.stderr, 12) }
+    await adb('shell', 'am', 'start', '-W', '-n', 'com.ziliaoku.app.debug/com.ziliaoku.app.MainActivity')
+    await sleep(4000)
+    mkdirSync(outDir, { recursive: true })
+    const shot = join(outDir, 'device-home.png')
+    const capture = await adb('exec-out', 'screencap', '-p')
+    if (capture.code === 0) {
+      const { writeFileSync } = await import('node:fs')
+      const base64 = capture.stdout.replace(/[^A-Za-z0-9+/=]/g, '')
+      writeFileSync(shot, Buffer.from(base64, 'base64'))
+    }
+    const logcat = await adb('logcat', '-d', '-t', '400', '*:E')
+    const fatal = /FATAL EXCEPTION|AndroidRuntime: |ANR in/.test(logcat.stdout)
+    return {
+      status: fatal ? 'fail' : 'pass',
+      detail: fatal ? `真机日志有崩溃：\n${tail(logcat.stdout.split(/\r?\n/).filter(line => /FATAL|AndroidRuntime|ANR/.test(line)).join('\n'), 20)}` : `${serial} 安装启动正常`,
+      metrics: { serial },
+      artifacts: capture.code === 0 ? [relative(root, shot)] : [],
+    }
+  },
+}
+
+const DISMISS_SCRIPT = `(() => {
+  const modal = document.querySelector('.update-modal')
+  if (!modal) return false
+  const button = modal.querySelector('.button-primary') || modal.querySelector('.icon-button')
+  if (!button) return false
+  button.click()
+  return true
+})()`
+
+const PROBE_SCRIPT = `(() => {
+  const width = window.innerWidth
+  const scrollWidth = Math.max(document.documentElement.scrollWidth, document.body.scrollWidth)
+  const recorder = document.querySelector('.recorder-page')
+  const main = document.querySelector('.recorder-main')
+  const offenders = []
+  for (const el of document.querySelectorAll('body *')) {
+    const rect = el.getBoundingClientRect()
+    if (rect.width > 0 && rect.right > width + 1) {
+      offenders.push({ cls: String(el.className || el.tagName).slice(0, 48), right: Math.round(rect.right), width: Math.round(rect.width) })
+    }
+  }
+  offenders.sort((a, b) => b.right - a.right)
+  const smallTargets = []
+  for (const el of document.querySelectorAll('button, [role="button"], a')) {
+    const rect = el.getBoundingClientRect()
+    if (rect.width > 0 && (rect.height < 40 || rect.width < 40)) {
+      smallTargets.push({ label: String(el.getAttribute('aria-label') || el.textContent || '').trim().slice(0, 24), w: Math.round(rect.width), h: Math.round(rect.height) })
+    }
+  }
+  return {
+    viewport: { width, height: window.innerHeight, dpr: window.devicePixelRatio },
+    bodyWidth: Math.round(document.body.getBoundingClientRect().width),
+    scrollWidth,
+    overflowPx: Math.max(0, Math.round(scrollWidth - width)),
+    recorderVisible: Boolean(recorder && recorder.getBoundingClientRect().height > 0),
+    speakerPanel: Boolean(document.querySelector('.speaker-panel')),
+    ocrPanel: Boolean(document.querySelector('.ocr-panel')),
+    badge: (document.querySelector('.recorder-privacy')?.textContent || '').trim(),
+    mainButtonHeight: main ? Math.round(main.getBoundingClientRect().height) : 0,
+    recorderHeight: recorder ? Math.round(recorder.getBoundingClientRect().height) : 0,
+    offenders: offenders.slice(0, 6),
+    smallTargets: smallTargets.slice(0, 10),
+    title: document.title,
+  }
+})()`
+
+/** 把源码镜像到纯 ASCII 目录（安卓链接器不认中文路径），node_modules 用目录联接省时间。 */
+const MIRROR_SKIP = ['node_modules', '.git', 'dist', 'output', '.venv-asr', 'models', 'releases', 'community', 'keys', '.playwright-cli', 'target']
+
+async function prepareBuildMirror(ctx, src, dst) {
+  if (!dst || dst === src) return { ok: true }
+  mkdirSync(dst, { recursive: true })
+  // jniLibs 里是 tauri 每次构建重建的符号链接，镜像过来只会得到指向旧路径的死链，
+  // 而链接器/tauri 在「先删后建」时会被死链卡成 os error 2。
+  const jniLibs = join(dst, 'src-tauri', 'gen', 'android', 'app', 'src', 'main', 'jniLibs')
+  if (existsSync(jniLibs)) rmSync(jniLibs, { recursive: true, force: true })
+  const copy = await ctx.run('robocopy', [src, dst, '/MIR', '/XD', ...MIRROR_SKIP, join(src, 'src-tauri', 'gen', 'android', 'app', 'src', 'main', 'jniLibs'), '/NFL', '/NDL', '/NJH', '/NJS', '/NC', '/NS'], { cwd: src, timeout: 300000, shell: false })
+  // robocopy 退出码 0~7 都是正常（1=有复制，2=有额外文件，3=两者都有…），≥8 才是失败
+  if (copy.code >= 8) return { ok: false, detail: `robocopy ${copy.code}：${tail(copy.stdout, 5, 500)}` }
+  const link = join(dst, 'node_modules')
+  if (!existsSync(link)) {
+    const mklink = await ctx.run('cmd', ['/c', 'mklink', '/J', link, join(src, 'node_modules')], { shell: false, timeout: 30000 })
+    if (mklink.code !== 0) return { ok: false, detail: `node_modules 目录联接失败：${tail(`${mklink.stdout}${mklink.stderr}`, 3, 300)}` }
+  }
+  return { ok: true }
+}
+
+function findNewestApks(dir) {  if (!existsSync(dir)) return []
+  const found = []
+  const walk = current => {
+    for (const name of readdirSync(current)) {
+      const full = join(current, name)
+      const stat = statSync(full)
+      if (stat.isDirectory()) walk(full)
+      else if (name.endsWith('.apk')) found.push({ full, mtime: stat.mtimeMs })
+    }
+  }
+  walk(dir)
+  return found.sort((a, b) => b.mtime - a.mtime).map(item => item.full)
+}
+
+async function readApkPermissions(aapt2, apk) {
+  if (!existsSync(aapt2)) return []
+  const { execFileSync } = await import('node:child_process')
+  try {
+    const out = execFileSync(aapt2, ['dump', 'permissions', apk], { encoding: 'utf8', windowsHide: true })
+    const matches = [...out.matchAll(/android\.permission\.[A-Z_]+/g)].map(match => match[0])
+    if (matches.length) return [...new Set(matches)]
+  } catch { /* 换 badging 再试 */ }
+  try {
+    const out = execFileSync(aapt2, ['dump', 'badging', apk], { encoding: 'utf8', windowsHide: true })
+    return [...new Set([...out.matchAll(/android\.permission\.[A-Z_]+/g)].map(match => match[0]))]
+  } catch { return [] }
+}
+
+/** 读 APK 的包名/版本/ABI/入口 Activity，用于出包门禁判定。 */
+function readApkBadging(aapt2, apk) {
+  const empty = { packageName: '', versionName: '', nativeCode: [], launchable: '' }
+  if (!existsSync(aapt2)) return empty
+  try {
+    const out = execFileSync(aapt2, ['dump', 'badging', apk], { encoding: 'utf8', windowsHide: true })
+    const packageLine = out.match(/package: name='([^']+)' versionCode='([^']*)' versionName='([^']*)'/m)
+    const native = out.match(/native-code: (.+)/m)
+    const launchable = out.match(/launchable-activity: name='([^']+)'/m)
+    return {
+      packageName: packageLine?.[1] || '',
+      versionName: packageLine?.[3] || '',
+      nativeCode: native ? [...native[1].matchAll(/'([^']+)'/g)].map(match => match[1]) : [],
+      launchable: launchable?.[1] || '',
+    }
+  } catch { return empty }
+}
+
+/** 列 APK 内的文件条目（用系统自带 bsdtar，零依赖）。 */
+function readApkEntries(apk) {
+  try {
+    const out = execFileSync('tar', ['-tf', apk], { encoding: 'utf8', windowsHide: true, maxBuffer: 32 * 1024 * 1024 })
+    return out.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
+  } catch { return [] }
+}
+
+/** 读 tauri crate 构建脚本产出的 dev 标记（dev=true 表示编成了 dev 模式，运行时连 devUrl）。 */
+function readTauriDevFlag(targetDir, rustTarget, profile) {
+  const buildDir = join(targetDir, rustTarget, profile, 'build')
+  if (!existsSync(buildDir)) return null
+  const dirs = readdirSync(buildDir)
+    .filter(name => /^tauri-[0-9a-f]{8,}$/.test(name))
+    .map(name => ({ name, mtime: statSync(join(buildDir, name)).mtimeMs }))
+    .sort((a, b) => b.mtime - a.mtime)
+  if (!dirs.length) return null
+  const out = join(buildDir, dirs[0].name, 'output')
+  if (!existsSync(out)) return null
+  const match = readFileSync(out, 'utf8').match(/cargo:dev=(true|false)/)
+  return match ? match[1] === 'true' : null
+}
+
+function sleep(ms) { return new Promise(resolve => setTimeout(resolve, ms)) }
+
+/** Windows 上 npm/npx 会多生一层 node 子进程，必须整棵杀，否则端口一直占着。 */
+export function killTree(child) {
+  if (!child) return
+  try {
+    if (isWin && child.pid) {
+      spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true })
+    } else child.kill('SIGKILL')
+  } catch { /* 已经退了 */ }
+}
+
+async function waitHttp(url, timeout) {
+  const deadline = Date.now() + timeout
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(url)
+      if (response.ok) return true
+    } catch { /* 还没起 */ }
+    await sleep(300)
+  }
+  throw new Error(`预览服务 ${url} 未就绪`)
+}
+
+async function waitLoad(cdp, timeout) {
+  try { await cdp.once('Page.loadEventFired', timeout) } catch { await sleep(1500) }
+}

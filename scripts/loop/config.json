@@ -1,0 +1,35 @@
+{
+  "_说明": "Loop 闭环框架配置。所有路径均为本机实测路径，换机器只需改这一段。",
+  "env": {
+    "JAVA_HOME": "D:\\AndroidSdk\\jdk-17",
+    "ANDROID_HOME": "D:\\AndroidSdk",
+    "ANDROID_SDK_ROOT": "D:\\AndroidSdk",
+    "NDK_HOME": "D:\\AndroidSdk\\ndk\\28.2.13676358",
+    "CARGO_BIN": "C:\\Users\\yzs\\.rustup\\toolchains\\stable-x86_64-pc-windows-msvc\\bin",
+    "ADB": "D:\\AndroidSdk\\platform-tools\\adb.exe",
+    "AAPT2": "D:\\AndroidSdk\\build-tools\\37.0.0\\aapt2.exe",
+    "CHROME": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+    "ANDROID_BUILD_ROOT": "D:\\ziliaoku-src"
+  },
+  "viewports": [
+    { "name": "390x844", "width": 390, "height": 844, "scale": 3 },
+    { "name": "360x800", "width": 360, "height": 800, "scale": 2 },
+    { "name": "412x915", "width": 412, "height": 915, "scale": 2.625 }
+  ],
+  "timeouts": {
+    "typecheck": 240000,
+    "lint": 180000,
+    "web": 300000,
+    "mobileUi": 180000,
+    "android": 2400000,
+    "device": 180000
+  },
+  "android": {
+    "apkGlob": "src-tauri/gen/android/app/build/outputs/apk/**/*.apk",
+    "requiredPermissions": ["android.permission.RECORD_AUDIO", "android.permission.INTERNET"],
+    "rustTarget": "aarch64-linux-android",
+    "abi": "arm64-v8a",
+    "profile": "debug",
+    "variant": "universal"
+  }
+}

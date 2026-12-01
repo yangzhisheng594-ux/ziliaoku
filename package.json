@@ -16,7 +16,9 @@
     "bundle": "npm run connector:build && npm run asr:build && tauri build --bundles nsis",
     "android:init": "tauri android init",
     "android:prepare-icons": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/generate-android-static-icons.ps1",
-    "android:build": "npm run android:prepare-icons && tauri android build"
+    "android:build": "npm run android:prepare-icons && tauri android build",
+    "loop": "node scripts/loop/loop.mjs",
+    "loop:issues": "node scripts/loop/issues.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.0",

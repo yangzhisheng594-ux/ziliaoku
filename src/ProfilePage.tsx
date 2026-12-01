@@ -33,7 +33,7 @@ export function ProfilePage({ documents, noteCount, shelfCount, trashCount, onNa
       <div className="me-review-note">{reading.length} 本在读 · {finished.length} 本读完</div>
     </div>
     <div className="me-group me-duo">
-      <button onClick={()=>onNavigate('shelf')}><span className="personal-symbol teal"><Library/></span><span className="me-duo-text"><b>书单</b><small>{shelfCount} 个书架</small></span></button>
+      <button onClick={()=>onNavigate('shelf')}><span className="personal-symbol teal"><Library/></span><span className="me-duo-text"><b>书架</b><small>{shelfCount} 个书架</small></span></button>
       <button onClick={()=>setFilter('history')}><span className="personal-symbol blue"><History/></span><span className="me-duo-text"><b>浏览记录</b><small>{history.length} 本</small></span></button>
     </div>
     <div className="me-group me-list">
