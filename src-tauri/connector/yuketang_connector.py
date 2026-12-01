@@ -52,6 +52,7 @@ def start_owner_watchdog() -> None:
     if pid <= 0:
         return
 
+    import ctypes
     from ctypes import wintypes
 
     kernel32 = ctypes.windll.kernel32

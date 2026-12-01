@@ -84,5 +84,20 @@ class CourseRecommendationTests(unittest.TestCase):
         )
 
 
+class OwnerWatchdogTests(unittest.TestCase):
+    """打包后真的崩过：只 `from ctypes import wintypes` 没 `import ctypes`，
+    start_owner_watchdog 一进来就 NameError，整个雨课堂连接器起不来。
+    这里用本进程 pid 走一遍 Windows 分支，保证它不再抛异常。"""
+
+    def test_watchdog_starts_without_nameerror(self):
+        import os
+        from unittest.mock import patch
+        with patch.object(connector, "OWNER_PID", os.getpid()):
+            try:
+                connector.start_owner_watchdog()
+            except NameError as error:  # pragma: no cover - 回归时才会命中
+                self.fail(f"看护线程启动抛 NameError：{error}")
+
+
 if __name__ == "__main__":
     unittest.main()

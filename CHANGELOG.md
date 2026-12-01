@@ -13,6 +13,8 @@ UX 自动化巡检：按六条设计红线把全项目文案与布局扫了一�
   - `--safe-bottom` 以前写死 `0px`，带 home indicator 的机型上底部导航会紧贴屏幕底边；改成 `env(safe-area-inset-bottom)`，`--safe-top` 改成 `max(30px, env(...))`
   - 底部四个入口触控区 105×47（≥44），图标与文字间距 2px → 4px
 - **视觉与动效红线**（`scripts/loop/ux-style.mjs` + `src/UxMotion.css`）：粗黑边框扫描 0 命中；换页同组滑动 / 跨组淡入淡出；录音文稿 blur→清晰的水墨渐显、相邻句错开 40ms；计时计数等宽数字；拖拽态 `transition: none`、点赞收藏用 overshoot 曲线回弹；`prefers-reduced-motion` 下全部关掉
+- **雨课堂连接器打包后必崩（本轮真机启动抓到）**：`start_owner_watchdog` 里只写了 `from ctypes import wintypes`，没有 `import ctypes`，下一行 `ctypes.windll` 直接 `NameError`，整个连接器起不来（弹窗 "Failed to execute script 'yuketang_connector'"）。单元测试原来没覆盖这条路径，所以一直是绿的。已补 `import ctypes`，并加了 `OwnerWatchdogTests` 用本进程 pid 真跑一遍 Windows 分支（Python 单测 25 → 26 条）
+- **侧栏空书架文案排版**：新加的两行空状态在侧栏里挤成一行（`还没有书架按课程分好…`），补 `display: block` 与行距
 - 门禁 R66：`unit / typecheck / lint / web / visual / spec / ux / formats / recorder / recorder-e2e / pdf-reader / patrol / mobile-ui` **13/13 全绿**（录音端到端 19/19、PDF 8/8、手机与桌面巡检 0 错误）
 
 ## 0.8.3 — 2026-12-02
