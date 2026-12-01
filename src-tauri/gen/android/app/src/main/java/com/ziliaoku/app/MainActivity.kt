@@ -4,6 +4,8 @@ import android.os.Bundle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.OnBackPressedCallback
 import android.webkit.WebView
+import android.webkit.WebSettings
+import android.content.pm.PackageManager
 import android.widget.Toast
 import android.os.SystemClock
 import android.content.Intent
@@ -58,6 +60,30 @@ class MainActivity : TauriActivity() {
       launchActivityForResult(picker) { result -> result?.data?.let { acceptFiles(it) } }
     } }
   }
+  inner class BuildBridge {
+    /** 给前端做「安装包 vs 界面」自检：更新后如果还显示旧版本，能立刻看出是缓存还是装错包。 */
+    @JavascriptInterface fun info(): String {
+      val pkg = packageManager.getPackageInfo(packageName, 0)
+      val code = if (android.os.Build.VERSION.SDK_INT >= 28) pkg.longVersionCode else @Suppress("DEPRECATION") pkg.versionCode.toLong()
+      return JSONObject()
+        .put("packageName", packageName)
+        .put("versionName", pkg.versionName ?: "")
+        .put("versionCode", code)
+        .put("firstInstallTime", pkg.firstInstallTime)
+        .put("lastUpdateTime", pkg.lastUpdateTime)
+        .toString()
+    }
+
+    /** 覆盖安装后 WebView 可能还端着旧 index.html 的缓存，这里强制清一次并重载。 */
+    @JavascriptInterface fun clearWebCache() {
+      runOnUiThread {
+        webViewRef?.clearCache(true)
+        webViewRef?.settings?.cacheMode = WebSettings.LOAD_NO_CACHE
+        webViewRef?.reload()
+      }
+    }
+  }
+
   private fun acceptFiles(data: Intent) {
     val uris = mutableListOf<Uri>()
     data.clipData?.let { clip -> for (index in 0 until clip.itemCount) uris.add(clip.getItemAt(index).uri) }
@@ -91,6 +117,10 @@ class MainActivity : TauriActivity() {
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
     webViewRef = webView
+    // 覆盖安装后最怕 WebView 还端着旧 index.html；内嵌资源直接禁用缓存，启动即是最新包内容
+    webView.settings.cacheMode = WebSettings.LOAD_NO_CACHE
+    webView.clearCache(true)
+    webView.addJavascriptInterface(BuildBridge(), "BuildInfo")
     val asr = NativeAsr(this) { webViewRef }
     nativeAsr = asr
     webView.addJavascriptInterface(asr.Bridge(), "NativeAsr")

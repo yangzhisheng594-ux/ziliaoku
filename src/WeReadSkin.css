@@ -383,3 +383,6 @@ body, button, input, textarea, select { font-family: var(--wr-font-ui); }
   .exam-head-actions { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
   .exam-head-actions .button-secondary { background: #fff; border: 1px solid var(--wr-line); color: var(--wr-text-2); }
 }
+
+/* ---------- 18. 安装包/界面版本自检行 ---------- */
+.personal-version.stale { color: #c0392b; font-weight: 600; }

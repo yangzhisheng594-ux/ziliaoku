@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Clock, Check, BookOpen, NotebookPen, Library, History, ChevronLeft, ChevronRight, Trash2 } from 'lucide-react'
 import type { DocumentRecord } from './lib/storage'
+import { nativeBuildInfo, clearWebCache } from './lib/buildInfo'
 export function ProfilePage({ documents, noteCount, shelfCount, trashCount, onNavigate, onOpen }: { documents: DocumentRecord[]; noteCount:number; shelfCount:number; trashCount:number; onNavigate:(page:'notes'|'shelf'|'trash')=>void; onOpen:(doc:DocumentRecord)=>void }) {
   const [filter,setFilter] = useState<'reading'|'finished'|'history'|'time'|null>(null)
   useEffect(() => {
@@ -8,6 +9,7 @@ export function ProfilePage({ documents, noteCount, shelfCount, trashCount, onNa
     window.addEventListener('library-back', back)
     return () => window.removeEventListener('library-back', back)
   }, [filter])
+  const build = nativeBuildInfo()
   const seconds = JSON.parse(localStorage.getItem('reading-seconds') || '{}') as Record<string,number>
   const total = Object.values(seconds).reduce((a,b)=>a+b,0)
   const reading = documents.filter(d=>d.lastReadAt && d.progress<100)
@@ -39,7 +41,23 @@ export function ProfilePage({ documents, noteCount, shelfCount, trashCount, onNa
     <div className="me-group me-list">
       <button onClick={()=>onNavigate('trash')}><span className="personal-symbol grey"><Trash2/></span><span className="me-list-text"><b>最近删除</b><small>{trashCount ? `${trashCount} 份，可恢复或彻底删除` : '删除的资料会保留在这里'}</small></span><ChevronRight size={18}/></button>
     </div>
-    <div className="personal-version">资料哭 · {__APP_VERSION__}</div>
+    <div className={`personal-version${build && build.versionName !== __APP_VERSION__ ? ' stale' : ''}`}>
+      资料哭 · 界面 {__APP_VERSION__}
+      {build ? ` · 安装包 ${build.versionName}（${build.packageName}）` : ''}
+      {build && build.versionName !== __APP_VERSION__ ? ' · 版本不一致，点下方按钮清缓存' : ''}
+    </div>
+    {build && build.versionName !== __APP_VERSION__ && (
+      <button
+        className="button button-primary"
+        onClick={() => {
+          localStorage.removeItem(`zlk-cache-reset-${build.versionName}-${__APP_VERSION__}`)
+          clearWebCache()
+        }}
+      >
+        清除旧缓存并重启界面
+      </button>
+    )}
   </section>
 }
+
 

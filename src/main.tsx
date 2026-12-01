@@ -3,12 +3,24 @@ import { createRoot } from 'react-dom/client'
 import './theme.css'
 import './index.css'
 import App from './App.tsx'
+import { clearWebCache, nativeBuildInfo } from './lib/buildInfo'
 
 // 安卓原生把系统栏高度（dp）通过这个钩子传进来；浏览器里没有桥时用 theme.css 的兜底值。
 window.__safeInsets = (top: number, bottom: number) => {
   const root = document.documentElement
   if (top > 0) root.style.setProperty('--safe-top', `${top}px`)
   if (bottom > 0) root.style.setProperty('--safe-bottom', `${bottom}px`)
+}
+
+// 覆盖安装后的自检：安装包已经是新版，但界面还停在旧版本 = WebView 缓存了旧 index.html。
+// 只自动清一次（带 localStorage 标记），清完重载即恢复；仍不一致就由「我」页的诊断行暴露。
+const installed = nativeBuildInfo()
+if (installed && installed.versionName && installed.versionName !== __APP_VERSION__) {
+  const key = `zlk-cache-reset-${installed.versionName}-${__APP_VERSION__}`
+  if (!localStorage.getItem(key)) {
+    localStorage.setItem(key, '1')
+    clearWebCache()
+  }
 }
 
 createRoot(document.getElementById('root')!).render(
