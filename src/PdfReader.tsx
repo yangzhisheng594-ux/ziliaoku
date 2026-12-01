@@ -8,12 +8,30 @@ pdfjs.GlobalWorkerOptions.workerSrc = worker
 type ReaderMode = 'single' | 'double' | 'scroll'
 type Box = { x: number; y: number; w: number; h: number }
 const FILL_KEY = 'ziliaoku-reader-fill'
+const MODES: ReaderMode[] = ['single', 'double', 'scroll']
 const tools: { id: AnnotationTool; label: string; icon: typeof Pen }[] = [
   { id: 'select', label: '选择', icon: MousePointer2 },
   { id: 'pen', label: '画笔', icon: Pen },
   { id: 'highlight', label: '高亮', icon: Highlighter },
   { id: 'erase', label: '橡皮擦', icon: Eraser },
 ]
+
+/** 阅读进度（页码 / 布局 / 缩放）按资料记在本机，下次打开接着读 */
+type Progress = { page: number; mode: ReaderMode; zoom: number }
+const progressKey = (documentId: string) => `ziliaoku-reader-progress:${documentId}`
+function loadProgress(documentId: string): Progress | null {
+  try {
+    const raw = localStorage.getItem(progressKey(documentId))
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as Partial<Progress>
+    if (!parsed || typeof parsed.page !== 'number') return null
+    const zoom = typeof parsed.zoom === 'number' && parsed.zoom >= 50 && parsed.zoom <= 180 ? parsed.zoom : 100
+    return { page: parsed.page, mode: MODES.includes(parsed.mode as ReaderMode) ? (parsed.mode as ReaderMode) : 'single', zoom }
+  } catch { return null }
+}
+function saveProgress(documentId: string, progress: Progress) {
+  try { localStorage.setItem(progressKey(documentId), JSON.stringify(progress)) } catch { /* 隐私模式忽略 */ }
+}
 
 /**
  * 扫描画布像素求「真实内容包围盒」。
@@ -64,8 +82,58 @@ function contentBox(source: HTMLCanvasElement): Box | null {
   return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
 }
 
-export function PdfReader({ blob, documentId }: { blob: Blob; documentId: string }) {
+type PageProps = { pdf: pdfjs.PDFDocumentProxy; documentId: string; tool: AnnotationTool; color: string; strokeWidth: number }
+
+/** 一页 PDF：按给定 CSS 宽度渲染到自己的 canvas，并盖一层批注。单页 / 双页 / 连续滚动都复用它。 */
+function PageCanvas({ pdf, index, width, documentId, tool, color, strokeWidth }: PageProps & { index: number; width: number }) {
   const canvas = useRef<HTMLCanvasElement>(null)
+  useEffect(() => {
+    let live = true
+    let render: pdfjs.RenderTask | undefined
+    void (async () => {
+      const target = await pdf.getPage(index)
+      if (!live || !canvas.current) return
+      const element = canvas.current
+      const base = target.getViewport({ scale: 1 })
+      const cssWidth = Math.max(240, Math.round(width))
+      const dpr = Math.min(devicePixelRatio, 2)
+      const viewport = target.getViewport({ scale: (cssWidth / base.width) * dpr })
+      element.width = viewport.width
+      element.height = viewport.height
+      element.style.width = `${cssWidth}px`
+      element.style.height = 'auto'
+      render = target.render({ canvas: element, viewport })
+      await render.promise
+    })().catch(error => {
+      const name = (error as { name?: string } | null)?.name
+      if (live && name !== 'RenderingCancelledException') console.error('PDF 页面渲染失败', index, String(error))
+    })
+    return () => { live = false; render?.cancel() }
+  }, [pdf, index, width])
+  return <AnnotationLayer documentId={documentId} page={index} tool={tool} color={color} width={strokeWidth}><canvas ref={canvas} /></AnnotationLayer>
+}
+
+/**
+ * 连续滚动里的一页：离视口 800px 以内才真正渲染（并保留），滚远了就卸掉 canvas 释放内存，
+ * 否则一本 200 页的课件滚到底会攒下上百张全尺寸位图。
+ */
+function ScrollPage({ index, ratio, width, ...rest }: PageProps & { index: number; ratio: number; width: number }) {
+  const host = useRef<HTMLDivElement>(null)
+  const [near, setNear] = useState(index <= 3)
+  useEffect(() => {
+    const element = host.current
+    const root = element?.closest('.pdf-stage')
+    if (!element || !root) return
+    const observer = new IntersectionObserver(entries => { for (const entry of entries) setNear(entry.isIntersecting) }, { root, rootMargin: '800px 0px' })
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+  return <div className="pdf-scroll-page" ref={host} data-page={index} style={{ width }}>
+    {near ? <PageCanvas index={index} width={width} {...rest} /> : <div className="pdf-page-placeholder" style={{ height: Math.round(width * ratio) }}>{index}</div>}
+  </div>
+}
+
+export function PdfReader({ blob, documentId }: { blob: Blob; documentId: string }) {
   const thumbs = useRef<HTMLDivElement>(null)
   const stage = useRef<HTMLDivElement>(null)
   const [pdf, setPdf] = useState<pdfjs.PDFDocumentProxy | null>(null)
@@ -85,7 +153,45 @@ export function PdfReader({ blob, documentId }: { blob: Blob; documentId: string
   const boxCache = useRef(new Map<number, Box | null>())
   // 舞台可用尺寸（已扣除 padding）。窗口缩放、全屏切换、侧栏收放都会触发重算。
   const [box, setBox] = useState({ w: 0, h: 0 })
-  const go = (next: number) => setPage(Math.max(1, Math.min(pdf?.numPages ?? 1, next)))
+  // 每页的高宽比：连续滚动模式用它先占位，免得页面滚到跟前才撑开
+  const [ratios, setRatios] = useState<number[]>([])
+  // 单页模式下当前页的 CSS 宽度（含「填满内容」放大）
+  const [singleWidth, setSingleWidth] = useState(0)
+  const centerBounds = useRef<Box | null>(null)
+  const scrollLock = useRef(0)
+  const pendingScroll = useRef(0)
+  const total = pdf?.numPages ?? 1
+  const clampPage = (next: number) => Math.max(1, Math.min(total, next))
+  const go = useCallback((next: number) => {
+    const target = clampPage(next)
+    if (mode === 'scroll') scrollToPage(target)
+    setPage(mode === 'double' ? target - ((target - 1) % 2) : target)
+  }, [total, mode])
+
+  /** 连续滚动：把某页滚到舞台顶部（随后 600ms 内不反向用滚动位置更新页码） */
+  function scrollToPage(target: number) {
+    const element = stage.current?.querySelector<HTMLElement>(`.pdf-scroll-page[data-page="${target}"]`)
+    if (!element || !stage.current) return
+    scrollLock.current = Date.now() + 600
+    element.scrollIntoView({ block: 'start', behavior: 'smooth' })
+  }
+
+  /** 连续滚动：滚停下来后，把「最靠近舞台顶部的那一页」当作当前页（缩略图 / 页码跟着变） */
+  function onStageScroll() {
+    const element = stage.current
+    if (!element || Date.now() < scrollLock.current) return
+    const stageRect = element.getBoundingClientRect()
+    const anchor = stageRect.top + 28
+    let best = page
+    let bestDistance = Number.POSITIVE_INFINITY
+    element.querySelectorAll<HTMLElement>('.pdf-scroll-page').forEach(item => {
+      const rect = item.getBoundingClientRect()
+      if (rect.bottom < stageRect.top || rect.top > stageRect.bottom) return
+      const distance = Math.abs(rect.top - anchor)
+      if (distance < bestDistance) { bestDistance = distance; best = Number(item.dataset.page) }
+    })
+    if (best !== page) setPage(best)
+  }
 
   useEffect(() => {
     try { localStorage.setItem(FILL_KEY, contentFit ? 'content' : 'page') } catch { /* 隐私模式忽略 */ }
@@ -95,15 +201,45 @@ export function PdfReader({ blob, documentId }: { blob: Blob; documentId: string
   useEffect(() => {
     let live = true
     let task: pdfjs.PDFDocumentLoadingTask | undefined
-    setError(''); setPage(1); setPdf(null); setLoading(true)
+    setError(''); setPage(1); setPdf(null); setLoading(true); setRatios([])
     boxCache.current.clear()
+    const saved = loadProgress(documentId)
     void blob.arrayBuffer().then(data => {
       if (!live) return
       task = pdfjs.getDocument({ data })
-      return task.promise.then(result => { if (live) { setPdf(result); setLoading(false) } })
+      return task.promise.then(result => {
+        if (!live) return
+        setPdf(result); setLoading(false)
+        if (saved) {
+          // 接着上次读：布局 / 缩放 / 页码都恢复
+          setMode(saved.mode); setZoom(saved.zoom)
+          const target = Math.max(1, Math.min(result.numPages, saved.page))
+          setPage(saved.mode === 'double' ? target - ((target - 1) % 2) : target)
+          if (saved.mode === 'scroll') pendingScroll.current = target
+        }
+        // 预取每页高宽比（pdf.js 会缓存页对象，后面真正渲染不用再解析）
+        void Promise.all(Array.from({ length: result.numPages }, (_, index) => result.getPage(index + 1).then(item => {
+          const viewport = item.getViewport({ scale: 1 })
+          return viewport.height / viewport.width
+        }))).then(list => { if (live) setRatios(list) }).catch(() => { /* 拿不到就按 A4 占位 */ })
+      })
     }).catch(error => { if (live) { setError(String(error)); setLoading(false) } })
     return () => { live = false; void task?.destroy() }
-  }, [blob])
+  }, [blob, documentId])
+
+  // 阅读进度：页码 / 布局 / 缩放一变就记下来
+  useEffect(() => {
+    if (!pdf || loading) return
+    saveProgress(documentId, { page, mode, zoom })
+  }, [pdf, loading, page, mode, zoom, documentId])
+
+  // 连续滚动模式下等页面都排好（拿到高宽比）再滚到上次读到的页
+  useEffect(() => {
+    if (mode !== 'scroll' || !pdf || !ratios.length || !pendingScroll.current) return
+    const target = pendingScroll.current
+    pendingScroll.current = 0
+    requestAnimationFrame(() => scrollToPage(target))
+  }, [mode, pdf, ratios])
 
   useEffect(() => {
     const element = stage.current
@@ -139,7 +275,7 @@ export function PdfReader({ blob, documentId }: { blob: Blob; documentId: string
   // 把包围盒中心滚到舞台正中（仅在内容被放大、页面超出舞台时有实际效果）
   const centerOnContent = useCallback((bounds: Box | null) => {
     const stageElement = stage.current
-    const element = canvas.current
+    const element = stageElement?.querySelector('canvas')
     if (!stageElement || !element) return
     requestAnimationFrame(() => {
       const canvasRect = element.getBoundingClientRect()
@@ -151,16 +287,13 @@ export function PdfReader({ blob, documentId }: { blob: Blob; documentId: string
     })
   }, [])
 
+  // 单页模式的宽度：100% 即「适应」，先把整页塞进窗口，再按内容包围盒二次放大（最多 2.6 倍）
   useEffect(() => {
     if (!pdf || !box.w) return
     let live = true
-    let render: pdfjs.RenderTask | undefined
     void (async () => {
       const target = await pdf.getPage(page)
-      if (!live || !canvas.current) return
-      const element = canvas.current
       const base = target.getViewport({ scale: 1 })
-      // 100% 即「适应」：先把整页塞进窗口，再按内容包围盒二次放大（最多 2.6 倍）。
       const fit = Math.min((box.w - 4) / base.width, (box.h - 4) / base.height)
       const bounds = contentFit ? await measureContent(pdf, page) : null
       if (!live) return
@@ -172,22 +305,15 @@ export function PdfReader({ blob, documentId }: { blob: Blob; documentId: string
         const heightRatio = (box.h - 10) / Math.max(1, pageH * bounds.h)
         magnify = Math.max(1, Math.min(2.6, Math.min(widthRatio, heightRatio)))
       }
-      const cssWidth = Math.max(240, Math.round(base.width * fit * magnify * zoom / 100))
-      const dpr = Math.min(devicePixelRatio, 2)
-      const viewport = target.getViewport({ scale: (cssWidth / base.width) * dpr })
-      element.width = viewport.width
-      element.height = viewport.height
-      element.style.width = `${cssWidth}px`
-      element.style.height = 'auto'
-      render = target.render({ canvas: element, viewport })
-      await render.promise
-      if (live) centerOnContent(bounds)
-    })().catch(error => {
-      const name = (error as { name?: string } | null)?.name
-      if (live && name !== 'RenderingCancelledException') setError(String(error))
-    })
-    return () => { live = false; render?.cancel() }
-  }, [pdf, page, zoom, box.w, box.h, contentFit, measureContent, centerOnContent])
+      centerBounds.current = bounds
+      if (live) setSingleWidth(Math.max(240, Math.round(base.width * fit * magnify * zoom / 100)))
+    })().catch(error => { if (live) setError(String(error)) })
+    return () => { live = false }
+  }, [pdf, page, zoom, box.w, box.h, contentFit, measureContent])
+
+  useEffect(() => {
+    if (mode === 'single' && singleWidth) centerOnContent(centerBounds.current)
+  }, [singleWidth, page, mode, centerOnContent])
 
   // 缩略图栏：渲染全部页面占位，canvas 进入可视区才真正渲染（IntersectionObserver 懒加载）。
   // 旧逻辑只渲染当前页附近 9 页，导致多页课件无法滚动浏览全部缩略图。
@@ -214,7 +340,7 @@ export function PdfReader({ blob, documentId }: { blob: Blob; documentId: string
       item.dataset.index = String(index)
       item.title = `第 ${index} 页`
       item.setAttribute('aria-label', `第 ${index} 页`)
-      item.onclick = () => setPage(index)
+      item.onclick = () => go(index)
       item.append(document.createElement('canvas'))
       const label = document.createElement('span'); label.textContent = String(index)
       item.append(label); container.append(item); items.push(item)
@@ -235,53 +361,69 @@ export function PdfReader({ blob, documentId }: { blob: Blob; documentId: string
     renderVisible()
     container.addEventListener('scroll', renderVisible, { passive: true })
     return () => { live = false; container.removeEventListener('scroll', renderVisible) }
-  }, [pdf, showThumbs])
+  }, [pdf, showThumbs, go])
 
   // 翻页只更新 active 态并将当前缩略图滚入可视区，不重建 DOM（保留用户滚动位置）
   useEffect(() => {
     if (!showThumbs || !thumbs.current) return
     const container = thumbs.current
     const items = Array.from(container.querySelectorAll<HTMLElement>('.pdf-thumb'))
-    items.forEach((item, i) => item.classList.toggle('active', i + 1 === page))
+    items.forEach((item, i) => item.classList.toggle('active', i + 1 === page || (mode === 'double' && i + 1 === page + 1)))
     const current = items[page - 1]
     if (!current) return
     const top = current.offsetTop
     const bottom = top + current.offsetHeight
     if (top < container.scrollTop) container.scrollTop = Math.max(0, top - 8)
     else if (bottom > container.scrollTop + container.clientHeight) container.scrollTop = bottom - container.clientHeight + 8
-  }, [page, showThumbs, pdf])
+  }, [page, showThumbs, pdf, mode])
 
+  // 键盘翻页：光标在输入框 / 文本域里时不抢按键（以前在笔记里敲空格会翻页）
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'ArrowLeft') go(page - 1)
-      if (event.key === 'ArrowRight' || event.key === ' ') { event.preventDefault(); go(page + 1) }
+      const target = event.target as HTMLElement | null
+      const tag = target?.tagName
+      if ((tag && ['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) || target?.isContentEditable) return
+      if (event.ctrlKey || event.metaKey || event.altKey) return
+      const step = mode === 'double' ? 2 : 1
+      if (event.key === 'ArrowLeft') go(page - step)
+      if (event.key === 'ArrowRight' || event.key === ' ') { event.preventDefault(); go(page + step) }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [page, pdf])
+  }, [page, pdf, mode, go])
 
   if (error) return <div className="pdf-reader"><p role="alert">无法预览 PDF：{error}</p></div>
-  return <div className={`pdf-reader mode-${mode}${showThumbs ? '' : ' thumbs-hidden'}${contentFit && zoom === 100 ? ' is-fillfit' : ''}`}>
+  const pageProps: PageProps | null = pdf ? { pdf, documentId, tool: activeTool, color, strokeWidth } : null
+  const spread = mode === 'double' && pdf ? [page, page + 1].filter(index => index <= pdf.numPages) : []
+  const doubleWidth = Math.round(((box.w - 4) / 2 - 6) * zoom / 100)
+  const scrollWidth = Math.round((box.w - 4) * zoom / 100)
+  return <div className={`pdf-reader mode-${mode}${showThumbs ? '' : ' thumbs-hidden'}${contentFit && zoom === 100 && mode === 'single' ? ' is-fillfit' : ''}`}>
     {loading && <div className="pdf-loading"><span className="book-loader">⌁</span><b>正在打开课件</b><small>正在准备页面</small></div>}
     <aside className="pdf-thumbnails" ref={thumbs} aria-label="页面预览" />
     <div className="pdf-workspace">
       <header className="pdf-toolbar">
-        <div className="pdf-page-nav"><button aria-label="上一页" disabled={!pdf || page === 1} onClick={() => go(page - 1)}><ChevronLeft size={17} /></button><input aria-label="当前页码" type="number" min="1" max={pdf?.numPages ?? 1} value={page} disabled={!pdf} onChange={event => go(Number(event.target.value))} /><span>/ {pdf?.numPages ?? '—'}</span><button aria-label="下一页" disabled={!pdf || page === pdf?.numPages} onClick={() => go(page + 1)}><ChevronRight size={17} /></button></div>
+        <div className="pdf-page-nav"><button aria-label="上一页" disabled={!pdf || page === 1} onClick={() => go(page - (mode === 'double' ? 2 : 1))}><ChevronLeft size={17} /></button><input aria-label="当前页码" type="number" min={1} max={pdf?.numPages ?? 1} value={page} disabled={!pdf} onChange={event => go(Number(event.target.value))} /><span>/ {pdf?.numPages ?? '—'}</span><button aria-label="下一页" disabled={!pdf || page >= pdf.numPages} onClick={() => go(page + (mode === 'double' ? 2 : 1))}><ChevronRight size={17} /></button></div>
         <div className="pdf-mode-switch" role="tablist" aria-label="页面布局">{([['single', '单页'], ['double', '双页'], ['scroll', '连续滚动']] as [ReaderMode, string][]).map(([id, label]) => <button key={id} role="tab" aria-selected={mode === id} className={mode === id ? 'active' : ''} onClick={() => setMode(id)}>{label}</button>)}</div>
-        <div className="pdf-zoom"><button aria-label="缩小" onClick={() => setZoom(value => Math.max(50, value - 10))}><Minus size={15} /></button><span title="100% = 填满内容">{zoom === 100 ? (contentFit ? '填满' : '整页') : `${zoom}%`}</span><button aria-label="放大" onClick={() => setZoom(value => Math.min(180, value + 10))}><Plus size={15} /></button><button aria-label="适应窗口" title="回到 100%（填满内容）" onClick={() => setZoom(100)}><RotateCcw size={15} /></button></div>
+        <div className="pdf-zoom"><button aria-label="缩小" onClick={() => setZoom(value => Math.max(50, value - 10))}><Minus size={15} /></button><span title={mode === 'single' ? '100% = 填满内容' : '100% = 页宽等于舞台宽'}>{zoom === 100 ? (mode === 'single' ? (contentFit ? '填满' : '整页') : '页宽') : `${zoom}%`}</span><button aria-label="放大" onClick={() => setZoom(value => Math.min(180, value + 10))}><Plus size={15} /></button><button aria-label="适应窗口" title="回到 100%" onClick={() => setZoom(100)}><RotateCcw size={15} /></button></div>
         <button className="pdf-thumbs-toggle" aria-label="内容填满" aria-pressed={contentFit} title={contentFit ? '当前：按内容填满（点击切成整页）' : '当前：整页（点击切成按内容填满）'} onClick={() => setContentFit(value => !value)}><Maximize size={15} /></button>
         <button className="pdf-thumbs-toggle" aria-label="页面缩略图" aria-pressed={showThumbs} title="页面缩略图" onClick={() => setShowThumbs(value => !value)}><List size={15} /></button>
       </header>
-      <div className="pdf-stage" ref={stage}><button className="pdf-side-button left" aria-label="上一页" disabled={!pdf || page === 1} onClick={() => go(page - 1)}><ChevronLeft size={23} /></button><div className="pdf-page-wrap"><AnnotationLayer documentId={documentId} page={page} tool={activeTool} color={color} width={strokeWidth}><canvas ref={canvas} /></AnnotationLayer></div><button className="pdf-side-button right" aria-label="下一页" disabled={!pdf || page === pdf?.numPages} onClick={() => go(page + 1)}><ChevronRight size={23} /></button></div>
+      <div className="pdf-stage" ref={stage} onScroll={mode === 'scroll' ? onStageScroll : undefined}>
+        {mode !== 'scroll' && <button className="pdf-side-button left" aria-label="上一页" disabled={!pdf || page === 1} onClick={() => go(page - (mode === 'double' ? 2 : 1))}><ChevronLeft size={23} /></button>}
+        {pdf && pageProps && mode === 'single' && singleWidth > 0 && <div className="pdf-page-wrap"><PageCanvas key={page} index={page} width={singleWidth} {...pageProps} /></div>}
+        {pdf && pageProps && mode === 'double' && box.w > 0 && <div className="pdf-spread" data-pages={spread.join(',')}>{spread.map(index => <div className="pdf-page-wrap" key={index}><PageCanvas index={index} width={doubleWidth} {...pageProps} /></div>)}</div>}
+        {pdf && pageProps && mode === 'scroll' && box.w > 0 && <div className="pdf-scroll" data-count={pdf.numPages}>{Array.from({ length: pdf.numPages }, (_, index) => <ScrollPage key={index + 1} index={index + 1} ratio={ratios[index] ?? 0.707} width={scrollWidth} {...pageProps} />)}</div>}
+        {mode !== 'scroll' && <button className="pdf-side-button right" aria-label="下一页" disabled={!pdf || page >= pdf.numPages} onClick={() => go(page + (mode === 'double' ? 2 : 1))}><ChevronRight size={23} /></button>}
+      </div>
       <div className="pdf-bottom-controls">
         <div className="pdf-tools" role="toolbar" aria-label="批注工具">{tools.map(({ id, label, icon: Icon }) => <button key={id} title={label} aria-label={label} aria-pressed={activeTool === id} className={`pdf-tool-button${activeTool === id ? ' active' : ''}`} onClick={() => setActiveTool(id)}><Icon size={17} /></button>)}</div>
         <span className="pdf-tool-separator" />
         <div className="pdf-colors">{['#f5df49', '#f1788f', '#a9d787', '#398be8'].map(value => <button key={value} className={`pdf-color-swatch${color === value ? ' active' : ''}`} style={{ '--swatch': value } as React.CSSProperties} title={`颜色 ${value}`} aria-label={`选择颜色 ${value}`} aria-pressed={color === value} onClick={() => setColor(value)} />)}</div>
         <span className="pdf-tool-separator" />
-        <label className="pdf-stroke-width" title="笔迹粗细">粗细<input type="range" min="1" max="8" value={strokeWidth} onChange={event => setStrokeWidth(Number(event.target.value))} aria-label="笔迹粗细" /><span>{strokeWidth}</span></label>
+        <label className="pdf-stroke-width" title="笔迹粗细">粗细<input type="range" min={1} max={8} value={strokeWidth} onChange={event => setStrokeWidth(Number(event.target.value))} aria-label="笔迹粗细" /><span>{strokeWidth}</span></label>
         <AnnotationControls documentId={documentId} page={page} />
         <span className="pdf-tool-separator" />
-        <div className="pdf-pager"><button disabled={!pdf || page === 1} onClick={() => go(1)}>首页</button><input aria-label="快速翻页" type="range" min="1" max={pdf?.numPages ?? 1} value={page} disabled={!pdf} onChange={event => go(Number(event.target.value))} /><span>{pdf ? `${page} / ${pdf.numPages}` : '正在打开…'}</span><button disabled={!pdf || page === pdf.numPages} onClick={() => go(page + 1)}>下一页</button></div>
+        <div className="pdf-pager"><button disabled={!pdf || page === 1} onClick={() => go(1)}>首页</button><input aria-label="快速翻页" type="range" min={1} max={pdf?.numPages ?? 1} value={page} disabled={!pdf} onChange={event => go(Number(event.target.value))} /><span>{pdf ? `${page} / ${pdf.numPages}` : '正在打开…'}</span><button disabled={!pdf || page >= pdf.numPages} onClick={() => go(page + (mode === 'double' ? 2 : 1))}>下一页</button></div>
       </div>
     </div>
   </div>

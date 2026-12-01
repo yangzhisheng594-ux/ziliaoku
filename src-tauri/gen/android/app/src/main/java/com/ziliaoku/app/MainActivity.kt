@@ -138,7 +138,16 @@ class MainActivity : TauriActivity() {
       val allowed = request.resources.filter {
         it == PermissionRequest.RESOURCE_AUDIO_CAPTURE || it == PermissionRequest.RESOURCE_VIDEO_CAPTURE
       }
-      if (allowed.isNotEmpty()) request.grant(allowed.toTypedArray()) else request.deny()
+      if (allowed.isEmpty()) { request.deny(); return }
+      // 麦克风权限只在用户真的开始录音时才申请（不再一打开 App 就弹系统授权框）。
+      // 这一次网页请求先拒绝，同时把系统授权框弹出来；用户同意后再点一次开始即可。
+      if (PermissionRequest.RESOURCE_AUDIO_CAPTURE in allowed &&
+        this@MainActivity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+        request.deny()
+        this@MainActivity.ensureMicPermission()
+        return
+      }
+      request.grant(allowed.toTypedArray())
     }
     override fun onShowFileChooser(webView: WebView?, callback: ValueCallback<Array<Uri>>?, params: FileChooserParams?): Boolean =
       delegate?.onShowFileChooser(webView, callback, params) ?: false
@@ -160,7 +169,6 @@ class MainActivity : TauriActivity() {
     webView.settings.cacheMode = WebSettings.LOAD_NO_CACHE
     webView.settings.mediaPlaybackRequiresUserGesture = false
     webView.webChromeClient = MicPermissionClient(webView.webChromeClient)
-    ensureMicPermission()
     webView.clearCache(true)
     // 版本变了再补一次「清缓存 + 重载」，防止首次加载抢在设置生效之前读了旧资源
     val installedVersion = packageManager.getPackageInfo(packageName, 0).versionName ?: ""

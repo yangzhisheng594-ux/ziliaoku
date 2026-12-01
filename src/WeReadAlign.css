@@ -230,6 +230,14 @@
 }
 .pdf-reader .pdf-page-wrap canvas { display: block; width: auto; max-width: none; height: auto; }
 
+/* 4b) 双页 / 连续滚动：以前这两个布局只是换了个 class 名，页面纹丝不动（审计 D 级）。
+      现在双页是左右两页并排（各自带批注层），连续滚动是全部页面竖排、滚到附近才渲染 */
+.pdf-reader .pdf-spread { display: flex; gap: 12px; align-items: flex-start; justify-content: center; flex: 0 0 auto; }
+.pdf-reader .pdf-scroll { display: flex; flex-direction: column; align-items: center; gap: 16px; flex: 1 1 100%; min-width: 100%; }
+.pdf-reader .pdf-scroll-page { flex: 0 0 auto; background: #fff; outline: 1px solid #e5e8ec; line-height: 0; }
+.pdf-reader .pdf-scroll-page canvas { display: block; }
+.pdf-reader .pdf-page-placeholder { display: grid; place-items: center; background: #f4f6f8; color: #9aa7b4; font-size: 13px; line-height: 1; }
+
 /* 5) 左右翻页按钮悬停才显现，避免铺满后像散落的浮块 */
 .pdf-reader .pdf-side-button { opacity: 0; transition: opacity .16s ease; }
 .pdf-reader .pdf-stage:hover .pdf-side-button { opacity: 1; }

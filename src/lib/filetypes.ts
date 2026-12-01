@@ -62,6 +62,13 @@ export const IMAGE_EXTENSIONS = [
 
 const TEXT_EXTENSIONS = ['txt', 'md', 'markdown', 'csv', 'tsv', 'log', 'json', 'yaml', 'yml', 'ini', 'xml', 'html', 'htm']
 
+/** 系统文件选择器能选的扩展名 = 阅读器真的能显示的全部格式（与 FormatReader 一致）。
+ *  以前这里只列了 10 种，csv/json/yaml/webp/gif/xlsx/epub 这些明明能读却选不进来。 */
+export const PICKER_EXTENSIONS = Array.from(new Set([
+  'pdf', 'pptx', 'docx', 'xlsx', 'xls', 'ods', 'epub', 'odt', 'odp', 'rtf', 'zip',
+  ...TEXT_EXTENSIONS, ...IMAGE_EXTENSIONS,
+])).sort()
+
 export function extensionOf(name: string): string {
   const dot = name.lastIndexOf('.')
   if (dot <= 0 || dot === name.length - 1) return ''

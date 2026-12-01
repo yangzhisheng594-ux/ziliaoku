@@ -158,6 +158,8 @@ class NativeAsr(private val activity: Activity, private val webViewProvider: () 
       putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
       putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
       putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, activity.packageName)
+      // 优先用手机自带的离线识别（有没有离线模型由系统语音服务决定，没网时也可能失败——前端文案已如实说明）
+      putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
     }
     try {
       recognizer?.startListening(intent)

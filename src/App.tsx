@@ -13,7 +13,7 @@ import {
 import type { DocumentRecord, NoteRecord, ShelfRecord } from './lib/storage'
 import { nativeBuildInfo, clearWebCache } from './lib/buildInfo'
 import { createCourseDocumentCover, createDocumentCover } from './lib/covers'
-import { isImageFile, isTextFile, resolveMime } from './lib/filetypes'
+import { isImageFile, isTextFile, resolveMime, PICKER_EXTENSIONS } from './lib/filetypes'
 import './App.css'
 import './Reader.css'
 import './ResponsiveFixes.css'
@@ -158,7 +158,7 @@ function App() {
           import('@tauri-apps/plugin-dialog'),
           import('@tauri-apps/plugin-fs'),
         ])
-        const selected = await open({ multiple: true, directory: false, filters: [{ name: '课件与资料', extensions: ['pdf', 'ppt', 'pptx', 'doc', 'docx', 'png', 'jpg', 'jpeg', 'txt', 'md'] }] })
+        const selected = await open({ multiple: true, directory: false, filters: [{ name: '课件与资料', extensions: PICKER_EXTENSIONS }] })
         const paths = selected ? (Array.isArray(selected) ? selected : [selected]) : []
         if (!paths.length) return
         const files = await Promise.all(paths.map(async filePath => {
@@ -261,6 +261,12 @@ function App() {
       return matchesShelf && matchesQuery
     }).sort((a, b) => b.importedAt - a.importedAt)
   }, [liveDocuments, page, search, selectedShelf])
+  // 搜索框写着「搜索资料、课程或笔记」，以前笔记页根本没按关键词过滤
+  const filteredNotes = useMemo(() => {
+    const query = search.trim().toLocaleLowerCase()
+    if (!query) return notes
+    return notes.filter(note => `${note.title} ${note.content}`.toLocaleLowerCase().includes(query))
+  }, [notes, search])
 
   const importFiles = async (files: FileList | File[] | null, courseOverride?: string) => {
     if (!files?.length || importing.current) return false
@@ -414,9 +420,12 @@ function App() {
 
   const pageTitle = page === 'record' ? '课堂录音' : page === 'exam' ? '真题社区' : page === 'quiz' ? '刷题' : page === 'home' ? '资料' : page === 'shelf' ? '分类' : page === 'documents' ? '资料库' : page === 'courses' ? '课程中心' : page === 'notes' ? '笔记' : page === 'discover' ? '社区' : page === 'trash' ? '最近删除' : page === 'import' ? '导入' : '我'
 
+  // 阅读页用的 blob 地址按「当前打开的资料」建一次，换资料时再释放；以前每次渲染都新建一个，从不释放
+  const readerUrl = useMemo(() => (selectedDocument ? URL.createObjectURL(selectedDocument.blob) : ''), [selectedDocument?.id, selectedDocument?.blob])
+  useEffect(() => () => { if (readerUrl) URL.revokeObjectURL(readerUrl) }, [readerUrl])
+
   if (selectedDocument) {
-    const url = URL.createObjectURL(selectedDocument.blob)
-    return <Reader document={selectedDocument} shelves={shelves} notes={notes} url={url} onClose={() => { setSelectedDocument(null); void reload() }} onTrash={() => void moveToTrash(selectedDocument)} onToggleShelf={shelfId => void toggleDocumentShelf(shelfId)} onNewNote={() => {
+    return <Reader document={selectedDocument} shelves={shelves} notes={notes} url={readerUrl} onClose={() => { setSelectedDocument(null); void reload() }} onTrash={() => void moveToTrash(selectedDocument)} onToggleShelf={shelfId => void toggleDocumentShelf(shelfId)} onNewNote={() => {
       setSelectedNote({ id: '', title: `关于${selectedDocument.name}`, content: '', updatedAt: Date.now(), documentId: selectedDocument.id })
       setDraftNoteTitle(`关于${selectedDocument.name}`)
       setDraftNoteContent('')
@@ -450,7 +459,7 @@ function App() {
           {page === 'documents' && <DocumentsShelf documents={filteredDocuments} mode={viewMode} onMode={setViewMode} onOpen={document => void openDocument(document)} onToggleStar={document => void toggleDocumentFlag(document, 'starredAt')} onLongPress={(document, x, y) => setTileMenu({ document, x, y })} search={search} onImport={() => pickFiles()} />}
           {page === 'import' && <ImportPage busy={busy} onBack={() => setPage('home')} onLocalImport={() => pickFiles()} onRainImport={() => setPage('courses')} />}
           {page === 'courses' && <CoursesPage courses={courseNames} documents={liveDocuments} onBack={() => setPage('import')} onCreate={() => { setDraftName(''); setModal('course') }} onSelect={setSelectedCourse} selectedCourse={selectedCourse} onImport={() => pickFiles()} onOpen={document => void openDocument(document)} onRainImport={async (file, course) => { if (!await importFiles([file], course)) throw new Error("保存失败") }} />}
-          {page === 'notes' && <NotesPage notes={notes} documents={liveDocuments} onCreate={() => { setSelectedNote(null); setDraftNoteTitle(''); setDraftNoteContent(''); setModal('note') }} onEdit={note => { setSelectedNote(note); setDraftNoteTitle(note.title); setDraftNoteContent(note.content); setModal('note') }} onDelete={note => void deleteNote(note.id).then(reload)} onExport={exportNote} />}
+          {page === 'notes' && <NotesPage notes={filteredNotes} documents={liveDocuments} onCreate={() => { setSelectedNote(null); setDraftNoteTitle(''); setDraftNoteContent(''); setModal('note') }} onEdit={note => { setSelectedNote(note); setDraftNoteTitle(note.title); setDraftNoteContent(note.content); setModal('note') }} onDelete={note => { if (window.confirm(`删除笔记「${note.title}」？删除后不能恢复。`)) void deleteNote(note.id).then(reload) }} onExport={exportNote} />}
           {page === 'record' && <Recorder />}
           {page === 'exam' && <ExamCommunity onQuiz={() => setPage('quiz')} />}
           {page === 'quiz' && <QuizPage />}
@@ -470,7 +479,7 @@ function App() {
       </div></>}
       {modal && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setModal(null) }}><div className={`modal ${modal === 'note' ? 'note-modal' : ''}`} role="dialog" aria-modal="true">
         <div className="modal-heading"><div><h2>{modal === 'shelf' ? '新建书架' : modal === 'course' ? '添加课程' : selectedNote?.id ? '编辑笔记' : '新建笔记'}</h2><p>{modal === 'shelf' ? '为一组资料建立一个新书架。' : modal === 'course' ? '课程名称会用于整理导入的课件。' : '笔记内容只保存在本机。'}</p></div><button className="icon-button" aria-label="关闭" onClick={() => setModal(null)}><X size={18} /></button></div>
-        {modal === 'note' ? <><input className="note-title-input" autoFocus value={draftNoteTitle} onChange={event => setDraftNoteTitle(event.target.value)} placeholder="笔记标题" /><textarea className="note-content-input" value={draftNoteContent} onChange={event => setDraftNoteContent(event.target.value)} placeholder="记录想法、摘录和待办…" /><div className="modal-footer"><span>Markdown · 自动保存在本机</span><button className="button button-primary" onClick={() => void saveNote()}><Check size={16} />保存笔记</button></div></> : <><label className="field-label">名称<input autoFocus value={draftName} onChange={event => setDraftName(event.target.value)} onKeyDown={event => event.key === 'Enter' && (modal === 'shelf' ? void createShelf() : addCourse())} placeholder={modal === 'shelf' ? '例如：阅读清单' : '例如：现代文学导论'} /></label><div className="modal-footer"><button className="button button-secondary" onClick={() => setModal(null)}>取消</button><button className="button button-primary" onClick={() => modal === 'shelf' ? void createShelf() : addCourse()}><Plus size={16} />{modal === 'shelf' ? '创建书架' : '添加课程'}</button></div></>}
+        {modal === 'note' ? <><input className="note-title-input" autoFocus value={draftNoteTitle} onChange={event => setDraftNoteTitle(event.target.value)} placeholder="笔记标题" /><textarea className="note-content-input" value={draftNoteContent} onChange={event => setDraftNoteContent(event.target.value)} placeholder="记录想法、摘录和待办…" /><div className="modal-footer"><span>Markdown · 点「保存笔记」才存到本机</span><button className="button button-primary" onClick={() => void saveNote()}><Check size={16} />保存笔记</button></div></> : <><label className="field-label">名称<input autoFocus value={draftName} onChange={event => setDraftName(event.target.value)} onKeyDown={event => event.key === 'Enter' && (modal === 'shelf' ? void createShelf() : addCourse())} placeholder={modal === 'shelf' ? '例如：阅读清单' : '例如：现代文学导论'} /></label><div className="modal-footer"><button className="button button-secondary" onClick={() => setModal(null)}>取消</button><button className="button button-primary" onClick={() => modal === 'shelf' ? void createShelf() : addCourse()}><Plus size={16} />{modal === 'shelf' ? '创建书架' : '添加课程'}</button></div></>}
       </div></div>}
       {showSelfCheck && build && <div className="modal-backdrop"><div className="modal selfcheck-modal" role="dialog" aria-modal="true"><div className="modal-heading"><div><h2>版本自检</h2><p>先确认你用的是这次装的包</p></div><button className="icon-button" aria-label="关闭" onClick={() => { localStorage.setItem('zlk-selfcheck', build.versionName); setShowSelfCheck(false) }}><X size={18} /></button></div><ul className="update-notes"><li>界面版本：{__APP_VERSION__}</li><li>安装包版本：{build.versionName}</li><li>包名：{build.packageName}</li></ul>{build.versionName !== __APP_VERSION__ ? <p className="selfcheck-bad">安装包已经是 {build.versionName}，界面还停在 {__APP_VERSION__}，说明读的是旧缓存：点「清缓存并重启」即可。</p> : <p className="selfcheck-ok">界面与安装包一致，可以正常使用。</p>}<div className="modal-footer">{build.versionName !== __APP_VERSION__ && <button className="button button-secondary" onClick={() => clearWebCache()}>清缓存并重启</button>}<button className="button button-primary" onClick={() => { localStorage.setItem('zlk-selfcheck', build.versionName); setShowSelfCheck(false) }}><Check size={16} />我知道了</button></div></div></div>}
       {showUpdate && <div className="modal-backdrop"><div className="modal update-modal" role="dialog" aria-modal="true"><div className="modal-heading"><div><h2>更新到 {__APP_VERSION__}</h2><p>本次新增功能</p></div><button className="icon-button" aria-label="关闭" onClick={() => { localStorage.setItem('ziliaoku-last-version', __APP_VERSION__); setShowUpdate(false) }}><X size={18} /></button></div><ul className="update-notes">{RELEASE_NOTES.map(note => <li key={note}>{note}</li>)}</ul><div className="modal-footer"><span>音频、批注、错题只存本机</span><button className="button button-primary" onClick={() => { localStorage.setItem('ziliaoku-last-version', __APP_VERSION__); setShowUpdate(false) }}><Check size={16} />知道了</button></div></div></div>}
