@@ -6,6 +6,7 @@ import { spawn, spawnSync, execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { launchChrome, waitForPage, connectCdp } from './cdp.mjs'
+import { formatsGate, recorderGate } from './format-gates.mjs'
 
 const isWin = process.platform === 'win32'
 
@@ -62,6 +63,11 @@ function which(root, relativePath) {
 }
 
 export const gates = {
+  /** 格式门禁：真浏览器 + 真文件，照片导入后必须是图片，不能是一屏乱码 */
+  formats: formatsGate,
+  /** 录音门禁：假麦克风跑一遍录音页，必须真的开始计时，不能报「被占用」 */
+  recorder: recorderGate,
+
   /** 环境门禁：工具链齐不齐，决定后面能不能跑 */
   async env(ctx) {
     const { run, config } = ctx

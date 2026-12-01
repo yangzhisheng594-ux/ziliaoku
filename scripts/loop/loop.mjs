@@ -20,7 +20,9 @@ const CONFIG = JSON.parse(readFileSync(join(HERE, 'config.json'), 'utf8'))
 const OUTPUT = join(ROOT, 'output', 'loop')
 const STATE_FILE = join(OUTPUT, 'state.json')
 
-const GATE_ORDER = ['env', 'typecheck', 'lint', 'web', 'visual', 'spec', 'mobile-ui', 'android', 'device']
+const GATE_ORDER = ['env', 'typecheck', 'lint', 'web', 'visual', 'spec', 'formats', 'recorder', 'mobile-ui', 'android', 'device']
+// 出包红线：任一条没绿，就不允许打安装包、不允许提交发布
+const REQUIRED_FOR_RELEASE = ['typecheck', 'web', 'spec', 'formats', 'recorder', 'mobile-ui']
 const GATE_TITLES = {
   env: '环境工具链',
   typecheck: 'TypeScript 类型',
@@ -28,6 +30,8 @@ const GATE_TITLES = {
   web: '前端产物构建',
   visual: '视觉规范（微信读书风）',
   spec: '版本/更新日志/导航/安全区',
+  formats: '全格式导入渲染（照片不能乱码）',
+  recorder: '录音链路（假麦克风冒烟）',
   'mobile-ui': '安卓视口 UI',
   android: 'Android APK 构建',
   device: '真机安装启动',
@@ -39,6 +43,8 @@ const GATE_IMPL = {
   web: gateTable.web,
   visual: gateTable.visual,
   spec: gateTable.spec,
+  formats: gateTable.formats,
+  recorder: gateTable.recorder,
   'mobile-ui': gateTable.mobileUi,
   android: gateTable.android,
   device: gateTable.device,
@@ -124,8 +130,18 @@ async function main() {
   }
   const ctx = { root: ROOT, config: CONFIG, outDir, run: runner, spawn: spawner, round }
 
+  // 一轮 = 跑一遍门禁；失败的门禁按约束自动重试（默认最多 2 次尝试）。
+  // 对应「别人怎么搭 agent loop」的四种停止条件：目标达成 / 迭代上限 / 预算 / 无进展。
+  const attempts = Math.max(1, Number(flags.attempts || 2))
+  const maxTotalMs = Number(flags.budget || 0) // 0 = 不限
   const results = []
-  for (const name of selected) {
+  const backoffMs = Number(flags.backoff || 1500)
+  let previousFailures = ''
+  let stoppedBy = ''
+  let attemptUsed = 0
+  const startedGatesAt = Date.now()
+
+  const runOne = async name => {
     const title = GATE_TITLES[name]
     process.stdout.write(`▶ ${name.padEnd(10)} ${title} … `)
     const startedGate = Date.now()
@@ -136,9 +152,34 @@ async function main() {
       result = { status: 'fail', detail: `门禁自身异常：${error.message}`, metrics: {} }
     }
     const gate = { id: name, title, status: result.status, ms: Date.now() - startedGate, detail: result.detail || '', metrics: result.metrics || {}, artifacts: result.artifacts || [] }
-    results.push(gate)
+    const index = results.findIndex(item => item.id === name)
+    if (index >= 0) results[index] = gate
+    else results.push(gate)
     console.log(`${gate.status.toUpperCase()}  ${(gate.ms / 1000).toFixed(1)}s  ${String(gate.detail || '').split('\n')[0].slice(0, 90)}`)
+    return gate
   }
+
+  for (attemptUsed = 1; attemptUsed <= attempts; attemptUsed += 1) {
+    const toRun = attemptUsed === 1
+      ? selected
+      : selected.filter(name => results.find(item => item.id === name)?.status === 'fail')
+    if (!toRun.length) break
+    if (attemptUsed > 1) console.log(`\n↻ 第 ${attemptUsed} 次尝试：只重跑 ${toRun.join('、')}`)
+    for (const name of toRun) {
+      await runOne(name)
+      if (maxTotalMs && Date.now() - startedGatesAt > maxTotalMs) { stoppedBy = 'budget'; break }
+    }
+    const failures = results.filter(item => item.status === 'fail').map(item => item.id).sort().join(',')
+    if (!failures) { stoppedBy = 'goal'; break }
+    if (failures === previousFailures) { stoppedBy = 'no-progress'; break }
+    previousFailures = failures
+    if (stoppedBy === 'budget') break
+    if (attemptUsed < attempts) await new Promise(r => setTimeout(r, backoffMs))
+  }
+  if (!stoppedBy) stoppedBy = results.some(item => item.status === 'fail') ? 'attempt-limit' : 'goal'
+  const orderedResults = GATE_ORDER.filter(name => results.some(item => item.id === name)).map(name => results.find(item => item.id === name))
+  results.length = 0
+  results.push(...orderedResults)
 
   // 3. 台账同步（增 / 改 / 关）
   const store = loadIssues()
@@ -173,9 +214,18 @@ async function main() {
   // 4. 报告
   const openIssues = store.issues.filter(item => ['open', 'in-progress', 'fixed'].includes(item.status))
   const failed = results.filter(item => item.status === 'fail')
+  const blockers = failed.filter(item => REQUIRED_FOR_RELEASE.includes(item.id)).map(item => item.id)
+  const ready = failed.length === 0 && openIssues.length === 0
   const report = {
     round, roundTag, startedAt: startedAt.toISOString(), finishedAt: new Date().toISOString(),
     checkpoint, note: notes, gates: results,
+    loop: {
+      attempts: attemptUsed, stopReason: stoppedBy,
+      budgetMs: maxTotalMs || null,
+      // 硬约束：这些门禁没过就绝对不许出包，也不许提交，避免「带着乱码发版」
+      releaseBlockers: blockers,
+      readyForRelease: ready,
+    },
     summary: {
       pass: results.filter(item => item.status === 'pass').length,
       fail: failed.length,
@@ -194,11 +244,12 @@ async function main() {
   state.history = [...(state.history || []), { round, at: report.finishedAt, failed: failed.map(item => item.id), checkpoint }].slice(-50)
   writeState(state)
 
-  console.log(`\n轮次 R${round}：通过 ${report.summary.pass} / 失败 ${failed.length} / 跳过 ${report.summary.skip}`)
+  console.log(`\n轮次 R${round}：通过 ${report.summary.pass} / 失败 ${failed.length} / 跳过 ${report.summary.skip}，停止原因 ${stoppedBy}（共 ${attemptUsed} 次尝试）`)
   if (checkpoint) console.log(`检查点回滚：git reset --hard ${checkpoint}`)
   if (issueChanges.length) console.log(`台账变更：${issueChanges.join('，')}`)
   console.log(`报告：${join('output', 'loop', roundTag, 'report.md')}`)
   if (openIssues.length) console.log(`待办 ${openIssues.length} 条（见 ${join('output', 'loop', roundTag, 'next.md')}）`)
+  console.log(ready ? '✓ 可以出包：门禁全绿、台账清零' : `✗ 不许出包：${blockers.length ? `红线门禁 ${blockers.join('、')} 未过` : `台账还有 ${openIssues.length} 条待办`}`)
   process.exit(failed.length ? 1 : 0)
 }
 
@@ -210,6 +261,8 @@ function renderMarkdown(report, openIssues) {
 - 结束：${report.finishedAt}
 - 检查点：${report.checkpoint ? `\`${report.checkpoint}\`` : '（无）'}
 - 备注：${report.note || '—'}
+- 停止原因：${report.loop.stopReason}（${report.loop.attempts} 次尝试${report.loop.budgetMs ? `，预算 ${report.loop.budgetMs}ms` : ''}）
+- 出包判定：${report.loop.readyForRelease ? '✅ 允许出包' : `⛔ 禁止出包${report.loop.releaseBlockers.length ? `（红线未过：${report.loop.releaseBlockers.join('、')}）` : '（台账未清零）'}`}
 
 ## 门禁
 

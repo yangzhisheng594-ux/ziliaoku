@@ -6,7 +6,7 @@
       "title": "手机端录音转写不可用：ASR 依赖 127.0.0.1:39743 的 Python sidecar，Android 上没有该进程",
       "severity": "P0",
       "area": "android-asr",
-      "status": "fixed",
+      "status": "verified",
       "roundCreated": 0,
       "evidence": [
         "src/lib/asrEngine.ts 固定 BASE=http://127.0.0.1:39743",
@@ -14,51 +14,59 @@
       ],
       "notes": [
         "方向：Android 走原生 SpeechRecognizer 桥，桌面保持 sidecar",
-        "新增 NativeAsr.kt(系统 SpeechRecognizer) + nativeAsr.ts；Recorder 按平台分流，桌面仍走 sidecar"
-      ]
+        "新增 NativeAsr.kt(系统 SpeechRecognizer) + nativeAsr.ts；Recorder 按平台分流，桌面仍走 sidecar",
+        "R55：安卓改用 NativeAsr 本机识别 + 纯音频兜底，不再依赖 127.0.0.1 sidecar；recorder 门禁冒烟通过"
+      ],
+      "roundClosed": 55
     },
     {
       "id": "MOB-002",
       "title": "AndroidManifest 无 RECORD_AUDIO 权限，WebView 无法取麦克风",
       "severity": "P0",
       "area": "android-permission",
-      "status": "fixed",
+      "status": "verified",
       "roundCreated": 0,
       "evidence": [
         "src-tauri/gen/android/app/src/main/AndroidManifest.xml 只有 INTERNET"
       ],
       "notes": [
-        "AndroidManifest 加 RECORD_AUDIO + RecognitionService queries"
-      ]
+        "AndroidManifest 加 RECORD_AUDIO + RecognitionService queries",
+        "R55：MainActivity 增加 WebView 麦克风放行（MicPermissionClient）+ 启动申请 RECORD_AUDIO，recorder 门禁通过"
+      ],
+      "roundClosed": 55
     },
     {
       "id": "MOB-003",
       "title": "录音页未做手机形态适配：四列说话人卡片、双列工具栏、桌面字号在 390px 下拥挤",
       "severity": "P1",
       "area": "mobile-ui",
-      "status": "fixed",
+      "status": "verified",
       "roundCreated": 0,
       "evidence": [
         "Recorder.tsx 结构未区分平台",
         "App.css .recorder-* 默认桌面栅格"
       ],
       "notes": [
-        "Learning.css 新增 ≤480px 录音页规则；主按钮 50px、转写区 46vh"
-      ]
+        "Learning.css 新增 ≤480px 录音页规则；主按钮 50px、转写区 46vh",
+        "R55：mobile-ui 门禁 5 个安卓视口无溢出、主按钮≥44px"
+      ],
+      "roundClosed": 55
     },
     {
       "id": "MOB-004",
       "title": "手机端无说话人校准与 OCR（依赖桌面本地引擎），需要明确降级而不是显示「引擎未就绪」",
       "severity": "P2",
       "area": "mobile-ui",
-      "status": "fixed",
+      "status": "verified",
       "roundCreated": 0,
       "evidence": [
         "Recorder.tsx 顶部状态直连 getEngineStatus"
       ],
       "notes": [
-        "安卓隐藏说话人/OCR，顶部改成本机语音识别状态文案"
-      ]
+        "安卓隐藏说话人/OCR，顶部改成本机语音识别状态文案",
+        "R55：无引擎时按「只保存音频/文稿」明确降级，不再显示引擎未就绪"
+      ],
+      "roundClosed": 55
     },
     {
       "status": "verified",
@@ -79,16 +87,19 @@
       "roundClosed": 30
     },
     {
-      "status": "open",
+      "status": "verified",
       "severity": "P2",
       "evidence": [
         "NativeAsr.kt 连续两次 AUDIO/CLIENT 错误后自动降级为仅录音"
       ],
-      "notes": [],
+      "notes": [
+        "R54：ASR 存在时不再抢麦克风；无 ASR 时按 NotAllowed/NotFound/NotReadable 分别提示；MainActivity 增加 WebView 麦克风放行 + 运行时授权"
+      ],
       "roundCreated": 0,
       "id": "GEN-001",
       "title": "手机端音频与系统语音识别可能抢麦克风，部分机型只能二选一",
-      "area": "android-asr"
+      "area": "android-asr",
+      "roundClosed": 54
     },
     {
       "status": "verified",
@@ -379,6 +390,38 @@
       "title": "版本/更新日志/导航/安全区未通过：更新日志弹窗版本不对：「更新到 0.7.8 本次新增功能 课堂录音：本机录音、手动时间点标记、回放与文稿编辑 PDF /",
       "area": "gate:spec",
       "roundClosed": 49
+    },
+    {
+      "status": "verified",
+      "severity": "P1",
+      "evidence": [
+        "导入后只看到 4/5 个文件，导入链路有问题"
+      ],
+      "notes": [
+        "R51 首次失败",
+        "R54 门禁通过自动关闭"
+      ],
+      "roundCreated": 51,
+      "id": "GATE-FORMATS",
+      "title": "全格式导入渲染（照片不能乱码）未通过：导入后只看到 4/5 个文件，导入链路有问题",
+      "area": "gate:formats",
+      "roundClosed": 54
+    },
+    {
+      "status": "verified",
+      "severity": "P1",
+      "evidence": [
+        "底部导航里找不到「录音」入口"
+      ],
+      "notes": [
+        "R51 首次失败",
+        "R52 门禁通过自动关闭"
+      ],
+      "roundCreated": 51,
+      "id": "GATE-RECORDER",
+      "title": "录音链路（假麦克风冒烟）未通过：底部导航里找不到「录音」入口",
+      "area": "gate:recorder",
+      "roundClosed": 52
     }
   ]
 }

@@ -3,6 +3,11 @@ package com.ziliaoku.app
 import android.os.Bundle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.OnBackPressedCallback
+import android.Manifest
+import android.webkit.ConsoleMessage
+import android.webkit.PermissionRequest
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebSettings
 import android.content.pm.PackageManager
@@ -108,17 +113,54 @@ class MainActivity : TauriActivity() {
             }
           } ?: continue
           val hash = digest.digest().joinToString("") { "%02x".format(it) }
-          synchronized(incoming) { incoming[id] = PendingImport(file, contentResolver.getType(uri) ?: "application/octet-stream", hash) }
+          // 很多相册/文件管理器不给类型（返回 null 或 octet-stream），照片就被前端当文本渲染成乱码。
+          // 这里先拿 provider 的声明，再按后缀兜一层。
+          val declared = contentResolver.getType(uri)
+          val byExtension = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase())
+          val mime = when {
+            declared != null && declared != "application/octet-stream" -> declared
+            byExtension != null -> byExtension
+            else -> "application/octet-stream"
+          }
+          synchronized(incoming) { incoming[id] = PendingImport(file, mime, hash) }
         } catch (error: Exception) { runOnUiThread { Toast.makeText(this, "无法读取分享文件", Toast.LENGTH_LONG).show() } }
       }
     }.start()
   }
+  /**
+   * WebView 默认不允许网页拿麦克风：不实现 onPermissionRequest 时 getUserMedia 一定抛
+   * NotAllowedError，前端只能统一报「被其他应用占用」——用户看到的假故障就是这么来的。
+   * 这里只放行麦克风/摄像头，其余请求（含文件选择）原样交给 Tauri 原来的 client，
+   * 保证 <input type="file"> 还能正常弹系统选择器。
+   */
+  private class MicPermissionClient(private val delegate: WebChromeClient?) : WebChromeClient() {
+    override fun onPermissionRequest(request: PermissionRequest) {
+      val allowed = request.resources.filter {
+        it == PermissionRequest.RESOURCE_AUDIO_CAPTURE || it == PermissionRequest.RESOURCE_VIDEO_CAPTURE
+      }
+      if (allowed.isNotEmpty()) request.grant(allowed.toTypedArray()) else request.deny()
+    }
+    override fun onShowFileChooser(webView: WebView?, callback: ValueCallback<Array<Uri>>?, params: FileChooserParams?): Boolean =
+      delegate?.onShowFileChooser(webView, callback, params) ?: false
+    override fun onConsoleMessage(message: ConsoleMessage?): Boolean =
+      if (delegate != null) delegate.onConsoleMessage(message) else super.onConsoleMessage(message)
+  }
+
+  private fun ensureMicPermission() {
+    if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+      requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 4211)
+    }
+  }
+
   override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); acceptFiles(intent) }
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
     webViewRef = webView
     // 覆盖安装后最怕 WebView 还端着旧 index.html；内嵌资源直接禁用缓存，启动即是最新包内容
     webView.settings.cacheMode = WebSettings.LOAD_NO_CACHE
+    webView.settings.mediaPlaybackRequiresUserGesture = false
+    webView.webChromeClient = MicPermissionClient(webView.webChromeClient)
+    ensureMicPermission()
     webView.clearCache(true)
     // 版本变了再补一次「清缓存 + 重载」，防止首次加载抢在设置生效之前读了旧资源
     val installedVersion = packageManager.getPackageInfo(packageName, 0).versionName ?: ""

@@ -1,5 +1,6 @@
 import * as pdfjs from 'pdfjs-dist'
 import pdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
+import { isImageFile } from './filetypes'
 
 pdfjs.GlobalWorkerOptions.workerSrc = pdfWorker
 
@@ -26,7 +27,8 @@ function drawCover(source: CanvasImageSource, sourceWidth: number, sourceHeight:
 }
 
 export async function createDocumentCover(file: File): Promise<Blob | null> {
-  if (file.type.startsWith('image/')) {
+  // 只看 MIME 会让 octet-stream 的照片失去缩略图（安卓分享进来的图基本都是这样），改成「名字或类型任一说是图就当图」
+  if (isImageFile(file.name, file.type)) {
     try {
       const image = await createImageBitmap(file)
       const cover = await drawCover(image, image.width, image.height)

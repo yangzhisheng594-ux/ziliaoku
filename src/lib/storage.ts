@@ -1,3 +1,5 @@
+import { resolveMime } from './filetypes'
+
 export type DocumentRecord = {
   id: string
   name: string
@@ -62,7 +64,8 @@ async function requestResult<T>(storeName: string, mode: IDBTransactionMode, ope
   })
 }
 
-const MIME_TYPES: Record<string, string> = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', txt: 'text/plain', md: 'text/plain' }
+// 类型判定统一走 filetypes.ts：桌面端只按 pdf/png/jpg 硬编码，
+// 安卓 ContentProvider 又常返回 octet-stream，导致照片被当文本渲染成乱码。
 
 export async function getDocuments(): Promise<DocumentRecord[]> {
   if (!native) return requestResult<DocumentRecord[]>('documents', 'readonly', store => store.getAll())
@@ -74,16 +77,24 @@ export async function getDocuments(): Promise<DocumentRecord[]> {
     ...row, importedAt: row.imported_at, lastReadAt: row.last_read_at, deletedAt: row.deleted_at,
     starredAt: row.starred_at ?? null, pinnedAt: row.pinned_at ?? null,
     shelfIds: shelves.filter(item => item.document_id === row.id).map(item => item.shelf_id),
-    blob: new Blob([], { type: MIME_TYPES[row.extension] || 'application/octet-stream' }),
+    blob: new Blob([], { type: resolveMime(row.name, null) }),
     cover: row.cover_path ? await fs.readFile(row.cover_path, { baseDir: path.BaseDirectory.AppLocalData }).then(bytes => new Blob([bytes.slice().buffer as ArrayBuffer])).catch(() => null) : null,
   })))
 }
 
 export async function loadDocumentBlob(document: DocumentRecord): Promise<Blob> {
-  if (!native || document.blob.size > 0) return document.blob
-  const [fs, path] = await Promise.all([import('@tauri-apps/plugin-fs'), import('@tauri-apps/api/path')])
-  const bytes = await fs.readFile(`documents/${document.id}.bin`, { baseDir: path.BaseDirectory.AppLocalData })
-  return new Blob([bytes.slice().buffer as ArrayBuffer], { type: MIME_TYPES[document.extension] || 'application/octet-stream' })
+  let blob = document.blob
+  if (native && blob.size === 0) {
+    const [fs, path] = await Promise.all([import('@tauri-apps/plugin-fs'), import('@tauri-apps/api/path')])
+    const bytes = await fs.readFile(`documents/${document.id}.bin`, { baseDir: path.BaseDirectory.AppLocalData })
+    blob = new Blob([bytes.slice().buffer as ArrayBuffer], { type: 'application/octet-stream' })
+  }
+  if (!blob.size) return blob
+  // 每次读都复核一次真实类型：扩展名 + 文件头。安卓分享进来的照片经常挂着 octet-stream，
+  // 只看声明类型就会把照片当二进制文本打印出来（那屏乱码）。
+  const head = new Uint8Array(await blob.slice(0, 16).arrayBuffer())
+  const type = resolveMime(document.name, blob.type, head)
+  return type === blob.type ? blob : new Blob([blob], { type })
 }
 
 export async function getShelves(): Promise<ShelfRecord[]> {

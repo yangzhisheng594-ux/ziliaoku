@@ -361,7 +361,8 @@ export function Recorder() {
     // 系统语音引擎已经在用麦克风，再开 MediaRecorder 必然抢不到——「麦克风被占用」就是这么来的。
     // 转写优先：有原生识别时不重复抢麦；只有没有识别服务时才退回纯音频录制。
     if (!audioOnlyRef.current) {
-      setHint('系统语音引擎占用麦克风，本轮保存转写文稿')
+      // 这句以前写的是「系统语音引擎占用麦克风」，看着像报错，其实是正常状态：正在转写。
+      setHint('正在用系统语音引擎实时转写，文稿会自动保存')
       return
     }
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') { setHint('这台设备不支持音频采集，只能保留文稿'); return }
@@ -377,8 +378,14 @@ export function Recorder() {
       }
       recorder.start(1000)
       recorderRef.current = recorder
-    } catch {
-      setHint('麦克风被其他应用占用，请关掉通话或录音应用后重试')
+    } catch (error) {
+      // 以前一律报「被其他应用占用」，其实绝大多数是没授权 / 设备没有麦克风。
+      // 按真实错误名分开提示，用户照着做就能好。
+      const name = (error as { name?: string })?.name ?? ''
+      if (name === 'NotAllowedError' || name === 'SecurityError') setHint('没拿到麦克风权限：设置 → 应用 → 资料哭 → 权限 → 麦克风，允许后重新开始')
+      else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') setHint('这台手机没识别到麦克风，只能保留文稿')
+      else if (name === 'NotReadableError' || name === 'TrackStartError') setHint('麦克风被别的应用占着，关掉通话/录音应用再试')
+      else setHint(`录音没启动（${name || '未知原因'}），可以关掉其他录音应用后重试`)
     }
   }
 
@@ -580,7 +587,7 @@ export function Recorder() {
         </div>
         <strong className="live-timer">{formatDuration(elapsed)}</strong>
       </header>
-      {hint && !hint.includes('占用麦克风') && <p role="status" className="recorder-hint live-hint">{hint}</p>}
+      {hint && <p role="status" className="recorder-hint live-hint">{hint}</p>}
       {error && <p role="alert" className="rain-error">{error}</p>}
 
       <div className="live-transcript" ref={transcriptEndRef} onScroll={() => undefined}>
