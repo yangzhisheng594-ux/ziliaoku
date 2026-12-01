@@ -88,6 +88,9 @@ async function main() {
       await sleep(800)
     }
 
+    // 4 入口之后，资料库和刷题都改成页内入口，脚本统一从这里进
+    async function gotoDocs() { await tab('书架'); await clickText('资料库') }
+    async function gotoQuiz() { await tab('真题'); await clickText('刷题') }
     async function click(selector, nth = 0) {
       const label = await cdp.evaluate(`(() => {
         const el = [...document.querySelectorAll(${JSON.stringify(selector)})][${nth}]
@@ -183,7 +186,7 @@ async function main() {
       async quiz() {
         console.log('\n=== 刷题全流程 + 错题本持久化')
         await boot({})
-        await tab('刷题')
+        await gotoQuiz()
         await click('.quiz-set-card', 0)
         for (let q = 0; q < 3; q += 1) await click(`.quiz-question:nth-of-type(${q + 1}) .quiz-options button`, 1)
         let t = await text()
@@ -200,7 +203,7 @@ async function main() {
         console.log('     —— 重启应用（刷新页面）后看错题本')
         await cdp.send('Page.navigate', { url })
         await sleep(1800)
-        await tab('刷题')
+        await gotoQuiz()
         await click('.exam-tabs button', 1)
         t = await text()
         console.log(`     刷新后错题本: ${t.includes('还没有错题') ? '空 ✗（数据在、列表不显示）' : '有错题 ✓'} | 徽标 ${(t.match(/错题本 (\d+)/) || [])[1]}`)
@@ -270,7 +273,7 @@ async function main() {
         t = await text()
         console.log(`     保存后列表: ${t.includes('水域生态学第一讲') ? '✓ 出现' : '✗ 未出现'} | 空标题允许保存: 待查`)
         await shot('notes-saved')
-        await click('.mobile-tabbar button', 5)
+        await click('.mobile-tabbar button', 3)
         t = await text()
         console.log(`     我的页笔记计数: ${(t.match(/笔记 (\d+) 条/) || [])[1]} 条`)
         report.push({ scenario: 'notes', text: t.slice(0, 200) })
@@ -417,7 +420,7 @@ async function main() {
       async quizExtra() {
         console.log('\n=== 刷题：收藏本题 / 收藏题列表 / 评论')
         await boot({})
-        await tab('刷题')
+        await gotoQuiz()
         await click('.quiz-set-card', 0)
         await click('.quiz-question .quiz-question-head button')
         await sleep(400)
@@ -445,7 +448,7 @@ async function main() {
       async search() {
         console.log('\n=== 搜索')
         await boot({})
-        await tab('库')
+        await gotoDocs()
         await fill('input[placeholder^="搜索资料"]', '高数')
         let t = await text()
         console.log(`     资料库搜「高数」: ${t.slice(0, 80)}`)
@@ -476,6 +479,8 @@ async function main() {
 }
 
 await main()
+
+
 
 
 

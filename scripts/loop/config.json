@@ -22,6 +22,7 @@
     "web": 300000,
     "mobileUi": 180000,
     "visual": 180000,
+    "spec": 120000,
     "android": 2400000,
     "device": 180000
   },
@@ -34,4 +35,5 @@
     "variant": "universal"
   }
 }
+
 

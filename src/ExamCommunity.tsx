@@ -9,7 +9,7 @@ const ANNOUNCEMENTS = [
 ]
 
 /** 真题社区：资料全部免费，站内只做索引，文件跳转网盘；投稿先落本机待审。 */
-export function ExamCommunity() {
+export function ExamCommunity({ onQuiz }: { onQuiz?: () => void } = {}) {
   const [materials, setMaterials] = useState<Material[]>([])
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState<'latest' | 'hot'>('hot')
@@ -92,7 +92,7 @@ export function ExamCommunity() {
   const mine = materials.filter(item => item.source === 'user')
 
   return <section className="exam-page">
-    <header className="exam-head"><div><h1>真题社区</h1><p>资料全部免费 · 站内不托管文件 · 禁止私信交易</p></div><button className="button button-primary" onClick={() => setForm(!form)}><Plus size={16} />投稿真题</button></header>
+    <header className="exam-head"><div><h1>真题社区</h1><p>资料全部免费 · 站内不托管文件 · 禁止私信交易</p></div><div className="exam-head-actions">{onQuiz && <button className="button button-secondary" onClick={onQuiz}>刷题</button>}<button className="button button-primary" onClick={() => setForm(!form)}><Plus size={16} />投稿真题</button></div></header>
 
     {message && <p role="status" className="exam-message">{message}</p>}
 
@@ -136,4 +136,5 @@ export function ExamCommunity() {
     <div className="exam-privacy"><ShieldCheck size={15} /><span>社区已关闭私信；删除发布内容后前端立即隐藏，后台留备份用于风控。</span><Check size={14} /></div>
   </section>
 }
+
 

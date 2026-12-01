@@ -22,10 +22,10 @@ const viewport = process.argv.includes('--desktop') ? { width: 1440, height: 900
 
 const PAGES = [
   { name: 'record', label: '录音' },
-  { name: 'home', label: '资料' },
-  { name: 'documents', label: '库' },
+  { name: 'home', label: '书架' },
+  { name: 'documents', label: '资料库', via: { tab: '书架', then: '资料库' } },
   { name: 'exam', label: '真题' },
-  { name: 'quiz', label: '刷题' },
+  { name: 'quiz', label: '刷题', via: { tab: '真题', then: '刷题' } },
   { name: 'settings', label: '我' },
 ]
 
@@ -57,11 +57,20 @@ const INVENTORY = `(() => {
 const openPage = async (cdp, page) => {
   await cdp.evaluate(`(() => {
     const btns = [...document.querySelectorAll('.mobile-tabbar button')]
-    const target = btns.find(b => (b.textContent || '').trim().includes(${JSON.stringify(page.label)}))
+    const target = btns.find(b => (b.textContent || '').trim().includes(${JSON.stringify(page.via ? page.via.tab : page.label)}))
     if (target) target.click()
     return Boolean(target)
   })()`)
-  await new Promise(r => setTimeout(r, 900))
+  await new Promise(r => setTimeout(r, page.via ? 700 : 900))
+  if (page.via) {
+    await cdp.evaluate(`(() => {
+      const els = [...document.querySelectorAll('.home-shortcuts button, .exam-head-actions button')]
+      const target = els.find(b => (b.textContent || '').replace(/\\s+/g, '').includes(${JSON.stringify(page.via.then)}))
+      if (target) target.click()
+      return Boolean(target)
+    })()`)
+    await new Promise(r => setTimeout(r, 900))
+  }
   await cdp.evaluate(DISMISS)
 }
 
@@ -106,3 +115,4 @@ async function main() {
 }
 
 await main()
+

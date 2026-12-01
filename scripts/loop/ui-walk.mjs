@@ -25,10 +25,10 @@ const url = `http://127.0.0.1:${WEB_PORT}/${query}`
 
 const PAGES = [
   { name: 'record', label: '录音' },
-  { name: 'home', label: '资料' },
-  { name: 'documents', label: '库' },
+  { name: 'home', label: '书架' },
+  { name: 'documents', label: '资料库', via: { tab: '书架', then: '资料库' } },
   { name: 'exam', label: '真题' },
-  { name: 'quiz', label: '刷题' },
+  { name: 'quiz', label: '刷题', via: { tab: '真题', then: '刷题' } },
   { name: 'settings', label: '我' },
 ].filter(page => !only || only.includes(page.name))
 
@@ -41,6 +41,14 @@ window.addEventListener('unhandledrejection', e => window.__errs.push('reject: '
 const TAB = `(label) => {
   const btns = [...document.querySelectorAll('.mobile-tabbar button')]
   const target = btns.find(b => (b.textContent || '').replace(/\\s+/g, '') === label)
+  if (target) target.click()
+  return Boolean(target)
+}`
+
+// 资料库 / 刷题 已经收进页内入口，走这里统一进入
+const CLICK_TEXT = `(txt) => {
+  const els = [...document.querySelectorAll('.home-shortcuts button, .exam-head-actions button')]
+  const target = els.find(b => (b.textContent || '').replace(/\\s+/g, '').includes(txt))
   if (target) target.click()
   return Boolean(target)
 }`
@@ -129,7 +137,8 @@ async function main() {
       await cdp.send('Page.navigate', { url })
       await sleep(1800)
       await cdp.evaluate(DISMISS)
-      await cdp.evaluate(`(${TAB})(${JSON.stringify(pg.label)})`)
+      await cdp.evaluate(`(${TAB})(${JSON.stringify(pg.via ? pg.via.tab : pg.label)})`)
+      if (pg.via) { await sleep(700); await cdp.evaluate(`(${CLICK_TEXT})(${JSON.stringify(pg.via.then)})`) }
       await sleep(800)
       const controls = await cdp.evaluate(LIST)
       console.log(`\n== ${pg.name}：${controls.length} 个控件`)
@@ -137,7 +146,8 @@ async function main() {
         await cdp.send('Page.navigate', { url })
         await sleep(1200)
         await cdp.evaluate(DISMISS)
-        await cdp.evaluate(`(${TAB})(${JSON.stringify(pg.label)})`)
+        await cdp.evaluate(`(${TAB})(${JSON.stringify(pg.via ? pg.via.tab : pg.label)})`)
+        if (pg.via) { await sleep(600); await cdp.evaluate(`(${CLICK_TEXT})(${JSON.stringify(pg.via.then)})`) }
         await sleep(600)
         const before = await cdp.evaluate(STATE)
         const target = (await cdp.evaluate(LIST))[i]
@@ -173,3 +183,4 @@ async function main() {
 }
 
 await main()
+

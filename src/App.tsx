@@ -44,7 +44,6 @@ const navItems: { id: Page; label: string; icon: typeof Home }[] = [
   { id: 'discover', label: '社区', icon: Compass },
 ]
 
-const APP_VERSION = '0.6.0'
 const RELEASE_NOTES = [
   '课堂录音：本机录音、手动时间点标记、回放与文稿编辑',
   'PDF / PPT 批注：画笔、高亮、橡皮擦、撤销，笔迹与文件绑定本地保存',
@@ -76,9 +75,9 @@ function formatDate(timestamp: number | null) {
 }
 
 function App() {
-  const [page, updatePage] = useState<Page>('record')
+  const [page, updatePage] = useState<Page>('home')
   const pageHistory = useRef<Page[]>([])
-  const currentPage = useRef<Page>('record')
+  const currentPage = useRef<Page>('home')
   const setPage = (next: Page) => { if (next !== currentPage.current) { pageHistory.current.push(currentPage.current); currentPage.current = next; updatePage(next) } }
   const [documents, setDocuments] = useState<DocumentRecord[]>([])
   const [shelves, setShelves] = useState<ShelfRecord[]>([])
@@ -113,7 +112,7 @@ function App() {
   const fileInput = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
-    if (localStorage.getItem('ziliaoku-last-version') !== APP_VERSION) setShowUpdate(true)
+    if (localStorage.getItem('ziliaoku-last-version') !== __APP_VERSION__) setShowUpdate(true)
   }, [])
 
   useEffect(() => {
@@ -446,7 +445,7 @@ function App() {
           {page === 'courses' && <CoursesPage courses={courseNames} documents={liveDocuments} onBack={() => setPage('import')} onCreate={() => { setDraftName(''); setModal('course') }} onSelect={setSelectedCourse} selectedCourse={selectedCourse} onImport={() => pickFiles()} onOpen={document => void openDocument(document)} onRainImport={async (file, course) => { if (!await importFiles([file], course)) throw new Error("保存失败") }} />}
           {page === 'notes' && <NotesPage notes={notes} documents={liveDocuments} onCreate={() => { setSelectedNote(null); setDraftNoteTitle(''); setDraftNoteContent(''); setModal('note') }} onEdit={note => { setSelectedNote(note); setDraftNoteTitle(note.title); setDraftNoteContent(note.content); setModal('note') }} onDelete={note => void deleteNote(note.id).then(reload)} onExport={exportNote} />}
           {page === 'record' && <Recorder />}
-          {page === 'exam' && <ExamCommunity />}
+          {page === 'exam' && <ExamCommunity onQuiz={() => setPage('quiz')} />}
           {page === 'quiz' && <QuizPage />}
           {page === 'discover' && <Community />}
           {page === 'trash' && <TrashPage documents={documents.filter(document => document.deletedAt)} onRestore={document => void restoreDocument(document)} onPurge={document => void purgeDocument(document)} onBack={() => setPage('settings')} />}
@@ -466,9 +465,9 @@ function App() {
         <div className="modal-heading"><div><h2>{modal === 'shelf' ? '新建书架' : modal === 'course' ? '添加课程' : selectedNote?.id ? '编辑笔记' : '新建笔记'}</h2><p>{modal === 'shelf' ? '为一组资料建立一个新书架。' : modal === 'course' ? '课程名称会用于整理导入的课件。' : '笔记内容只保存在本机。'}</p></div><button className="icon-button" aria-label="关闭" onClick={() => setModal(null)}><X size={18} /></button></div>
         {modal === 'note' ? <><input className="note-title-input" autoFocus value={draftNoteTitle} onChange={event => setDraftNoteTitle(event.target.value)} placeholder="笔记标题" /><textarea className="note-content-input" value={draftNoteContent} onChange={event => setDraftNoteContent(event.target.value)} placeholder="记录想法、摘录和待办…" /><div className="modal-footer"><span>Markdown · 自动保存在本机</span><button className="button button-primary" onClick={() => void saveNote()}><Check size={16} />保存笔记</button></div></> : <><label className="field-label">名称<input autoFocus value={draftName} onChange={event => setDraftName(event.target.value)} onKeyDown={event => event.key === 'Enter' && (modal === 'shelf' ? void createShelf() : addCourse())} placeholder={modal === 'shelf' ? '例如：阅读清单' : '例如：现代文学导论'} /></label><div className="modal-footer"><button className="button button-secondary" onClick={() => setModal(null)}>取消</button><button className="button button-primary" onClick={() => modal === 'shelf' ? void createShelf() : addCourse()}><Plus size={16} />{modal === 'shelf' ? '创建书架' : '添加课程'}</button></div></>}
       </div></div>}
-      {showUpdate && <div className="modal-backdrop"><div className="modal update-modal" role="dialog" aria-modal="true"><div className="modal-heading"><div><h2>更新到 {APP_VERSION}</h2><p>本次新增功能</p></div><button className="icon-button" aria-label="关闭" onClick={() => { localStorage.setItem('ziliaoku-last-version', APP_VERSION); setShowUpdate(false) }}><X size={18} /></button></div><ul className="update-notes">{RELEASE_NOTES.map(note => <li key={note}>{note}</li>)}</ul><div className="modal-footer"><span>音频、批注、错题只存本机</span><button className="button button-primary" onClick={() => { localStorage.setItem('ziliaoku-last-version', APP_VERSION); setShowUpdate(false) }}><Check size={16} />知道了</button></div></div></div>}
+      {showUpdate && <div className="modal-backdrop"><div className="modal update-modal" role="dialog" aria-modal="true"><div className="modal-heading"><div><h2>更新到 {__APP_VERSION__}</h2><p>本次新增功能</p></div><button className="icon-button" aria-label="关闭" onClick={() => { localStorage.setItem('ziliaoku-last-version', __APP_VERSION__); setShowUpdate(false) }}><X size={18} /></button></div><ul className="update-notes">{RELEASE_NOTES.map(note => <li key={note}>{note}</li>)}</ul><div className="modal-footer"><span>音频、批注、错题只存本机</span><button className="button button-primary" onClick={() => { localStorage.setItem('ziliaoku-last-version', __APP_VERSION__); setShowUpdate(false) }}><Check size={16} />知道了</button></div></div></div>}
       {toast && <div className="toast"><Check size={16} />{toast}</div>}
-      <nav className="mobile-tabbar"><button className={page === 'record' ? 'active' : ''} onClick={() => setPage('record')}><Mic size={19} /><span>录音</span></button><button className={page === 'home' ? 'active' : ''} onClick={() => setPage('home')}><ShelfNavIcon kind="book" /><span>资料</span></button><button className={['documents', 'shelf', 'courses', 'import'].includes(page) ? 'active' : ''} onClick={() => setPage('documents')}><ShelfNavIcon kind="stack" /><span>库</span></button><button className={page === 'exam' ? 'active' : ''} onClick={() => setPage('exam')}><GraduationCap size={19} /><span>真题</span></button><button className={page === 'quiz' ? 'active' : ''} onClick={() => setPage('quiz')}><ListChecks size={19} /><span>刷题</span></button><button className={['settings', 'notes', 'trash', 'discover'].includes(page) ? 'active' : ''} onClick={() => setPage('settings')}><ShelfNavIcon kind="person" /><span>我</span></button></nav>
+      <nav className="mobile-tabbar"><button className={['home', 'shelf', 'documents', 'courses', 'import'].includes(page) ? 'active' : ''} onClick={() => setPage('home')}><ShelfNavIcon kind="book" /><span>书架</span></button><button className={['exam', 'quiz'].includes(page) ? 'active' : ''} onClick={() => setPage('exam')}><GraduationCap size={20} /><span>真题</span></button><button className={page === 'record' ? 'active' : ''} onClick={() => setPage('record')}><Mic size={20} /><span>录音</span></button><button className={['settings', 'notes', 'trash'].includes(page) ? 'active' : ''} onClick={() => setPage('settings')}><ShelfNavIcon kind="person" /><span>我</span></button></nav>
     </div>
   )
 }
@@ -493,7 +492,7 @@ function HomePage({ documents, shelves, search, onSearch, onImport, onOpen, onTo
   ]
   return <section className="home-page weread-home">
     <div className="mobile-home-search"><Search size={18} /><input value={search} onChange={event => onSearch(event.target.value)} placeholder="搜索书名、作者或笔记" aria-label="搜索资料" /><button type="button" className="home-search-add" aria-label="导入资料" onClick={onImport}><Plus size={22} strokeWidth={1.6} /></button></div>
-    <div className="home-shortcuts"><button onClick={() => onNavigate('shelf')}>书架 <ChevronRight size={16} /></button><button onClick={() => onNavigate('exam')}>真题 <ChevronRight size={16} /></button><button onClick={() => onNavigate('discover')}>社区 <ChevronRight size={16} /></button></div>
+    <div className="home-shortcuts"><button onClick={() => onNavigate('shelf')}>书架 <ChevronRight size={16} /></button><button onClick={() => onNavigate('documents')}>资料库 <ChevronRight size={16} /></button><button onClick={() => onNavigate('discover')}>社区 <ChevronRight size={16} /></button></div>
     <div className="shelf-home-heading"><div><span className="eyebrow">资料哭 · 本地书架</span><h1>书架</h1><p>{documents.length} 份资料 · {shelves.length} 个分类</p></div><button className="icon-button shelf-add" aria-label="导入资料" title="导入资料" onClick={onImport}><Plus size={22} /></button></div>
     <div className="book-sort-tabs" role="tablist" aria-label="书架排序">{sortOptions.map(option => <button key={option.id} className={sort === option.id ? 'active' : ''} role="tab" aria-selected={sort === option.id} onClick={() => setSort(option.id)}>{option.label}</button>)}</div>
     {sort === 'category' && shelves.length > 0 && <div className="home-shelf-tabs"><button className={!activeShelf ? 'active' : ''} onClick={() => setActiveShelf(null)}>全部</button>{shelves.map(shelf => <button key={shelf.id} className={activeShelf === shelf.id ? 'active' : ''} onClick={() => setActiveShelf(activeShelf === shelf.id ? null : shelf.id)}>{shelf.name}</button>)}</div>}
@@ -881,5 +880,8 @@ function Reader({ document, shelves, url, onClose, onTrash, onToggleShelf, onNew
 }
 
 export default App
+
+
+
 
 

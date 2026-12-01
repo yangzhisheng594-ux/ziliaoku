@@ -148,18 +148,22 @@ export const gates = {
             // 干净 profile 每次都会弹「更新到 x.y.z」发布说明，挡住半屏，先关掉再测
             await cdp.evaluate(DISMISS_SCRIPT)
             await sleep(400)
+            // 默认落地页是书架，录音页要主动切过去再测
+            await cdp.evaluate(`(() => { const b = [...document.querySelectorAll('.mobile-tabbar button')].find(x => (x.textContent || '').trim() === '录音'); if (b) b.click(); return Boolean(b) })()`)
+            await sleep(800)
             const probe = await cdp.evaluate(PROBE_SCRIPT)
             const file = join(outDir, `mobile-${label}.png`)
             await cdp.screenshot(file)
             results.push({ viewportName: label, forcedAndroid: Boolean(query), ...probe, screenshot: relative(root, file) })
           }
           const failing = results.filter(item =>
-            !item.recorderVisible || item.overflowPx > 1 || item.mainButtonHeight < 44 || (item.forcedAndroid && item.speakerPanel))
+            !item.recorderVisible || item.overflowPx > 1 || item.mainButtonHeight < 44 || (item.forcedAndroid && item.speakerPanel) || item.contentTop < 30)
           return {
             status: failing.length ? 'fail' : 'pass',
             detail: failing.length
               ? failing.map(item => `${item.viewportName}: ${[
                 !item.recorderVisible && '录音页不可见',
+                item.contentTop < 30 && `内容顶到 ${item.contentTop}px（安全区 --safe-top=${item.safeTop}）`,
                 item.overflowPx > 1 && `横向溢出 ${item.overflowPx}px`,
                 item.mainButtonHeight < 44 && `主按钮高 ${item.mainButtonHeight}px`,
                 item.forcedAndroid && item.speakerPanel && '安卓分支仍显示说话人面板',
@@ -412,6 +416,67 @@ export const gates = {
     } finally { killTree(previewChild) }
   },
 
+  /**
+   * 规范门禁：版本号 / 更新日志 / 导航入口数 / 手机安全区，这四件事最容易被"改一半"。
+   */
+  async spec(ctx) {
+    const { root, config, outDir } = ctx
+    const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+    const changelog = readFileSync(join(root, 'CHANGELOG.md'), 'utf8')
+    const firstHeading = changelog.split(/\r?\n/).find(line => line.startsWith('## ')) || ''
+    const previewPort = 4197
+    const port = 9345
+    const previewChild = ctx.spawn('npx', ['vite', 'preview', '--host', '127.0.0.1', '--port', String(previewPort), '--strictPort'])
+    let chrome
+    try {
+      await waitHttp(`http://127.0.0.1:${previewPort}/`, 20000)
+      const { child: chrome } = launchChrome({ chromePath: config.env.CHROME, port, url: `http://127.0.0.1:${previewPort}/?platform=android` })
+      const page = await waitForPage(port)
+      const cdp = await connectCdp(page.webSocketDebuggerUrl)
+      try {
+        await cdp.send('Page.enable')
+        await cdp.send('Runtime.enable')
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })
+        const loaded = waitLoad(cdp, 10000)
+        await cdp.send('Page.navigate', { url: `http://127.0.0.1:${previewPort}/?platform=android` })
+        await loaded
+        await sleep(1800)
+        const probe = await cdp.evaluate(`(() => {
+          const tabs = [...document.querySelectorAll('.mobile-tabbar button')].map(b => (b.textContent || '').trim())
+          const active = document.querySelector('.mobile-tabbar button.active')
+          const first = document.querySelector('.mobile-home-search') || document.querySelector('.page-content .page-heading') || document.querySelector('.page-content > *')
+          const top = first ? Math.round(first.getBoundingClientRect().top) : -1
+          const update = document.querySelector('.update-modal')
+          return {
+            tabs, active: active ? (active.textContent || '').trim() : '',
+            top,
+            modalText: update ? (update.innerText || '').replace(/\\s+/g, ' ').slice(0, 120) : '',
+            pageTop: (document.querySelector('.page-home') ? 'home' : 'other'),
+          }
+        })()`)
+        const problems = []
+        if (pkg.version && !firstHeading.includes(pkg.version)) problems.push(`CHANGELOG 首条「${firstHeading}」不等于 package.json ${pkg.version}`)
+        if (probe.tabs.length !== 4) problems.push(`底部导航 ${probe.tabs.length} 个（应为 4）：${probe.tabs.join('/')}`)
+        if (probe.tabs.join('/') !== '书架/真题/录音/我') problems.push(`底部导航文案为 ${probe.tabs.join('/')}`)
+        if (probe.active !== '书架') problems.push(`默认落地页是「${probe.active}」（应为书架）`)
+        if (probe.top < 34) problems.push(`首页首个控件 top=${probe.top}，顶部安全区没留够（应 ≥34）`)
+        if (probe.modalText && (!probe.modalText.includes(pkg.version) || probe.modalText.includes('0.6.0'))) problems.push(`更新日志弹窗版本不对：「${probe.modalText}」`)
+        mkdirSync(outDir, { recursive: true })
+        const file = join(outDir, 'spec-390.png')
+        await cdp.screenshot(file)
+        return {
+          status: problems.length ? 'fail' : 'pass',
+          detail: problems.length ? problems.join('；') : `${pkg.version}：4 入口（${probe.tabs.join('/')}）、默认书架、顶部安全区 ${probe.top}px、更新日志版本一致、CHANGELOG 对齐`,
+          metrics: probe,
+          artifacts: [relative(root, file)],
+        }
+      } finally { cdp.close() }
+    } finally {
+      if (chrome) killTree(chrome)
+      killTree(previewChild)
+    }
+  },
+
   /** 真机门禁：没插手机就 skip，插了才装、启、截屏、抓崩溃 */
   async device(ctx) {
     const { root, config, outDir } = ctx
@@ -486,6 +551,11 @@ const PROBE_SCRIPT = `(() => {
     badge: (document.querySelector('.recorder-privacy')?.textContent || '').trim(),
     mainButtonHeight: main ? Math.round(main.getBoundingClientRect().height) : 0,
     recorderHeight: recorder ? Math.round(recorder.getBoundingClientRect().height) : 0,
+    safeTop: parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--safe-top')) || 0,
+    contentTop: (() => {
+      const nodes = [...document.querySelectorAll('.page-content > *')].filter(el => el.getBoundingClientRect().height > 0)
+      return nodes.length ? Math.round(Math.min(...nodes.map(el => el.getBoundingClientRect().top))) : -1
+    })(),
     offenders: offenders.slice(0, 6),
     smallTargets: smallTargets.slice(0, 10),
     title: document.title,
@@ -609,4 +679,5 @@ async function waitHttp(url, timeout) {
 async function waitLoad(cdp, timeout) {
   try { await cdp.once('Page.loadEventFired', timeout) } catch { await sleep(1500) }
 }
+
 

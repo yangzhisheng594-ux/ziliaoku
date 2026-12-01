@@ -365,3 +365,21 @@ body, button, input, textarea, select { font-family: var(--wr-font-ui); }
   .exam-card-actions > button:not(.button) { min-height: 40px; }
   .exam-card-actions > button:not(.button) span { font-size: 11px; color: var(--wr-text-3); }
 }
+
+/* ---------- 17. 手机安全区 + 4 个底部入口 ---------- */
+@media (max-width: 760px) {
+  :root { --safe-top: 30px; --safe-bottom: 0px; }
+  .topbar { box-sizing: content-box; height: 44px; padding-top: var(--safe-top); }
+  .page-home .page-content, .page-record .page-content { padding-top: calc(16px + var(--safe-top)); }
+  .reader-topbar { box-sizing: content-box; height: 52px; flex-basis: auto; padding-top: var(--safe-top); }
+  .sidebar { padding-top: calc(18px + var(--safe-top)); }
+  .page-content { padding-bottom: calc(88px + var(--safe-bottom)); }
+  .mobile-tabbar {
+    height: calc(56px + var(--safe-bottom));
+    padding: 6px 6px calc(4px + var(--safe-bottom));
+  }
+  .mobile-tabbar button { min-width: 0; flex: 1; }
+  .mobile-tabbar button svg, .mobile-tabbar .shelf-nav-icon { width: 24px; height: 24px; }
+  .exam-head-actions { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+  .exam-head-actions .button-secondary { background: #fff; border: 1px solid var(--wr-line); color: var(--wr-text-2); }
+}

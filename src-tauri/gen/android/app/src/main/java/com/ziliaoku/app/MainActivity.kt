@@ -94,12 +94,16 @@ class MainActivity : TauriActivity() {
     val asr = NativeAsr(this) { webViewRef }
     nativeAsr = asr
     webView.addJavascriptInterface(asr.Bridge(), "NativeAsr")
-    ViewCompat.setOnApplyWindowInsetsListener(webView) { view, insets ->
+    // 系统栏高度交给前端做布局（CSS 变量 --safe-top），避免 WebView padding 与 fixed 元素互相打架
+    val rootView = findViewById<android.view.View>(android.R.id.content)
+    ViewCompat.setOnApplyWindowInsetsListener(rootView) { _, insets ->
       val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-      view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+      val topDp = (bars.top / resources.displayMetrics.density).toInt()
+      val bottomDp = (bars.bottom / resources.displayMetrics.density).toInt()
+      webView.post { webView.evaluateJavascript("window.__safeInsets && window.__safeInsets($topDp, $bottomDp)", null) }
       insets
     }
-    ViewCompat.requestApplyInsets(webView)
+    ViewCompat.requestApplyInsets(rootView)
     webView.addJavascriptInterface(ImportBridge(), "LibraryImport")
     onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
       override fun handleOnBackPressed() {
@@ -130,3 +134,6 @@ class MainActivity : TauriActivity() {
     super.onDestroy()
   }
 }
+
+
+

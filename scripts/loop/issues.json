@@ -68,13 +68,15 @@
       ],
       "notes": [
         "R2 首次失败",
-        "R4 门禁通过自动关闭"
+        "R4 门禁通过自动关闭",
+        "R29 回归失败：390x844: 录音页不可见、主按钮高 0px；360x800: 录音页不可见、主按钮高 0px；412x915: 录音页不可见、主按钮高 0px；android-390x844: 录音页不可见、主按钮高 0px；android-360x",
+        "R30 门禁通过自动关闭"
       ],
       "roundCreated": 2,
       "id": "GATE-MOBILE-UI",
       "title": "安卓视口 UI未通过：门禁自身异常：预览服务 http://127.0.0.1:4180/ 未就绪",
       "area": "gate:mobile-ui",
-      "roundClosed": 4
+      "roundClosed": 30
     },
     {
       "status": "open",
