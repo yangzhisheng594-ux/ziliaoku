@@ -1,8 +1,11 @@
 /**
- * 安卓本机语音识别桥的 JS 端（对应 NativeAsr.kt）。
+ * 安卓本机语音识别桥的 JS 端（对应 LocalAsr.kt / NativeAsr.kt）。
  *
  * 只在 Tauri 安卓包里存在：WebView 没有 Web Speech API，桌面版也没有这个对象，
  * 所以调用方必须先判断 nativeAsrAvailable()。
+ *
+ * 包里带了离线模型时走 LocalAsr（不依赖系统语音服务，同时录下 m4a）；
+ * 没有模型才退回系统 SpeechRecognizer。
  */
 export type NativeAsrEvent =
   | { type: 'partial'; text: string }
@@ -12,6 +15,8 @@ export type NativeAsrEvent =
   | { type: 'rms'; rms: number }
   | { type: 'permission-needed'; granted?: boolean }
   | { type: 'permission'; granted: boolean }
+  | { type: 'engine'; state: 'loading' | 'ready' | 'failed' }
+  | { type: 'audio'; path: string; size: number; mime: string }
 
 type NativeAsrBridge = {
   isAvailable: () => boolean
@@ -19,6 +24,11 @@ type NativeAsrBridge = {
   start: () => void
   stop: () => void
   cancel: () => void
+  engineName?: () => string
+  pause?: () => void
+  resume?: () => void
+  audioChunk?: (path: string, offset: number, length: number) => string
+  audioDelete?: (path: string) => void
 }
 
 declare global {
@@ -33,9 +43,48 @@ export function hasNativeAsrBridge(): boolean {
   return typeof window !== 'undefined' && Boolean(window.NativeAsr)
 }
 
-/** 系统里有可用的 RecognitionService（部分精简 ROM 没有）。 */
+/** 包里有离线模型，或系统里有可用的 RecognitionService。 */
 export function nativeAsrAvailable(): boolean {
   try { return Boolean(window.NativeAsr?.isAvailable()) } catch { return false }
+}
+
+/** 当前用的是哪套引擎，界面如实标出来。 */
+export function nativeAsrEngineName(): string {
+  try { return window.NativeAsr?.engineName?.() || '系统语音识别' } catch { return '系统语音识别' }
+}
+
+/** 本机引擎支持暂停/继续（系统 SpeechRecognizer 只能停了再开）。 */
+export function nativeAsrCanPause(): boolean {
+  return typeof window.NativeAsr?.pause === 'function'
+}
+
+export function pauseNativeAsr() {
+  try { window.NativeAsr?.pause?.() } catch { /* 桥已卸载 */ }
+}
+
+export function resumeNativeAsr() {
+  try { window.NativeAsr?.resume?.() } catch { /* 桥已卸载 */ }
+}
+
+/** 原生录好的音频按块取回来拼成 Blob；取完就删掉原生那份，避免占两份空间。 */
+export async function readNativeAudio(path: string, size: number, mime: string): Promise<Blob | undefined> {
+  const bridge = window.NativeAsr
+  if (!bridge?.audioChunk || !path || size <= 0) return undefined
+  const CHUNK = 512 * 1024
+  const parts: BlobPart[] = []
+  try {
+    for (let offset = 0; offset < size; offset += CHUNK) {
+      const base64 = bridge.audioChunk(path, offset, Math.min(CHUNK, size - offset))
+      if (!base64) break
+      const binary = atob(base64)
+      const bytes = new Uint8Array(binary.length)
+      for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
+      parts.push(bytes)
+    }
+  } catch { return undefined }
+  try { bridge.audioDelete?.(path) } catch { /* 删不掉不影响保存 */ }
+  if (!parts.length) return undefined
+  return new Blob(parts, { type: mime || 'audio/mp4' })
 }
 
 export function subscribeNativeAsr(handler: (event: NativeAsrEvent) => void): () => void {

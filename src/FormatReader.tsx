@@ -62,7 +62,7 @@ export function FormatReader({ file, extension, url, documentId }: { file: Blob;
           if (active) root.append(section)
         }
       } else if (['ppt','doc','pages','key'].includes(extension)) {
-        setError('旧版 Office 格式（doc/ppt）暂不支持在线预览，请用上面的「其他应用打开」')
+        setError('doc / ppt 旧格式不能在线预览')
       } else if (['html','htm','md','markdown','rtf','xml','json','yaml','yml','txt','log','ini','css','js','ts','py','java','c','cpp','sql'].includes(extension)) {
         const text = await file.text()
         if (active) { if (['html','htm'].includes(extension)) root.innerHTML = DOMPurify.sanitize(text, { FORBID_TAGS: ['style','iframe'], FORBID_ATTR: ['src'] }); else root.textContent = text }

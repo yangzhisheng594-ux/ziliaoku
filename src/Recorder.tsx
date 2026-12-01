@@ -7,7 +7,8 @@ import {
   type AsrSegment, type EngineStatus, type SpeakerId, type TranscriptLine,
 } from './lib/asrEngine'
 import {
-  cancelNativeAsr, hasNativeAsrBridge, nativeAsrAvailable, startNativeAsr, stopNativeAsr, subscribeNativeAsr,
+  cancelNativeAsr, hasNativeAsrBridge, nativeAsrAvailable, nativeAsrCanPause, nativeAsrEngineName,
+  pauseNativeAsr, readNativeAudio, resumeNativeAsr, startNativeAsr, stopNativeAsr, subscribeNativeAsr,
   type NativeAsrEvent,
 } from './lib/nativeAsr'
 import {
@@ -54,20 +55,20 @@ function pickAudioMime(): { mime: string; label: string } {
   return { mime: '', label: '浏览器默认格式' }
 }
 
-/** 麦克风打不开时按真实错误名说清楚该怎么办，不再把 NotAllowedError 原样甩给用户。 */
+/** 麦克风打不开时按真实错误名说清楚是什么限制，不甩 NotAllowedError，也不写教程。 */
 export function describeMicError(error: unknown): string {
   const name = (error as { name?: string })?.name ?? ''
   const table: Record<string, string> = {
-    NotAllowedError: '麦克风没被允许使用，放开权限后整节课都能自动成文。',
-    SecurityError: '麦克风没被允许使用，放开权限后整节课都能自动成文。',
-    NotFoundError: '没找到可用的麦克风，接上设备后课堂内容就能自动成文。',
-    DevicesNotFoundError: '没找到可用的麦克风，接上设备后课堂内容就能自动成文。',
-    NotReadableError: '麦克风被别的软件占着，空出来就能继续录整节课。',
-    TrackStartError: '这支麦克风启动不了，换一支就能继续录整节课。',
-    OverconstrainedError: '这支麦克风不支持录音，换一支就能继续录整节课。',
-    AbortError: '这次启动被打断了，重来一次就能正常录。',
+    NotAllowedError: '麦克风没被允许使用',
+    SecurityError: '麦克风没被允许使用',
+    NotFoundError: '没找到可用的麦克风',
+    DevicesNotFoundError: '没找到可用的麦克风',
+    NotReadableError: '麦克风被别的软件占着',
+    TrackStartError: '这支麦克风启动不了',
+    OverconstrainedError: '这支麦克风不支持录音',
+    AbortError: '这次启动被打断了',
   }
-  return table[name] ?? `无法访问麦克风（${name || '未知原因'}）`
+  return table[name] ?? `麦克风打不开（${name || '未知原因'}）`
 }
 
 /** 文稿格式：[00:12] 说话人一：内容。没认出说话人时省略前缀。 */
@@ -135,6 +136,11 @@ export function Recorder() {
   // 连续两次音频类错误就把转写降级掉、保住录音文件，并明确提示，而不是让用户干等。
   const nativeAudioFailures = useRef(0)
   const audioOnlyRef = useRef(false)
+  // 本机离线引擎自己录 m4a：停止后要等原生把文件封好再落库
+  const [engineLabel, setEngineLabel] = useState('系统语音识别')
+  const awaitNativeAudio = useRef(false)
+  const nativeAudioTimer = useRef(0)
+  const saveRecordingRef = useRef<(blob?: Blob) => void>(() => undefined)
 
   const recorderRef = useRef<MediaRecorder | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
@@ -227,7 +233,7 @@ export function Recorder() {
       void getEngineStatus().then(status => {
         if (status.ok && status.asr) {
           applyEngine(status)
-          setHint('本地引擎已就绪，开始实时转写')
+          setHint('引擎已就绪')
         }
       }).catch(() => undefined)
     }, 5000)
@@ -281,7 +287,7 @@ export function Recorder() {
       // 引擎中途没了：别卡住录音。标记未就绪，等它被重新拉起（看护进程只在主程序重启时才会拉）
       engineReadyRef.current = false
       setEngine(null)
-      setHint('本地引擎中断了：音频继续保存，转写暂停')
+      setHint('引擎中断了，音频还在录')
     }).finally(() => {
       sendingRef.current = false
       // 期间又攒了新分片，继续发（永远只有一条请求在飞）
@@ -337,6 +343,20 @@ export function Recorder() {
 
   const handleNativeEvent = useCallback((event: NativeAsrEvent) => {
     if (event.type === 'partial') { setPartialText(event.text); return }
+    if (event.type === 'engine') {
+      if (event.state === 'loading') setHint('本机识别模型加载中')
+      if (event.state === 'ready') setHint('')
+      return
+    }
+    if (event.type === 'audio') {
+      if (!awaitNativeAudio.current) return
+      awaitNativeAudio.current = false
+      window.clearTimeout(nativeAudioTimer.current)
+      void readNativeAudio(event.path, event.size, event.mime)
+        .then(blob => saveRecordingRef.current(blob))
+        .catch(() => saveRecordingRef.current(undefined))
+      return
+    }
     if (event.type === 'final') {
       setPartialText('')
       const text = withTailPunctuation(event.text)
@@ -348,21 +368,23 @@ export function Recorder() {
       if (event.listening) setNativeState('listening')
       return
     }
-    if (event.type === 'permission-needed') { setHint('需要麦克风权限才能开始转写，请在系统弹窗里允许'); return }
+    if (event.type === 'permission-needed') { setHint('需要麦克风权限'); return }
     if (event.type === 'permission') {
-      if (!event.granted) { setError('没有麦克风权限，手机版无法转写'); setNativeState('missing') }
+      if (!event.granted) { setError('没有麦克风权限，录不了'); setNativeState('missing') }
       return
     }
     if (event.type !== 'error') return
     // 安卓 SpeechRecognizer 错误码：NETWORK_TIMEOUT 1 / NETWORK 2 / AUDIO 3 / SERVER 4 / CLIENT 5 / NO_MATCH 6 / SPEECH_TIMEOUT 7
-    if (event.code === 7 || event.code === 6) { setHint('没听到声音，等着你说话就行'); return }
-    if (event.code === 1 || event.code === 2) { setHint('手机系统语音识别需要联网，当前网络不可用；本轮先保存文稿'); return }
+    if (event.code === 7 || event.code === 6) { setHint('没听到声音'); return }
+    if (event.code === 1 || event.code === 2) { setHint('系统语音识别要联网，这轮只留文稿'); return }
+    if (event.code === 20 || event.code === 21) { audioOnlyRef.current = true; setNativeState('unavailable'); setHint('本机识别没起来，这轮只存录音'); return }
+    if (event.code === 22) { setError('麦克风打不开'); return }
     if (event.code === 3 || event.code === 5) {
       nativeAudioFailures.current += 1
       if (nativeAudioFailures.current >= 2) {
         audioOnlyRef.current = true
         setNativeState('unavailable')
-        setHint('系统语音服务和录音抢麦克风，这台手机上先只保存录音；桌面版可离线实时转写')
+        setHint('语音识别用不了，这轮只存录音')
         stopNativeAsr()
       }
       return
@@ -374,6 +396,7 @@ export function Recorder() {
   useEffect(() => {
     if (!isAndroid) return
     if (!hasNativeAsrBridge() || !nativeAsrAvailable()) { setNativeState('missing'); return }
+    setEngineLabel(nativeAsrEngineName())
     setNativeState('ready')
     const unsubscribe = subscribeNativeAsr(handleNativeEvent)
     return () => { unsubscribe(); cancelNativeAsr() }
@@ -460,6 +483,7 @@ export function Recorder() {
       })
     }).catch(e => setError(String(e)))
   }, [load, resetAfterSave])
+  saveRecordingRef.current = saveRecording
 
   /** 安卓：系统语音识别负责转写，MediaRecorder 尽力留一份音频；两者冲突时保录音。 */
   const startAndroid = async () => {
@@ -479,12 +503,12 @@ export function Recorder() {
     if (!nativeAsrAvailable()) {
       audioOnlyRef.current = true
       setNativeState('missing')
-      setHint('这台手机没有系统语音服务，本轮只保存音频；桌面版可离线实时转写')
+      setHint('这台手机没有语音识别，本轮只存录音')
     } else if (startNativeAsr()) {
       setNativeState('listening')
     } else {
       audioOnlyRef.current = true
-      setHint('系统语音识别启动失败，本轮只保存音频')
+      setHint('语音识别没起来，本轮只存录音')
     }
     recordingRef.current = true
     setRecording(true)
@@ -492,10 +516,11 @@ export function Recorder() {
     // 系统语音引擎已经在用麦克风，再开 MediaRecorder 必然抢不到——「麦克风被占用」就是这么来的。
     // 转写优先：有原生识别时不重复抢麦；只有没有识别服务时才退回纯音频录制。
     if (!audioOnlyRef.current) {
-      setHint('正在用手机系统语音服务转写（不保存音频；桌面版离线转写并保存音频）')
+      // 本机离线引擎一边识别一边录 m4a；只有退回系统识别时才有「不保存音频」这个限制
+      setHint(nativeAsrCanPause() ? '' : '系统语音识别这一轮不保存音频')
       return
     }
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') { setHint('这台设备不支持音频采集，只能保留文稿'); return }
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') { setHint('这台设备录不了音，只能留文稿'); return }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
       streamRef.current = stream
@@ -518,7 +543,7 @@ export function Recorder() {
   async function startDesktop() {
     setError(''); setHint('')
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-      setError('当前环境不支持录音，请使用 Windows 桌面版。'); return
+      setError('当前环境不支持录音'); return
     }
     let stream: MediaStream
     try {
@@ -537,7 +562,7 @@ export function Recorder() {
       mimeRef.current = picked.mime
       const recorder = picked.mime ? new MediaRecorder(stream, { mimeType: picked.mime }) : new MediaRecorder(stream)
       recorder.ondataavailable = event => { if (event.data.size) chunksRef.current.push(event.data) }
-      recorder.onerror = () => setError('这条录音可能不完整，已录到的文稿仍然保留。')
+      recorder.onerror = () => setError('这条录音可能不完整')
       recorder.onstop = () => {
         const blob = chunksRef.current.length ? new Blob(chunksRef.current, { type: recorder.mimeType || picked.mime || 'audio/webm' }) : undefined
         saveRecording(blob)
@@ -590,7 +615,7 @@ export function Recorder() {
       setElapsed(0)
       setRecording(true)
       setPaused(false)
-      if (!engineReadyRef.current) setHint('本地引擎还没就绪：音频照常保存，转写会从引擎就绪那一刻开始')
+      if (!engineReadyRef.current) setHint('引擎还没就绪，先录音频')
     } catch (cause) {
       stream.getTracks().forEach(track => track.stop())
       streamRef.current = null
@@ -613,13 +638,16 @@ export function Recorder() {
     if (stoppingRef.current) return
     if (isAndroid) {
       if (paused) {
-        if (!audioOnlyRef.current) { startNativeAsr(); setNativeState('listening') }
+        if (!audioOnlyRef.current) {
+          if (nativeAsrCanPause()) { resumeNativeAsr() } else { startNativeAsr() }
+          setNativeState('listening')
+        }
         recorderRef.current?.resume()
         pausedRef.current = false
         pausedTotal.current += Date.now() - pausedAt.current
         setPaused(false)
       } else {
-        stopNativeAsr()
+        if (nativeAsrCanPause()) { pauseNativeAsr() } else { stopNativeAsr() }
         setNativeState('ready')
         recorderRef.current?.pause()
         pausedRef.current = true
@@ -650,10 +678,26 @@ export function Recorder() {
   const stop = () => {
     if (stoppingRef.current) return
     if (isAndroid) {
+      const recorder = recorderRef.current
+      // 本机离线引擎：原生封好 m4a 后推 audio 事件，这里等它，别把录音丢了
+      if (!recorder && !audioOnlyRef.current && nativeAsrCanPause()) {
+        stoppingRef.current = true
+        setStopping(true)
+        awaitNativeAudio.current = true
+        window.clearTimeout(nativeAudioTimer.current)
+        nativeAudioTimer.current = window.setTimeout(() => {
+          if (!awaitNativeAudio.current) return
+          awaitNativeAudio.current = false
+          saveRecording(undefined)
+        }, 30000)
+        stopNativeAsr()
+        setNativeState('ready')
+        setPartialText('')
+        return
+      }
       stopNativeAsr()
       setNativeState('ready')
       // 有音频轨时由 onstop 落库；纯转写模式没有 recorder，必须在这里直接保存文稿
-      const recorder = recorderRef.current
       if (recorder) { try { recorder.stop() } catch { saveRecording(undefined) } }
       else saveRecording(undefined)
       streamRef.current?.getTracks().forEach(track => track.stop())
@@ -725,7 +769,7 @@ export function Recorder() {
     setDraft(null)
     await load()
     setOpenId(record.id); setDraftTitle(record.title); setDraftTranscript(record.transcript)
-    setHint('草稿已恢复为录音记录：音频来自崩溃前的最后一次自动保存，可能缺最后几十秒')
+    setHint('草稿已恢复，可能缺最后几十秒')
   }
 
   const discardDraft = async () => { await remove('recorder-drafts', 'draft'); setDraft(null) }
@@ -766,7 +810,7 @@ export function Recorder() {
           <span>{line.text}</span>
         </div> })}
         {partial && <div className="live-line is-partial"><span>{partial}…</span></div>}
-        {!lines.length && !partial && <div className="live-empty"><b>{engineReadyRef.current || isAndroid ? '还没听到内容' : '引擎正在就绪'}</b><span>{engineReadyRef.current || isAndroid ? '老师一开口，文字就实时出现在这里' : '音频已经在录，这节课不会漏掉'}</span></div>}
+        {!lines.length && !partial && <div className="live-empty"><b>{engineReadyRef.current || isAndroid ? '等待说话' : '引擎启动中'}</b></div>}
       </div>
     </div>
 
@@ -783,9 +827,9 @@ export function Recorder() {
     {liveView}
     <section className="recorder-page" hidden={recording}>
       <header className="recorder-head">
-        <div><h1>录音</h1><p>{isAndroid ? '课堂、会议、访谈都能录，转写用手机自带的语音服务' : '课堂、会议、访谈都能录，音频只在本机处理，不上传'}</p></div>
+        <div><h1>录音</h1><p>{isAndroid ? '课堂、会议、访谈都能录，只存在这台手机' : '课堂、会议、访谈都能录，音频只在本机处理，不上传'}</p></div>
         {isAndroid ? <span className={`recorder-privacy${nativeState === 'ready' || nativeState === 'listening' ? ' ready' : ''}`}>
-          <Mic size={14} />{nativeState === 'missing' ? '无系统语音服务' : nativeState === 'unavailable' ? '仅录音模式' : '系统语音识别'}
+          <Mic size={14} />{nativeState === 'missing' || nativeState === 'unavailable' ? '只能录音' : engineLabel}
         </span> : <button className={`recorder-privacy${engineReady ? ' ready' : ''}`} onClick={() => void refreshEngine()} disabled={statusLoading} title={engine?.instance ? '本地引擎已连接' : '重新检测本地引擎'}>
           <RefreshCw size={14} />{statusLoading ? '检测中' : engineReady ? '本地引擎就绪' : engine?.asr ? '引擎部分就绪' : '引擎未就绪'}
         </button>}
@@ -795,7 +839,7 @@ export function Recorder() {
       {hint && <p role="status" className="recorder-hint">{hint}</p>}
 
       {draft && <div className="recorder-draft" role="status">
-        <div><b>上次录音没存完</b><small>{new Date(draft.startedAt).toLocaleString('zh-CN')} · 已到 {formatDuration(draft.elapsedMs)} · {draft.lines.length} 句文稿{draft.blob ? ' · 含音频草稿' : ''}，恢复后这节课的内容一句不丢。</small></div>
+        <div><b>上次录音没存完</b><small>{new Date(draft.startedAt).toLocaleString('zh-CN')} · 已到 {formatDuration(draft.elapsedMs)} · {draft.lines.length} 句文稿{draft.blob ? ' · 含音频草稿' : ''}</small></div>
         <button className="button button-primary" onClick={() => void restoreDraft()}>恢复为录音记录</button>
         <button className="button button-secondary" onClick={() => void discardDraft()}>丢弃</button>
       </div>}
@@ -833,7 +877,7 @@ export function Recorder() {
             {record.marks.length > 0 && <div className="recorder-detail-marks">{record.marks.map(mark => <button key={mark.id} onClick={() => jump(mark.offsetMs)}>{formatDuration(mark.offsetMs)} · {mark.label}</button>)}</div>}
             <div className="modal-footer"><span>音频与文稿仅存本机</span><button className="button button-primary" onClick={() => void saveMeta()}><Check size={15} />保存</button><button className="button button-secondary" onClick={() => setOpenId('')}><X size={15} />收起</button></div>
           </div>}
-        </article>) : <div className="community-empty"><b>还没有录音</b><small>整节课录下来自动成文，复习时搜一句就能找到原话</small></div>}
+        </article>) : <div className="community-empty">还没有录音</div>}
       </div>
     </section>
   </>

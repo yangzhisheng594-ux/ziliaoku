@@ -1,6 +1,6 @@
 // UX 巡检（文案）：按规则扫描全部面向用户的文字。
 //   1 正文里不许出现手把手操作指令（按钮文案 / aria-label / placeholder 除外，动作本就该放在按钮上）
-//   2 空状态必须两行：第一行状态，第二行用户收益
+//   2 空状态只说状态，短一句人话；不许写成功能推销/收益广告
 //   3 提示与报错不许是机器/系统视角、说明书口吻、长路径教程
 // 用法：node scripts/loop/ux-patrol.mjs [--json]
 import { readFileSync, readdirSync, writeFileSync, mkdirSync } from 'node:fs'
@@ -12,6 +12,8 @@ const files = readdirSync(SRC).filter(f => f.endsWith('.tsx'))
 const IMPERATIVE = /(点击|点按|轻点|单击|双击|右击|右键|请选择|请先|请点|请打开|请前往|请进入|前往|步骤|第一步|第二步|依次|按住|勾选|填入|选一种|选择一门|→)/
 const MACHINE = /(尚未接入|尚未开发|尚未上线|未实现|未接入|服务不可用|接口|字段|参数|进程|端口|连接器|sidecar|schema|数据库|localStorage|IndexedDB|undefined|NaN|错误码|请检查|校验失败|非\s*AI\s*生成|演示版|演示用|当前版本|孤儿|pid|实例)/
 const MESSAGE_CALL = /\b(?:setError|setMessage|setConnectorError|setHint|setToast|showToast|alert)\(\s*(['"`])((?:\\.|(?!\1)[^\\])*)\1/g
+// 营销腔：把界面写成广告。空状态、副标题、提示都不许出现。
+const MARKETING = /(考前只|一次找齐|收在一处|随时能恢复|随时能找回|随时能翻回来|读到哪都记得|反复读也不乱|不用满库找|只看这一份|只翻这一份|只刷这一份|一眼找回|一眼找|省去|随时接着读|一句不丢|不会漏掉|自动成文|就能找到原话|回头找一句话很快|集中攻一遍|轻松|高效|一键|助你|让你的|尽在|无缝|赋能|沉浸式)/
 
 // 逐字符走一遍 JSX，拿到每段可见文字及其角色（button / attr / body）
 function unitsOf(source) {
@@ -77,7 +79,7 @@ function unitsOf(source) {
   return units
 }
 
-// 空状态：className 含 empty 的元素，内部要有「状态 + 收益」两段文字
+// 空状态：className 含 empty 的元素，只要求一句状态；出现第二句就必须是事实，不能是广告
 function emptyBlocks(source) {
   const blocks = []
   const re = /className=(?:"([^"]*empty[^"]*)"|\{`([^`]*empty[^`]*)`\})/g
@@ -106,13 +108,22 @@ function emptyBlocks(source) {
       if (o && o.index < c.index) { level++; k = o.index + 1 } else { level--; k = c.index + 1 }
     }
     const inner = source.slice(j + 1, k).replace(/<>/g, '').replace(/<\/>/g, '')
-    // 按「顶层子元素」分组：第一组是状态，第二组必须是收益
+    // 每个可见字符串单独成组：三元里的多个分支各算一句，不能拼起来算长度
     const groups = []
+    const pushSeg = seg => {
+      const t = seg.trim()
+      if (!/[\u4e00-\u9fa5]/.test(t)) return
+      if (t.includes('{')) {
+        const us = unitsOf(t).filter(u => u.role !== 'button').map(u => u.text).filter(Boolean)
+        if (us.length) groups.push(...us)
+        else if (/\{[^}]*\}/.test(t)) groups.push('（动态文案）')
+      } else groups.push(t)
+    }
     let p = 0
     while (p < inner.length) {
       const lt = inner.indexOf('<', p)
-      if (lt === -1) { const t = inner.slice(p).trim(); if (/[\u4e00-\u9fa5]/.test(t)) groups.push(t); break }
-      if (lt > p) { const t = inner.slice(p, lt).trim(); if (/[\u4e00-\u9fa5]/.test(t)) groups.push(t) }
+      if (lt === -1) { pushSeg(inner.slice(p)); break }
+      if (lt > p) pushSeg(inner.slice(p, lt))
       let q = lt + 1, d = 0, qt = ''
       while (q < inner.length) {
         const c = inner[q]
@@ -135,9 +146,9 @@ function emptyBlocks(source) {
         if (o && o.index < c.index) { lv++; r = o.index + 1 } else { lv--; if (lv === 0) bodyEnd = c.index; r = c.index + 1 }
       }
       const body = inner.slice(q + 1, bodyEnd)
-      const txt = unitsOf(body).filter(u => u.role !== 'button').map(u => u.text).join(' ').trim()
+      const parts = unitsOf(body).filter(u => u.role !== 'button').map(u => u.text).filter(Boolean)
       if (nm !== 'button') {
-        if (/[\u4e00-\u9fa5]/.test(txt)) groups.push(txt)
+        if (parts.length) groups.push(...parts)
         else if (!body.includes('<') && /\{[^}]*\}/.test(body)) groups.push('（动态文案）')
       }
       p = r
@@ -157,6 +168,7 @@ for (const file of files) {
     if (u.role !== 'button' && u.role !== 'attr' && IMPERATIVE.test(u.text)) hits.push('正文含操作指令')
     if (u.role === 'attr' && IMPERATIVE.test(u.text)) hits.push('提示含操作指令')
     if (MACHINE.test(u.text)) hits.push('机器视角文案')
+    if (u.role !== 'button' && MARKETING.test(u.text)) hits.push('营销腔文案')
     if (hits.length) findings.push({ file, line: u.line, rule: hits.join('/'), text: u.text })
   }
   for (const m of stripped.matchAll(MESSAGE_CALL)) {
@@ -165,13 +177,19 @@ for (const file of files) {
     const hits = []
     if (IMPERATIVE.test(text)) hits.push('报错含操作指令')
     if (MACHINE.test(text)) hits.push('机器视角文案')
+    if (MARKETING.test(text)) hits.push('营销腔文案')
     if (hits.length) findings.push({ file, line: stripped.slice(0, m.index).split('\n').length, rule: hits.join('/'), text })
   }
   for (const b of emptyBlocks(stripped)) {
     const meaningful = b.texts.filter(t => t.length > 1)
-    const ok = meaningful.length >= 2 && (meaningful[1] === '（动态文案）' || meaningful[1].length >= 8)
-    if (!ok) {
-      findings.push({ file, line: b.line, rule: '空状态缺少收益说明', text: meaningful.join(' | ') || '(空)' })
+    if (!meaningful.length) {
+      findings.push({ file, line: b.line, rule: '空状态没有说明状态', text: '(空)' })
+      continue
+    }
+    for (const t of meaningful) {
+      if (t === '（动态文案）') continue
+      if (MARKETING.test(t)) findings.push({ file, line: b.line, rule: '空状态写成营销文案', text: t })
+      else if (t.length > 16) findings.push({ file, line: b.line, rule: '空状态文案过长（≤16字）', text: t })
     }
   }
 }

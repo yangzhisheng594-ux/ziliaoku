@@ -24,6 +24,8 @@ android {
         targetSdk = 37
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "2").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "0.2.0")
+        // 只出 arm64：多带三份 sherpa/onnxruntime 的 .so 会白白多出十几 MB
+        ndk { abiFilters += listOf("arm64-v8a") }
     }
     buildTypes {
         getByName("debug") {
@@ -58,6 +60,10 @@ android {
     buildFeatures {
         buildConfig = true
     }
+    // 模型走 AssetManager 直接读原始字节，压缩过的 asset 拿不到缓冲区
+    androidResources {
+        noCompress += listOf("onnx")
+    }
 }
 
 kotlin {
@@ -71,6 +77,8 @@ rust {
 }
 
 dependencies {
+    // 本机离线语音识别（sherpa-onnx JNI + Kotlin API），模型在 src/main/assets/asr
+    implementation(files("libs/sherpa-onnx.aar"))
     implementation("androidx.webkit:webkit:1.14.0")
     implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("androidx.activity:activity-ktx:1.10.1")

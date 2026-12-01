@@ -29,6 +29,7 @@ class MainActivity : TauriActivity() {
   private var lastBack = 0L
   private var webViewRef: WebView? = null
   private var nativeAsr: NativeAsr? = null
+  private var localAsr: LocalAsr? = null
   private val incoming = mutableMapOf<String, PendingImport>()
   private val exports = mutableMapOf<String, File>()
   data class PendingImport(val file: File, val mime: String, val hash: String)
@@ -182,9 +183,17 @@ class MainActivity : TauriActivity() {
       }, 200)
     }
     webView.addJavascriptInterface(BuildBridge(), "BuildInfo")
-    val asr = NativeAsr(this) { webViewRef }
-    nativeAsr = asr
-    webView.addJavascriptInterface(asr.Bridge(), "NativeAsr")
+    // 自带离线模型优先：国产 ROM 没有系统语音服务时，系统 SpeechRecognizer 直接不可用，
+    // 以前这里只能显示「无系统语音服务」，录音等于废的。模型在包里就永远走本机引擎。
+    val local = LocalAsr(this) { webViewRef }
+    if (local.isAvailable()) {
+      localAsr = local
+      webView.addJavascriptInterface(local.Bridge(), "NativeAsr")
+    } else {
+      val asr = NativeAsr(this) { webViewRef }
+      nativeAsr = asr
+      webView.addJavascriptInterface(asr.Bridge(), "NativeAsr")
+    }
     // 系统栏高度交给前端做布局（CSS 变量 --safe-top），避免 WebView padding 与 fixed 元素互相打架
     val rootView = findViewById<android.view.View>(android.R.id.content)
     ViewCompat.setOnApplyWindowInsetsListener(rootView) { _, insets ->
@@ -216,11 +225,14 @@ class MainActivity : TauriActivity() {
   override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
     super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     nativeAsr?.onPermissionResult(requestCode, grantResults)
+    localAsr?.onPermissionResult(requestCode, grantResults)
   }
 
   override fun onDestroy() {
     nativeAsr?.release()
     nativeAsr = null
+    localAsr?.release()
+    localAsr = null
     webViewRef = null
     super.onDestroy()
   }
