@@ -386,3 +386,8 @@ body, button, input, textarea, select { font-family: var(--wr-font-ui); }
 
 /* ---------- 18. 安装包/界面版本自检行 ---------- */
 .personal-version.stale { color: #c0392b; font-weight: 600; }
+
+/* ---------- 19. 版本自检卡 ---------- */
+.selfcheck-ok { color: #2e7be9; font-size: 14px; margin: 4px 0 0; }
+.selfcheck-bad { color: #c0392b; font-size: 14px; font-weight: 600; margin: 4px 0 0; }
+.selfcheck-modal { max-width: 420px; }

@@ -120,6 +120,16 @@ class MainActivity : TauriActivity() {
     // 覆盖安装后最怕 WebView 还端着旧 index.html；内嵌资源直接禁用缓存，启动即是最新包内容
     webView.settings.cacheMode = WebSettings.LOAD_NO_CACHE
     webView.clearCache(true)
+    // 版本变了再补一次「清缓存 + 重载」，防止首次加载抢在设置生效之前读了旧资源
+    val installedVersion = packageManager.getPackageInfo(packageName, 0).versionName ?: ""
+    val prefs = getSharedPreferences("ziliaoku", MODE_PRIVATE)
+    if (prefs.getString("seenVersion", "") != installedVersion) {
+      prefs.edit().putString("seenVersion", installedVersion).apply()
+      webView.postDelayed({
+        webView.clearCache(true)
+        webView.reload()
+      }, 200)
+    }
     webView.addJavascriptInterface(BuildBridge(), "BuildInfo")
     val asr = NativeAsr(this) { webViewRef }
     nativeAsr = asr

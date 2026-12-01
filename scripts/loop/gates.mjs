@@ -423,6 +423,7 @@ export const gates = {
     const { root, config, outDir } = ctx
     const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
     const changelog = readFileSync(join(root, 'CHANGELOG.md'), 'utf8')
+    const mainActivity = readFileSync(join(root, 'src-tauri', 'gen', 'android', 'app', 'src', 'main', 'java', 'com', 'ziliaoku', 'app', 'MainActivity.kt'), 'utf8')
     const firstHeading = changelog.split(/\r?\n/).find(line => line.startsWith('## ')) || ''
     const previewPort = 4197
     const port = 9345
@@ -461,6 +462,9 @@ export const gates = {
         if (probe.active !== '书架') problems.push(`默认落地页是「${probe.active}」（应为书架）`)
         if (probe.top < 34) problems.push(`首页首个控件 top=${probe.top}，顶部安全区没留够（应 ≥34）`)
         if (probe.modalText && (!probe.modalText.includes(pkg.version) || probe.modalText.includes('0.6.0'))) problems.push(`更新日志弹窗版本不对：「${probe.modalText}」`)
+        // 覆盖安装后必须读到新前端：WebView 缓存开关 + 安装包自检桥，缺一个都可能在手机上继续跑旧界面
+        if (!mainActivity.includes('LOAD_NO_CACHE')) problems.push('MainActivity 没有禁用 WebView 缓存')
+        if (!mainActivity.includes('"BuildInfo"')) problems.push('MainActivity 没有注入 BuildInfo 自检桥')
         mkdirSync(outDir, { recursive: true })
         const file = join(outDir, 'spec-390.png')
         await cdp.screenshot(file)
