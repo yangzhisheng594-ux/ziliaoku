@@ -4,7 +4,7 @@
 
 | 交付物 | 位置 | 说明 |
 | --- | --- | --- |
-| 安卓 APK | `资料哭-0.7.2-android-debug.apk`（195,098,761 字节） | 含本轮全部 UI 改造，`com.ziliaoku.app.debug`，v0.7.2，arm64-v8a，debug 签名 |
+| 安卓 APK | `资料哭-0.7.3-android-debug.apk`（195,057,673 字节，约 186MB） | 含本轮全部 UI 改造，`com.ziliaoku.app.debug`，v0.7.3（versionCode 7003），arm64-v8a，debug 签名 |
 | 皮肤代码 | `src/theme.css`（新建）+ `src/WeReadSkin.css`（新建）+ `src/ShelfNavIcon.tsx`（重写） | 设计变量唯一真源；皮肤层最后加载，覆盖旧样式 |
 | 视觉门禁 | `scripts/loop/gates.mjs` 的 `visual` 门禁 | 把"像不像微信读书"变成可判定指标，接入 `npm run loop` |
 | 测试脚本修正 | `scripts/loop/ui-flow.mjs` | 修掉 3 处"测试自己错"的假失败（详见第四节） |
@@ -69,7 +69,7 @@ Loop 轮次 R22–R25 连续通过：typecheck / lint / web / visual / mobile-ui
 
 ## 七、怎么验收（30 秒）
 
-1. 装 `资料哭-0.7.2-android-debug.apk`（覆盖安装即可，数据保留）。
+1. 装 `资料哭-0.7.3-android-debug.apk`（覆盖安装即可，数据保留）。
 2. 首页看：搜索胶囊、书架/真题/社区文字 tab、三列 3:4 封面、无阴影无渐变。
 3. 点"我"：图标应全是细线灰图标，页面是"浅灰底 + 白带分组 + 1px 分隔"。
 4. 点"真题"：卡片变成带分隔线的列表；"暂无文件"是文字按钮。
@@ -78,3 +78,15 @@ Loop 轮次 R22–R25 连续通过：typecheck / lint / web / visual / mobile-ui
 ## 八、回滚
 
 皮肤全部集中在 `src/theme.css` 与 `src/WeReadSkin.css`；把 `App.tsx` 第 22 行、`main.tsx` 第 1 行的导入删掉，即回到改造前。`ShelfNavIcon.tsx` 单独回滚即可恢复旧图标。
+
+
+## 九、版本号（2026-12-01 补）
+
+上一版包仍叫 0.7.2，是因为只改了样式、我没动版本字段，构建脚本原样复用了 `tauri.properties` 里的 `versionName=0.7.2 / versionCode=7002`。这轮已补上：
+
+- `package.json`、`src-tauri/tauri.conf.json`、`Cargo.toml` 统一升到 `0.7.3`
+- `src-tauri/gen/android/app/tauri.properties`：`versionName=0.7.3`、`versionCode=7003`
+- 「我」页的版本号不再手写：`vite.config.ts` 用 `define` 从 `package.json` 注入 `__APP_VERSION__`，`ProfilePage` 只读这个常量，改版本只需改一处
+- `aapt2 dump badging` 复核：`versionCode='7003' versionName='0.7.3'`
+
+规则定下来：只改样式/文案 → 升 patch（0.7.4）；加功能 → 升 minor（0.8.0）；每次出包 `versionCode` 必须 +1，否则系统不允许降级覆盖。
