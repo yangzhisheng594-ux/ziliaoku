@@ -327,6 +327,12 @@ export function Recorder() {
     setRecording(true)
     setPaused(false)
     refreshMarks(v => v + 1)
+    // 系统语音引擎已经在用麦克风，再开 MediaRecorder 必然抢不到——「麦克风被占用」就是这么来的。
+    // 转写优先：有原生识别时不重复抢麦；只有没有识别服务时才退回纯音频录制。
+    if (!audioOnlyRef.current) {
+      setHint('系统语音引擎占用麦克风，本轮保存转写文稿')
+      return
+    }
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') { setHint('这台设备不支持音频采集，只能保留文稿'); return }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
@@ -341,7 +347,7 @@ export function Recorder() {
       recorder.start(1000)
       recorderRef.current = recorder
     } catch {
-      setHint('麦克风被占用，音频可能存不下来（转写照常）')
+      setHint('麦克风被其他应用占用，请关掉通话或录音应用后重试')
     }
   }
 
@@ -479,7 +485,10 @@ export function Recorder() {
     if (isAndroid) {
       stopNativeAsr()
       setNativeState('ready')
-      try { recorderRef.current?.stop() } catch { saveRecording(undefined) }
+      // 有音频轨时由 onstop 落库；纯转写模式没有 recorder，必须在这里直接保存文稿
+      const recorder = recorderRef.current
+      if (recorder) { try { recorder.stop() } catch { saveRecording(undefined) } }
+      else saveRecording(undefined)
       streamRef.current?.getTracks().forEach(track => track.stop())
       recorderRef.current = null
       streamRef.current = null
@@ -665,3 +674,5 @@ export function Recorder() {
     </div>
   </section>
 }
+
+

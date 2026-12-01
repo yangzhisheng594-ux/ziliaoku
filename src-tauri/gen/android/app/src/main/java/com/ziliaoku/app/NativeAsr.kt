@@ -31,6 +31,7 @@ class NativeAsr(private val activity: Activity, private val webViewProvider: () 
   companion object {
     const val PERMISSION_CODE = 4210
     private const val RESTART_DELAY_MS = 420L
+    private const val BUSY_RESTART_DELAY_MS = 1200L
   }
 
   private val main = Handler(Looper.getMainLooper())
@@ -55,8 +56,10 @@ class NativeAsr(private val activity: Activity, private val webViewProvider: () 
 
     override fun onError(error: Int) {
       emit("error", "code" to error, "message" to errorText(error))
+      // 引擎报音频/busy 错误时先彻底释放再续，否则会一直卡在占用状态
+      if (error == SpeechRecognizer.ERROR_AUDIO || error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) releaseRecognizer()
       // 静音超时/没听清属于正常停顿：连续录音时自动续上；权限/引擎类错误直接停。
-      if (continuous && recoverable(error)) scheduleRestart()
+      if (continuous && recoverable(error)) scheduleRestart(error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY)
     }
 
     override fun onResults(results: Bundle?) {
@@ -113,6 +116,8 @@ class NativeAsr(private val activity: Activity, private val webViewProvider: () 
         continuous = false
         cancelRestart()
         try { recognizer?.stopListening() } catch (_: Exception) { /* 未在监听 */ }
+        // 给引擎一点时间收尾再释放麦克风，避免下一次开始录音立刻报占用
+        main.postDelayed({ releaseRecognizer() }, 450)
       }
     }
 
@@ -122,17 +127,20 @@ class NativeAsr(private val activity: Activity, private val webViewProvider: () 
         cancelRestart()
         try { recognizer?.cancel() } catch (_: Exception) { /* 未在监听 */ }
         emit("state", "listening" to false)
+        main.postDelayed({ releaseRecognizer() }, 300)
       }
     }
+  }
+
+  private fun releaseRecognizer() {
+    try { recognizer?.destroy() } catch (_: Exception) { /* 已销毁 */ }
+    recognizer = null
   }
 
   fun release() {
     continuous = false
     cancelRestart()
-    main.post {
-      try { recognizer?.destroy() } catch (_: Exception) { /* 已销毁 */ }
-      recognizer = null
-    }
+    main.post { releaseRecognizer() }
   }
 
   private fun hasPermission(): Boolean =
@@ -140,9 +148,10 @@ class NativeAsr(private val activity: Activity, private val webViewProvider: () 
 
   private fun begin() {
     cancelRestart()
-    if (recognizer == null) {
-      recognizer = SpeechRecognizer.createSpeechRecognizer(activity).also { it.setRecognitionListener(listener) }
-    }
+    // 每次会话都重新建 recognizer：部分国产语音引擎在 stop/error 之后会卡在 busy，
+    // 复用旧实例就会一直报「麦克风被占用」/「语音服务忙」。
+    releaseRecognizer()
+    recognizer = SpeechRecognizer.createSpeechRecognizer(activity).also { it.setRecognitionListener(listener) }
     val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
       putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
       putExtra(RecognizerIntent.EXTRA_LANGUAGE, "zh-CN")
@@ -157,11 +166,12 @@ class NativeAsr(private val activity: Activity, private val webViewProvider: () 
     }
   }
 
-  private fun scheduleRestart() {
+  private fun scheduleRestart(busy: Boolean = false) {
     cancelRestart()
     restartToken += 1
     val token = restartToken
-    main.postDelayed({ if (continuous && token == restartToken) begin() }, RESTART_DELAY_MS)
+    val delay = if (busy) BUSY_RESTART_DELAY_MS else RESTART_DELAY_MS
+    main.postDelayed({ if (continuous && token == restartToken) begin() }, delay)
   }
 
   private fun cancelRestart() { restartToken += 1 }
