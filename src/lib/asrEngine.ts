@@ -94,7 +94,10 @@ export function resampleTo16k(input: Float32Array, sampleRate: number): Int16Arr
     const left = Math.floor(position)
     const right = Math.min(left + 1, input.length - 1)
     const fraction = position - left
-    out[i] = Math.round(filtered[left] * (1 - fraction) + filtered[right] * fraction)
+    const value = filtered[left] * (1 - fraction) + filtered[right] * fraction
+    // 以前这里直接 Math.round(-1..1 的浮点) → 只剩 0 / ±1，等于把音频变成了静音；
+    // 音频上下文给不出 16k 的设备走这条路时，引擎收到的全是空白
+    out[i] = value >= 1 ? 32767 : value <= -1 ? -32768 : Math.round(value * 32767)
   }
   return out
 }

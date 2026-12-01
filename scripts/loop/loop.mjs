@@ -20,11 +20,12 @@ const CONFIG = JSON.parse(readFileSync(join(HERE, 'config.json'), 'utf8'))
 const OUTPUT = join(ROOT, 'output', 'loop')
 const STATE_FILE = join(OUTPUT, 'state.json')
 
-const GATE_ORDER = ['env', 'typecheck', 'lint', 'web', 'visual', 'spec', 'formats', 'recorder', 'recorder-e2e', 'pdf-reader', 'patrol', 'mobile-ui', 'android', 'device']
+const GATE_ORDER = ['env', 'unit', 'typecheck', 'lint', 'web', 'visual', 'spec', 'formats', 'recorder', 'recorder-e2e', 'pdf-reader', 'patrol', 'mobile-ui', 'android', 'device']
 // 出包红线：任一条没绿，就不允许打安装包、不允许提交发布
-const REQUIRED_FOR_RELEASE = ['typecheck', 'web', 'spec', 'formats', 'recorder', 'recorder-e2e', 'pdf-reader', 'patrol', 'mobile-ui']
+const REQUIRED_FOR_RELEASE = ['unit', 'typecheck', 'web', 'spec', 'formats', 'recorder', 'recorder-e2e', 'pdf-reader', 'patrol', 'mobile-ui']
 const GATE_TITLES = {
   env: '环境工具链',
+  unit: '单元测试（vitest + Python 连接器）',
   typecheck: 'TypeScript 类型',
   lint: 'oxlint 静态检查',
   web: '前端产物构建',
@@ -50,6 +51,7 @@ const GATE_IMPL = {
   recorder: gateTable.recorder,
   'recorder-e2e': gateTable['recorder-e2e'],
   'pdf-reader': gateTable['pdf-reader'],
+  unit: gateTable.unit,
   patrol: gateTable.patrol,
   'mobile-ui': gateTable.mobileUi,
   android: gateTable.android,

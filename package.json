@@ -1,7 +1,7 @@
 {
   "name": "ziliaoku",
   "private": true,
-  "version": "0.8.2",
+  "version": "0.8.3",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "app": "npm run connector:build && tauri dev",
-    "connector:build": "node scripts/write-build-info.mjs && python -m PyInstaller --hidden-import build_info --onefile --noconsole --clean --name yuketang-connector-x86_64-pc-windows-msvc --distpath src-tauri/binaries --workpath src-tauri/target/pyinstaller --specpath src-tauri/target/pyinstaller src-tauri/connector/yuketang_connector.py",
+    "connector:build": "node scripts/write-build-info.mjs && node scripts/build-connector.mjs", "test:unit": "vitest run",
     "asr:models": "python scripts/download-models.py",
     "asr:build": "node scripts/write-build-info.mjs && .venv-asr\\Scripts\\python.exe -m PyInstaller --onefile --noconsole --clean --name asr-connector-x86_64-pc-windows-msvc --distpath src-tauri/binaries --workpath src-tauri/target/pyinstaller-asr --specpath src-tauri/target/pyinstaller-asr --add-data \"%CD%/src-tauri/resources/models;models\" --collect-data rapidocr_onnxruntime --hidden-import build_info --hidden-import rapidocr_onnxruntime.ch_ppocr_v3_det --hidden-import rapidocr_onnxruntime.ch_ppocr_v3_rec --hidden-import rapidocr_onnxruntime.ch_ppocr_v2_cls src-tauri/connector/asr_connector.py",
     "bundle": "npm run connector:build && npm run asr:build && tauri build --bundles nsis",
@@ -45,12 +45,7 @@
     "@vitejs/plugin-react": "^6.1.2",
     "oxlint": "^1.89.0",
     "typescript": "~7.0.2",
-    "vite": "^8.3.5"
+    "vite": "^8.3.5",
+    "vitest": "^5.1.2"
   }
 }
-
-
-
-
-
-

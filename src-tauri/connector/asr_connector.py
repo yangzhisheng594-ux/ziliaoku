@@ -287,6 +287,17 @@ def result_text(recognizer: Any, stream: Any) -> str:
     return (result.text if hasattr(result, "text") else str(result)).strip()
 
 
+def update_noise_floor(session: dict[str, Any], rms: float) -> float:
+    """噪声底 = 最近 ~15 秒里最安静的那一片（最小值统计）。
+
+    以前用「慢慢往上爬的滑动平均」，说话时它会爬到语音电平附近，
+    门限就永远够不着，能量判句首等于失效。
+    """
+    session["rms_hist"].append(rms)
+    session["noise"] = min(session["rms_hist"]) if session["rms_hist"] else INIT_NOISE_FLOOR
+    return float(session["noise"])
+
+
 def finish_segment(session: dict[str, Any], text: str) -> dict[str, Any]:
     """一句话定稿：记下它的起止时间（这条录音的时间轴，秒）和说话人。"""
     start = session["start"] if session["start"] is not None else session["seg_t"]
@@ -418,11 +429,8 @@ class Handler(BaseHTTPRequestHandler):
                 # 优先用能量上「出声」的那一片；能量看不出来（电平低/门限没触发）就用
                 # 「引擎第一次吐出字的那一片」往回退 0.9 秒，再不济就是这一句流的起点
                 rms = float(np.sqrt(np.mean((samples * 32768.0) ** 2))) if samples.size else 0.0
-                # 噪声底 = 最近 ~15 秒里最安静的那一片（最小值统计）。
-                # 以前用「慢慢往上爬的滑动平均」，说话时它会爬到语音电平附近，
-                # 门限就永远够不着，能量判句首等于失效。
-                session["rms_hist"].append(rms)
-                session["noise"] = min(session["rms_hist"]) if session["rms_hist"] else INIT_NOISE_FLOOR
+                rms = float(np.sqrt(np.mean((samples * 32768.0) ** 2))) if samples.size else 0.0
+                update_noise_floor(session, rms)
                 if session["start"] is None and rms > max(session["noise"] * 2.5, 120.0):
                     session["start"] = chunk_start
                 session["chunks"].append(samples)
