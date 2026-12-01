@@ -225,7 +225,7 @@ async function main() {
         console.log(`     收藏两次: ${await fav()}（应为 0）`)
         await click('.exam-card-actions button.button-secondary')
         let t = await text()
-        console.log(`     免费下载（空链接）: ${t.includes('网盘链接待运营补充') ? '提示 ✓' : '无提示'} 「${t.match(/这份资料[^。]*。/)?.[0] || ''}」`)
+        console.log(`     免费下载（空链接）: ${t.includes('演示用的站内资料') ? '提示 ✓' : '无提示'} 「${t.match(/这份资料[^。]*。/)?.[0] || ''}」`)
         await shot('exam-download')
         await click('.exam-head .button-primary')
         await click('.exam-form .button-primary')
@@ -378,19 +378,18 @@ async function main() {
         await shot('reader-open')
         const controls = await cdp.evaluate(`(() => [...document.querySelectorAll('.reader-shell button')].map(el => { const r = el.getBoundingClientRect(); return { t: (el.getAttribute('aria-label')||el.textContent||'').replace(/\\s+/g,' ').trim().slice(0,20), w: Math.round(r.width), h: Math.round(r.height), y: Math.round(r.y) } }).filter(x => x.w > 0) )()`)
         console.log(`     阅读器控件: ${JSON.stringify(controls)}`)
-        await clickText('写笔记')
-        await sleep(500)
-        let t = await text()
-        console.log(`     写笔记: ${t.includes('保存笔记') ? '打开笔记弹窗' : '无反应'} | 预填标题「${await cdp.evaluate(`(() => document.querySelector('.note-title-input')?.value || 'none')()`)}」`)
-        await shot('reader-note')
-        await cdp.evaluate(`(() => { const b = document.querySelector('.note-modal .icon-button[aria-label="关闭"]'); b && b.click(); return true })()`)
-        await sleep(400)
         await clickText('标记读完')
         await sleep(700)
-        t = await text()
-        console.log(`     标记读完: ${t.includes('读完') ? '有反馈' : '无变化'} | 提示「${t.match(/已?标记[^ ]*/)?.[0] || t.match(/读完[^ ]{0,6}/)?.[0] || '无'}」`)
+        let t = await text()
+        console.log(`     标记读完: ${t.includes('已读完') ? '有反馈' : '无变化'} | 按钮「${t.match(/已?读完/)?.[0] || '无'}」`)
         await shot('reader-finished')
-        report.push({ scenario: 'reader', text: t.slice(0, 200) })
+        await clickText('写笔记')
+        await sleep(500)
+        t = await text()
+        const noteName = await cdp.evaluate(`(() => document.querySelector('.note-title-input')?.value || 'none')()`)
+        console.log(`     写笔记: ${t.includes('保存笔记') ? '打开笔记弹窗' : '无反应'} | 预填标题「${noteName}」`)
+        await shot('reader-note')
+        report.push({ scenario: 'reader', text: t.slice(0, 200), noteName })
       },
 
       async shelf() {
@@ -398,7 +397,7 @@ async function main() {
         await boot({})
         await cdp.send('DOM.enable')
         await tab('资料')
-        await clickText('分类')
+        await click('.home-shortcuts button', 0)
         await sleep(600)
         await clickText('新建书架')
         let t = await text()
@@ -477,3 +476,7 @@ async function main() {
 }
 
 await main()
+
+
+
+

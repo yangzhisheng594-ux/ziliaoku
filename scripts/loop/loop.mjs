@@ -20,12 +20,13 @@ const CONFIG = JSON.parse(readFileSync(join(HERE, 'config.json'), 'utf8'))
 const OUTPUT = join(ROOT, 'output', 'loop')
 const STATE_FILE = join(OUTPUT, 'state.json')
 
-const GATE_ORDER = ['env', 'typecheck', 'lint', 'web', 'mobile-ui', 'android', 'device']
+const GATE_ORDER = ['env', 'typecheck', 'lint', 'web', 'visual', 'mobile-ui', 'android', 'device']
 const GATE_TITLES = {
   env: '环境工具链',
   typecheck: 'TypeScript 类型',
   lint: 'oxlint 静态检查',
   web: '前端产物构建',
+  visual: '视觉规范（微信读书风）',
   'mobile-ui': '安卓视口 UI',
   android: 'Android APK 构建',
   device: '真机安装启动',
@@ -35,6 +36,7 @@ const GATE_IMPL = {
   typecheck: gateTable.typecheck,
   lint: gateTable.lint,
   web: gateTable.web,
+  visual: gateTable.visual,
   'mobile-ui': gateTable.mobileUi,
   android: gateTable.android,
   device: gateTable.device,
@@ -247,3 +249,4 @@ function statusIcon(status) { return { pass: '✅', fail: '❌', skip: '⏭' }[s
 function oneLine(text) { return String(text || '').replace(/\s+/g, ' ').slice(0, 160) }
 
 main().catch(error => { console.error(`✗ ${error.message}`); process.exit(1) })
+

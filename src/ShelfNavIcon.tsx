@@ -1,8 +1,8 @@
 export function ShelfNavIcon({ kind }: { kind: 'book' | 'stack' | 'planet' | 'person' }) {
-  return <svg className={`shelf-nav-icon nav-${kind}`} width="28" height="28" viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    {kind === 'book' && <><rect className="nav-fill" x="5" y="3.5" width="22" height="25" rx="6" /><path className="nav-detail" d="M5 22h7q3 0 4 2 1-2 4-2h7" /></>}
-    {kind === 'stack' && <><path className="nav-fill" d="M27 5H9a4 4 0 0 0 0 8h18c-3-2-3-6 0-8Z" /><path className="nav-fill" d="M5 19h18a4 4 0 0 1 0 8H5c3-2 3-6 0-8Z" /></>}
+  return <svg className={`shelf-nav-icon nav-${kind}`} width="24" height="24" viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    {kind === 'book' && <><path className="nav-detail" d="M16 8.2c-2.8-1.9-5.7-2.4-8.6-2.4V24c2.9 0 5.8.5 8.6 2.4 2.8-1.9 5.7-2.4 8.6-2.4V5.8c-2.9 0-5.8.5-8.6 2.4Z" /><path d="M16 8.2v18" /></>}
+    {kind === 'stack' && <><path className="nav-detail" d="M16 5 28 11.4 16 17.8 4 11.4Z" /><path d="M4 16.6 16 23l12-6.4" /><path d="M4 21.6 16 28l12-6.4" /></>}
     {kind === 'planet' && <><circle className="nav-fill" cx="16" cy="16" r="10.5" /><ellipse className="nav-detail" cx="16" cy="16" rx="16" ry="5" transform="rotate(-35 16 16)" /></>}
-    {kind === 'person' && <path className="nav-fill" d="M16 3c-4 0-6 3-6 7 0 3 2 5 3 7 1 2-1 4-4 5-4 2-6 3-6 6h26c0-3-2-4-6-6-3-1-5-3-4-5 1-2 3-4 3-7 0-4-2-7-6-7Z" />}
+    {kind === 'person' && <><circle cx="16" cy="10.5" r="5.2" /><path d="M6.2 27c.4-5.2 4.4-8.2 9.8-8.2s9.4 3 9.8 8.2" /></>}
   </svg>
 }

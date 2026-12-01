@@ -343,6 +343,22 @@
       "title": "转写空态面板占屏过大，首屏只见空框",
       "area": "recorder",
       "roundClosed": 0
+    },
+    {
+      "status": "verified",
+      "severity": "P1",
+      "evidence": [
+        "390px: 网格 0 列（应为 3）、封面比例 0（应接近 0.75）"
+      ],
+      "notes": [
+        "R19 首次失败",
+        "R21 门禁通过自动关闭"
+      ],
+      "roundCreated": 19,
+      "id": "GATE-VISUAL",
+      "title": "视觉规范（微信读书风）未通过：390px: 网格 0 列（应为 3）、封面比例 0（应接近 0.75）",
+      "area": "gate:visual",
+      "roundClosed": 21
     }
   ]
 }

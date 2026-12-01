@@ -294,6 +294,124 @@ export const gates = {
     }
   },
 
+  /**
+   * 视觉门禁：把「像不像微信读书」变成可判定指标。
+   * 判据：无渐变、无投影（弹层除外）、无糖果色、封面 3:4、网格 3 列、页码字号不小于 10、
+   *       主按钮圆角 ≤ 12。带一张资料的场景跑 390 宽，另跑 1440 宽确认桌面端不破。
+   */
+  async visual(ctx) {
+    const { root, config, outDir } = ctx
+    const previewPort = 4196
+    const port = 9344
+    const previewChild = ctx.spawn('npx', ['vite', 'preview', '--host', '127.0.0.1', '--port', String(previewPort), '--strictPort'])
+    const check = `(() => {
+      const bad = { gradients: [], shadows: [], colors: [], fonts: [], radius: [] }
+      const allow = el => el.closest('.modal,.modal-backdrop,.toast,.context-menu,.import-progress-toast,.pdf-reader,.annotation-overlay')
+      const all = [...document.querySelectorAll('body *')]
+      for (const el of all) {
+        const r = el.getBoundingClientRect()
+        if (r.width < 2 || r.height < 2) continue
+        const cs = getComputedStyle(el)
+        if (cs.backgroundImage && cs.backgroundImage.includes('gradient') && !allow(el)) bad.gradients.push(el.className || el.tagName)
+        if (cs.boxShadow && cs.boxShadow !== 'none' && !allow(el)) bad.shadows.push(el.className || el.tagName)
+        for (const key of ['backgroundColor', 'borderTopColor']) {
+          const v = cs[key]
+          if (['rgb(245, 166, 35)', 'rgb(67, 205, 168)', 'rgb(243, 135, 137)', 'rgb(242, 121, 131)', 'rgb(47, 198, 198)', 'rgb(90, 156, 248)', 'rgb(62, 128, 86)', 'rgb(39, 139, 234)'].includes(v)) bad.colors.push((el.className || el.tagName) + ':' + v)
+        }
+        if (el.matches('.document-info b,.cover-title,.mobile-tabbar button,.document-info span') && parseFloat(cs.fontSize) < 10) bad.fonts.push((el.className || el.tagName) + ':' + cs.fontSize)
+        if (el.matches('.button,.button-primary,.button-secondary') && parseFloat(cs.borderTopLeftRadius) > 12) bad.radius.push((el.className || el.tagName) + ':' + cs.borderTopLeftRadius)
+      }
+      const grid = document.querySelector('.document-grid,.weread-book-grid')
+      const cols = grid ? getComputedStyle(grid).gridTemplateColumns.split(' ').filter(Boolean).length : 0
+      const cover = document.querySelector('.document-cover')
+      const coverRatio = cover ? +(cover.getBoundingClientRect().width / cover.getBoundingClientRect().height).toFixed(2) : 0
+      const tabs = [...document.querySelectorAll('.mobile-tabbar button')].map(b => Math.round(b.getBoundingClientRect().height))
+      return { ...bad, cols, coverRatio, tabHeights: tabs, smallTargets: [...document.querySelectorAll('.mobile-tabbar button,.import-menu-option,.document-tile')].filter(b => { const r = b.getBoundingClientRect(); return r.width > 0 && (r.width < 40 || r.height < 40) }).length }
+    })()`
+    try {
+      await waitHttp(`http://127.0.0.1:${previewPort}/`, 20000)
+      mkdirSync(outDir, { recursive: true })
+      const results = []
+      for (const plan of [{ label: '390', width: 390, height: 844, scale: 3, mobile: true, withData: true }, { label: '1440', width: 1440, height: 900, scale: 1, mobile: false, withData: false }]) {
+        const { child: chrome } = launchChrome({ chromePath: config.env.CHROME, port, url: `http://127.0.0.1:${previewPort}/?platform=android` })
+        try {
+          const page = await waitForPage(port)
+          const cdp = await connectCdp(page.webSocketDebuggerUrl)
+          try {
+            await cdp.send('Page.enable')
+            await cdp.send('Runtime.enable')
+            await cdp.send('DOM.enable')
+            await cdp.send('Page.setInterceptFileChooserDialog', { enabled: true })
+            await cdp.send('Emulation.setDeviceMetricsOverride', { width: plan.width, height: plan.height, deviceScaleFactor: plan.scale, mobile: plan.mobile })
+            const loaded = waitLoad(cdp, 10000)
+            await cdp.send('Page.navigate', { url: `http://127.0.0.1:${previewPort}/?platform=android` })
+            await loaded
+            await sleep(2200)
+            await cdp.evaluate(DISMISS_SCRIPT)
+            await sleep(400)
+            let imported = false
+            if (plan.withData) {
+              const mouseClick = async (selector, needle) => {
+                const pos = await cdp.evaluate(`(() => {
+                  const list = [...document.querySelectorAll(${JSON.stringify(selector)})]
+                  const el = ${needle ? `list.find(x => (x.textContent || '').includes(${JSON.stringify(needle)}))` : 'list[0]'}
+                  if (!el) return null
+                  el.scrollIntoView({ block: 'center' })
+                  const r = el.getBoundingClientRect()
+                  return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+                })()`)
+                if (!pos) return false
+                await sleep(250)
+                await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pos.x, y: pos.y })
+                await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pos.x, y: pos.y, button: 'left', clickCount: 1 })
+                await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pos.x, y: pos.y, button: 'left', clickCount: 1 })
+                await sleep(500)
+                return true
+              }
+              await cdp.evaluate(`(() => { const b = [...document.querySelectorAll('.mobile-tabbar button')].find(x => (x.textContent || '').trim() === '资料'); if (b) b.click(); return Boolean(b) })()`)
+              await sleep(700)
+              await mouseClick('button', '添加资料')
+              const chooser = cdp.once('Page.fileChooserOpened', 6000)
+              await mouseClick('.import-menu-option')
+              const ev = await chooser.catch(() => null)
+              if (ev) {
+                await cdp.send('DOM.setFileInputFiles', { files: [join(root, 'output/audit/page-home.png')], backendNodeId: ev.backendNodeId })
+                await sleep(2600)
+                await cdp.evaluate(`(() => { const b = [...document.querySelectorAll('.mobile-tabbar button')].find(x => (x.textContent || '').trim() === '资料'); if (b) b.click(); return Boolean(b) })()`)
+                await sleep(900)
+                imported = true
+              }
+            }
+            const probe = await cdp.evaluate(check)
+            const file = join(outDir, `visual-${plan.label}.png`)
+            await cdp.screenshot(file)
+            results.push({ label: plan.label, imported, ...probe, screenshot: relative(root, file) })
+          } finally { cdp.close() }
+        } finally { killTree(chrome) }
+        await sleep(300)
+      }
+      const failing = results.filter(item =>
+        item.gradients.length || item.shadows.length || item.colors.length || item.fonts.length || item.radius.length ||
+        (item.label === '390' && (item.cols !== 3 || Math.abs(item.coverRatio - 0.75) > 0.06)))
+      return {
+        status: failing.length ? 'fail' : 'pass',
+        detail: failing.length
+          ? failing.map(item => `${item.label}px: ${[
+            item.gradients.length && `渐变 ${item.gradients.length} 处（${item.gradients.slice(0, 3).join('/')}）`,
+            item.shadows.length && `投影 ${item.shadows.length} 处（${item.shadows.slice(0, 3).join('/')}）`,
+            item.colors.length && `禁用色 ${item.colors.slice(0, 3).join('/')}`,
+            item.fonts.length && `字号过小 ${item.fonts.slice(0, 3).join('/')}`,
+            item.radius.length && `胶囊按钮 ${item.radius.slice(0, 3).join('/')}`,
+            item.label === '390' && item.cols !== 3 && `网格 ${item.cols} 列（应为 3）`,
+            item.label === '390' && Math.abs(item.coverRatio - 0.75) > 0.06 && `封面比例 ${item.coverRatio}（应接近 0.75）`,
+          ].filter(Boolean).join('、')}`).join('；')
+          : `390：无渐变/投影/禁用色，封面 ${results[0].coverRatio}，${results[0].cols} 列；1440：干净`,
+        metrics: { viewports: results },
+        artifacts: results.map(item => item.screenshot),
+      }
+    } finally { killTree(previewChild) }
+  },
+
   /** 真机门禁：没插手机就 skip，插了才装、启、截屏、抓崩溃 */
   async device(ctx) {
     const { root, config, outDir } = ctx
@@ -491,3 +609,4 @@ async function waitHttp(url, timeout) {
 async function waitLoad(cdp, timeout) {
   try { await cdp.once('Page.loadEventFired', timeout) } catch { await sleep(1500) }
 }
+

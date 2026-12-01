@@ -1,0 +1,45 @@
+/* ============================================================
+   theme.css — 设计变量（唯一真源，2026-12-01）
+   原则来自微信读书实拍：纯白底、单一强调蓝、hairline 分隔、
+   大留白、无渐变无投影。所有页面只允许引用这里的变量，
+   不要再写死 #278bea / #3e8056 这类散落色值。
+   ============================================================ */
+
+:root {
+  /* 色 */
+  --wr-accent: #2e7be9;
+  --wr-accent-press: #2368cc;
+  --wr-accent-weak: #eaf2fd;
+  --wr-text: #121212;
+  --wr-text-2: #5c5c5c;
+  --wr-text-3: #9a9a9a;
+  --wr-line: #ececec;
+  --wr-line-strong: #dcdcdc;
+  --wr-page: #ffffff;
+  --wr-surface: #f7f7f8;
+  --wr-paper: #fbfaf7;
+  --wr-danger: #c93939;
+
+  /* 形 */
+  --wr-radius-s: 4px;
+  --wr-radius-m: 8px;
+  --wr-radius-l: 12px;
+  --wr-shadow: none;
+
+  /* 字 */
+  --wr-font-ui: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Microsoft YaHei', 'Noto Sans SC', sans-serif;
+  --wr-font-reading: 'Noto Serif SC', 'Songti SC', 'SimSun', 'Songti TC', serif;
+  --wr-fs-cap: 11px;
+  --wr-fs-small: 12px;
+  --wr-fs-body: 14px;
+  --wr-fs-title: 17px;
+  --wr-fs-page: 22px;
+
+  /* 触控 */
+  --wr-tap: 44px;
+
+  /* 兼容旧变量名：旧 CSS 里的 --accent / --line / --muted 一并指到这里 */
+  --accent: var(--wr-accent);
+  --line: var(--wr-line);
+  --muted: var(--wr-text-3);
+}

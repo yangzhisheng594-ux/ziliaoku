@@ -1,0 +1,367 @@
+/* ============================================================
+   WeReadSkin.css — 微信读书风皮肤 v3（2026-12-01）
+   最后加载，统一收口：白底 / 单一蓝 / hairline / 无投影 / 3 列 3:4 封面。
+   只改观感，不动交互与布局语义；所有值来自 theme.css。
+   ============================================================ */
+
+/* ---------- 0. 全局收口：去渐变、去投影、统字 ---------- */
+.app-shell, .main-area, .page-content, body { background: var(--wr-page); }
+.page-heading h1, .shelf-home-heading h1, .reference-library-heading h1,
+.recorder-head h1, .exam-head h1, .quiz-head h1, .community-heading h1 {
+  color: var(--wr-text);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.eyebrow, .section-eyebrow, .reference-library-heading .eyebrow { color: var(--wr-text-3); font-weight: 500; letter-spacing: 0.02em; }
+body, button, input, textarea, select { font-family: var(--wr-font-ui); }
+
+/* 按钮只保留两种形态：蓝底白字 / 灰底黑字；一律 6px 圆角，不用胶囊 */
+.button { border-radius: var(--wr-radius-m); border-color: var(--wr-line); font-weight: 500; letter-spacing: 0; }
+.button-primary { background: var(--wr-accent); border-color: var(--wr-accent); color: #fff; }
+.button-primary:hover { background: var(--wr-accent-press); border-color: var(--wr-accent-press); }
+.button-secondary { background: var(--wr-surface); border-color: var(--wr-surface); color: var(--wr-text); }
+.button-secondary:hover { background: #f0f0f1; border-color: #f0f0f1; }
+.button-danger { background: #fff; border-color: #f0cccc; color: var(--wr-danger); }
+
+/* 卡片：白底 + 1px hairline，无阴影 */
+.recorder-panel, .exam-card, .quiz-question, .quiz-set-card, .exam-form,
+.exam-announce article, .exam-feedback, .recorder-item, .import-options,
+.weread-me .me-group, .personal-time, .personal-grid button {
+  background: var(--wr-page);
+  border: 1px solid var(--wr-line);
+  border-radius: var(--wr-radius-l);
+  box-shadow: none;
+}
+
+/* 弹层允许阴影，但只用一层淡淡的环境影；圆角收敛到 12 */
+.modal { border-radius: var(--wr-radius-l); box-shadow: 0 12px 40px rgba(0, 0, 0, .12); }
+.context-menu { border-radius: var(--wr-radius-l); box-shadow: 0 8px 24px rgba(0, 0, 0, .1); }
+.toast { background: rgba(18, 18, 18, .88); border-radius: var(--wr-radius-m); box-shadow: none; }
+
+/* ---------- 1. 首页「书架」：搜索胶囊 + 标题 + 文字 tab + 3 列 3:4 ---------- */
+.mobile-home-search {
+  height: 36px;
+  border-radius: 18px;
+  background: var(--wr-surface);
+  padding: 0 12px;
+  gap: 8px;
+  color: var(--wr-text-3);
+}
+.mobile-home-search input { font-size: var(--wr-fs-small); color: var(--wr-text); }
+.mobile-home-search input::placeholder { font-size: var(--wr-fs-small); color: var(--wr-text-3); }
+.mobile-home-search > span, .mobile-home-search > button { display: none; }  /* 竖线与“搜索”文字都是噪点，搜索即时生效 */
+.mobile-home-search .home-search-add {
+  flex: 0 0 var(--wr-tap); width: var(--wr-tap); height: var(--wr-tap);
+  margin: 0 -12px 0 4px; display: grid; place-items: center;
+  border: 0; background: transparent; color: var(--wr-text);
+}
+
+.shelf-home-heading { display: none !important; align-items: center; justify-content: space-between; padding: 18px 0 2px !important; }
+.shelf-home-heading h1 { font-size: var(--wr-fs-page); line-height: 1.2; margin: 0; }
+.shelf-home-heading p { font-size: var(--wr-fs-cap); color: var(--wr-text-3); margin: 5px 0 0; display: block; }
+.shelf-home-heading .eyebrow { display: none; }
+.shelf-home-heading > .shelf-add { display: none; }  /* ＋ 已并进搜索行 */
+
+/* 「书架 / 真题 / 社区」文字 tab：像微信读书的“书架 / 书单” */
+.home-shortcuts { display: flex !important; justify-content: flex-start; gap: 22px; margin: 2px 0 0; }
+.page-home .home-shortcuts button {
+  flex: 0 0 auto; height: 34px; min-width: 0;
+  background: transparent; border: 0; border-radius: 0;
+  padding: 0; font-size: 15px; font-weight: 400; color: var(--wr-text-2);
+  justify-content: flex-start; gap: 0; flex: 0 0 auto !important;
+}
+.home-shortcuts button svg { display: none; }
+.home-shortcuts button:first-child { color: var(--wr-text); font-weight: 600; }
+
+.book-sort-tabs { display: flex !important; padding: 14px 0 10px; gap: 26px; justify-content: flex-start; border-bottom: 1px solid var(--wr-line); margin-bottom: 18px; }
+.book-sort-tabs button { font-size: 13px; color: var(--wr-text-2); padding: 0; min-height: 28px; }
+.book-sort-tabs button.active { color: var(--wr-accent); font-weight: 600; }
+
+/* 封面网格：3 列，3:4 纸面，无阴影，两行书名 */
+.weread-book-grid, .document-grid:not(.mode-list), .mode-cover {
+  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  gap: 20px 14px !important;
+}
+.document-cover, .mode-cover .document-cover {
+  aspect-ratio: 3 / 4 !important;
+  border-radius: 2px !important;
+  border: 1px solid var(--wr-line);
+  background: var(--wr-surface);
+  box-shadow: none !important;
+  padding: 12px !important;
+}
+.document-cover:not(.has-real-cover) { background: var(--wr-paper); }
+.cover-topline { font-size: 8px; opacity: .55; }
+.cover-title { font-family: var(--wr-font-reading); font-weight: 500; font-size: 14px !important; line-height: 1.5; padding-top: 34% !important; color: var(--wr-text); }
+.cover-footer { font-size: 8px; opacity: .55; }
+.document-info { padding-top: 8px !important; gap: 3px !important; }
+.document-info b { font-size: 12px !important; line-height: 1.4; font-weight: 500; color: var(--wr-text); }
+.document-info span { font-size: 10px; color: var(--wr-text-3); }
+.book-add-tile, .reference-add-book { aspect-ratio: 3 / 4; border: 1px dashed var(--wr-line-strong) !important; border-radius: 2px; background: #fff; color: var(--wr-text-3); }
+.book-add-tile:hover, .reference-add-book:hover { background: var(--wr-accent-weak); color: var(--wr-accent); border-color: var(--wr-accent) !important; }
+
+/* 空态：不要糖果色图标、不要蓝色胶囊 */
+.weread-empty { min-height: 240px !important; gap: 10px; color: var(--wr-text-3); }
+.weread-empty svg { width: 26px; height: 26px; opacity: .8; }
+.weread-empty b { font-size: 15px !important; font-weight: 500; color: var(--wr-text); }
+.weread-empty span { font-size: 12px !important; color: var(--wr-text-3); max-width: 260px; line-height: 1.7; }
+.weread-empty button { background: transparent !important; color: var(--wr-accent) !important; padding: 8px 10px !important; border-radius: var(--wr-radius-m) !important; font-size: 13px; margin-top: 4px; }
+
+.empty-state { min-height: 220px; color: var(--wr-text-3); }
+.empty-icon { background: transparent !important; color: var(--wr-text-3) !important; width: 34px; height: 34px; margin-bottom: 10px; }
+.empty-state b { font-size: 15px; font-weight: 500; color: var(--wr-text); }
+.empty-state p { font-size: 12px; color: var(--wr-text-3); margin: 6px 0 14px; }
+
+/* ---------- 2. 资料库（库页） ---------- */
+.page-documents .page-heading, .page-documents .collection-toolbar,
+.page-documents .reference-library-tools, .page-documents .collection-toolbar { background: transparent; }
+.reference-library-heading { display: flex; align-items: flex-end; justify-content: space-between; padding: 4px 0 14px; }
+.reference-library-heading .eyebrow { display: none; }
+.reference-library-heading h1 { font-size: var(--wr-fs-page); margin: 0; }
+.reference-library-count { font-size: var(--wr-fs-cap); color: var(--wr-text-3); }
+.reference-category-tabs { display: flex; gap: 24px; border-bottom: 1px solid var(--wr-line); padding: 0 0 0; overflow-x: auto; }
+.reference-category-tabs button { background: none; border: 0; border-radius: 0; padding: 8px 0 10px; font-size: 13px; color: var(--wr-text-2); position: relative; white-space: nowrap; }
+.reference-category-tabs button.active { color: var(--wr-accent); font-weight: 600; }
+.reference-category-tabs button.active::after { content: ''; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--wr-accent); border-radius: 2px; }
+.reference-library-tools { display: flex; justify-content: space-between; align-items: center; padding: 10px 0 0; font-size: var(--wr-fs-cap); color: var(--wr-text-3); }
+.view-switch { background: transparent; border: 0; border-radius: 0; gap: 2px; }
+.view-switch button { width: 40px; height: 40px; border-radius: var(--wr-radius-m); color: var(--wr-text-2); }
+.view-switch button.active { background: var(--wr-surface); color: var(--wr-accent); }
+
+/* ---------- 3. 课堂录音：白底 + hairline 分区 ---------- */
+.recorder-page { background: var(--wr-page); }
+.recorder-head h1, .exam-head h1, .quiz-head h1 { font-size: var(--wr-fs-page); }
+.recorder-head p, .exam-head p, .quiz-head p { font-size: var(--wr-fs-small); color: var(--wr-text-3); line-height: 1.6; }
+.recorder-privacy, .quiz-privacy, .exam-privacy { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border: 1px solid var(--wr-line); border-radius: var(--wr-radius-s); background: #fff; font-size: 11px; color: var(--wr-text-2); }
+.recorder-panel { padding: 16px; }
+.recorder-panel.is-recording { border-color: var(--wr-accent); }
+.recorder-status b { font-size: 15px; font-weight: 600; }
+.recorder-status strong { font-size: 22px; font-variant-numeric: tabular-nums; font-weight: 600; letter-spacing: .02em; }
+.recorder-main { height: 48px; border-radius: var(--wr-radius-m); background: var(--wr-accent); color: #fff; font-size: 16px; font-weight: 500; box-shadow: none; }
+.recorder-main:hover { background: var(--wr-accent-press); }
+.recorder-wave i { background: var(--wr-line-strong); }
+.recorder-panel.is-recording .recorder-wave i { background: var(--wr-accent); }
+.recorder-subhead b, .recorder-subhead small { color: var(--wr-text-3); font-size: 11px; }
+.recorder-item { border-radius: var(--wr-radius-m); padding: 12px 14px; }
+.recorder-item.active { border-color: var(--wr-accent); }
+
+/* ---------- 4. 真题社区 / 刷题：列表化，不再卡片堆叠 ---------- */
+.exam-tabs { border-bottom: 1px solid var(--wr-line); gap: 26px; }
+.exam-tabs button { font-size: 14px; color: var(--wr-text-2); padding: 6px 0 10px; }
+.exam-tabs button.active { color: var(--wr-text); font-weight: 600; }
+.exam-tabs button.active::after { background: var(--wr-accent); height: 2px; border-radius: 2px; }
+.exam-toolbar .search-box { height: 36px; border-radius: 18px; background: var(--wr-surface); border: 0; }
+.exam-list { gap: 0; }
+.exam-card { border: 0; border-bottom: 1px solid var(--wr-line); border-radius: 0; padding: 14px 0; }
+.exam-card-main b { font-size: 14px; font-weight: 600; color: var(--wr-text); }
+.exam-card-main small, .exam-card-main span { font-size: 11px; color: var(--wr-text-3); }
+.exam-card-icon { width: 38px; height: 46px; background: var(--wr-surface); color: var(--wr-text-2); border-radius: var(--wr-radius-s); }
+.exam-card-actions { border-top: 1px solid var(--wr-line); margin-top: 10px; padding-top: 8px; }
+.exam-card-actions > button:not(.button) { font-size: 12px; color: var(--wr-text-2); min-height: 40px; }
+.exam-card-actions > .button { height: 36px; border-radius: var(--wr-radius-m); font-size: 12px; }
+.quiz-set-card { border: 0; border-bottom: 1px solid var(--wr-line); border-radius: 0; padding: 14px 0; }
+.quiz-set-card b { font-size: 14px; font-weight: 600; }
+.quiz-set-card small { font-size: 11px; color: var(--wr-text-3); }
+.quiz-set-icon { border-radius: var(--wr-radius-s); background: var(--wr-surface); color: var(--wr-text-2); }
+.quiz-question { border-radius: var(--wr-radius-m); padding: 14px; }
+.quiz-question.is-right { border-color: #c8e6d3; background: #f4faf6; }
+.quiz-question.is-wrong { border-color: #f3d2d2; background: #fdf6f6; }
+
+/* ---------- 5. 「我」：线性图标 + 分组列表 ---------- */
+.weread-me header.me-header { padding: 10px 0 20px; gap: 14px; }
+.weread-me header.me-header img { width: 56px; height: 56px; border: 1px solid var(--wr-line); }
+.weread-me .me-name-row h1 { font-size: 20px; font-weight: 600; }
+.weread-me .me-badge { border-color: var(--wr-line); color: var(--wr-text-3); font-size: 11px; padding: 1px 8px; }
+.weread-me .me-group { margin-bottom: 14px; overflow: hidden; }
+.weread-me .me-duo > button, .weread-me .me-list > button { padding: 16px 14px; gap: 12px; }
+.weread-me .me-duo b, .weread-me .me-list b { font-size: 15px; font-weight: 600; }
+.weread-me .me-duo small, .weread-me .me-list small { font-size: 11px; color: var(--wr-text-3); }
+.weread-me .me-list > button > svg { color: var(--wr-text-3); }
+/* 去掉六种糖果色圆底，只留线性图标 */
+.weread-me .personal-symbol { width: 24px; height: 24px; flex: 0 0 24px; border-radius: 0; background: transparent !important; color: var(--wr-text-2) !important; }
+.weread-me .personal-symbol svg { width: 21px; height: 21px; stroke-width: 1.7; }
+.weread-me .me-review { padding: 16px 14px; }
+.weread-me .me-review-head { font-size: 15px; font-weight: 600; }
+.weread-me .me-review-head small { color: var(--wr-accent); font-size: 12px; }
+.weread-me .me-review-track { height: 3px; background: var(--wr-line); margin: 12px 0 8px; }
+.weread-me .me-review-track i { background: var(--wr-accent); }
+.weread-me .me-review-note { font-size: 11px; color: var(--wr-text-3); }
+.personal-version { color: var(--wr-text-3); font-size: 11px; padding: 22px 0 8px; }
+
+/* ---------- 6. 阅读器：纸面 + 宋体正文 ---------- */
+.reader-shell { background: var(--wr-paper); }
+.reader-topbar { height: 52px; flex-basis: 52px; background: #fff; border-bottom: 1px solid var(--wr-line); padding: 0 10px; }
+.reader-title b { font-size: 12px; font-weight: 600; }
+.reader-title small { font-size: 10px; color: var(--wr-text-3); }
+.reader-content { padding: 8px; background: var(--wr-paper); }
+.reader-content pre { width: 100%; background: transparent; box-shadow: none; font-family: var(--wr-font-reading); font-size: 17px; line-height: 1.95; color: #1f1f1f; padding: 26px 22px 40px; letter-spacing: .01em; }
+.reader-content img { background: #fff; }
+.reader-rail { background: transparent; border-right: 1px solid var(--wr-line); }
+.reader-rail button.active { background: transparent; color: var(--wr-accent); }
+
+/* ---------- 7. 底部导航 ---------- */
+.mobile-tabbar { height: calc(56px + env(safe-area-inset-bottom)); padding: 4px 4px env(safe-area-inset-bottom); background: #fff; border-top: 1px solid var(--wr-line); }
+.mobile-tabbar button { min-width: 52px; gap: 2px; font-size: 10px; color: var(--wr-text-2); }
+.mobile-tabbar button svg { width: 24px; height: 24px; stroke-width: 1.7; }
+.mobile-tabbar button.active { color: var(--wr-accent); font-weight: 500; }
+.shelf-nav-icon .nav-fill { fill: none !important; stroke: currentColor !important; }
+.shelf-nav-icon .nav-detail { stroke: currentColor !important; fill: none !important; }
+.mobile-tabbar button.active svg, .mobile-tabbar button.active .nav-fill { fill: none !important; }
+
+/* ---------- 8. 顶部栏（非书架页） ---------- */
+.topbar { height: 52px; background: #fff; border-bottom: 1px solid var(--wr-line); padding: 0 14px; }
+.breadcrumbs { font-size: 11px; color: var(--wr-text-3); gap: 4px; }
+.breadcrumbs b { color: var(--wr-text); font-weight: 600; }
+.search-box { height: 36px; border-radius: 18px; background: var(--wr-surface); border: 0; }
+.search-box input { font-size: 12px; }
+.top-import { height: 36px; border-radius: var(--wr-radius-m); font-size: 12px; padding: 0 12px; }
+.icon-button { width: 40px; height: 40px; color: var(--wr-text-2); }
+
+/* ---------- 9. 桌面端：同一套规则，放大尺度 ---------- */
+@media (min-width: 761px) {
+  .page-content { padding: 34px 40px 56px; }
+  .sidebar { background: #fff; border-right: 1px solid var(--wr-line); width: 228px; flex-basis: 228px; padding: 22px 14px 16px; }
+  .brand-row { font-size: 18px; gap: 10px; }
+  .brand-icon { width: 32px; height: 32px; border: 1px solid var(--wr-line); border-radius: var(--wr-radius-s); }
+  .workspace-switch { background: var(--wr-surface); border: 0; border-radius: var(--wr-radius-m); height: 54px; }
+  .workspace-avatar { background: #fff; color: var(--wr-text); border: 1px solid var(--wr-line); }
+  .nav-item { min-height: 42px; font-size: 13px; color: var(--wr-text-2); border-radius: var(--wr-radius-m); }
+  .nav-item.active { background: var(--wr-accent-weak); color: var(--wr-accent); font-weight: 600; }
+  .nav-item.active svg { color: var(--wr-accent); }
+  .nav-caption { color: var(--wr-text-3); font-size: 10px; }
+  .page-heading h1 { font-size: 26px; }
+  .weread-book-grid, .document-grid:not(.mode-list), .mode-cover { grid-template-columns: repeat(5, minmax(0, 1fr)) !important; gap: 28px 22px !important; }
+  .document-cover { aspect-ratio: 3 / 4 !important; }
+  .home-shortcuts { margin-top: 4px; }
+  .page-home .home-shortcuts button { font-size: 16px; }
+  .shelf-home-heading h1 { font-size: 26px; }
+  .weread-me { max-width: 720px; }
+  .recorder-panel, .exam-card, .quiz-question, .quiz-set-card { }
+  .exam-card { padding: 18px 16px; }
+  .reader-content pre { font-size: 18px; padding: 40px 56px; }
+}
+
+
+
+/* ---------- 10. 移动端细调（v3.1）：去掉重复搜索、收紧呼吸 ---------- */
+@media (max-width: 760px) {
+  .topbar { height: 44px; padding: 0 10px; background: #fff; }
+  .topbar .search-box, .topbar .breadcrumbs { display: none; }
+  .topbar .top-import { height: 32px; border-radius: 6px; font-size: 11px; padding: 0 10px; }
+  .topbar-actions { flex: 1; justify-content: flex-end; }
+  .page-content { padding: 14px 18px calc(88px + env(safe-area-inset-bottom)); }
+
+  /* 首页节奏：tab 更醒目、空态更紧凑 */
+  .page-home .home-shortcuts { margin: 14px 0 0; gap: 26px; }
+  .page-home .home-shortcuts button { font-size: 17px; height: 32px; }
+  .page-home .book-sort-tabs { padding: 12px 0 10px; margin-bottom: 0; }
+  .weread-empty { min-height: 200px !important; padding-top: 36px; }
+  .weread-empty button svg { width: 14px; height: 14px; }
+  .mobile-home-search { margin-bottom: 0 !important; }
+
+  /* 库页 */
+  .reference-library-heading { padding: 2px 0 12px; }
+  .page-documents .reference-library-tools { display: none; }
+  .page-documents .empty-state { min-height: 300px; }
+
+  /* 录音页：头部不重复，卡片贴紧，转写空态不占屏 */
+  .page-record .topbar { display: none; }
+  .recorder-page .recorder-head { padding-top: 0; }
+  .recorder-panel { margin-bottom: 10px; padding: 14px; border-radius: 10px; }
+  .recorder-panel + .recorder-panel { margin-top: 0; }
+  .transcript-list, .recorder-transcript { border: 0 !important; background: transparent !important; }
+  .transcript-list.is-empty { min-height: 0 !important; padding: 18px 8px !important; }
+  .recorder-detail { margin-top: 8px; }
+
+  /* 真题 / 刷题 */
+  .exam-head .button, .quiz-head .button { height: 36px; font-size: 13px; padding: 0 14px; }
+  .exam-toolbar { margin-top: 10px; }
+  .exam-card { padding: 12px 0; }
+  .quiz-set-card { padding: 12px 0; }
+
+  /* 我：白带分组，不用圆角卡片 */
+  .weread-me .me-group { border-radius: 0; border: 0; border-top: 1px solid var(--wr-line); border-bottom: 1px solid var(--wr-line); margin-bottom: 10px; }
+  .weread-me .me-group + .weread-me .me-group { border-top: 0; }
+  .weread-me header.me-header img { width: 48px; height: 48px; }
+  .weread-me header.me-header { padding: 4px 0 18px; }
+  .weread-me .me-duo > button, .weread-me .me-list > button { padding: 15px 2px; }
+  .personal-version { padding: 16px 0 4px; }
+}
+
+/* ---------- 11. v3.2 收尾 ---------- */
+.recorder-page .community-empty { padding: 18px 10px; font-size: 12px; color: var(--wr-text-3); }
+.transcript-panel { background: transparent !important; border: 0 !important; box-shadow: none !important; padding: 0 !important; }
+.mobile-tabbar button { font-size: 11px; }
+/* 我页：整页浅灰，白带分组；避免底部出现半截白条 */
+.page-settings, .page-settings .main-area, .page-settings .page-content, .weread-me { background: var(--wr-surface); }
+.page-settings .page-content { padding-bottom: calc(80px + env(safe-area-inset-bottom)); }
+.weread-me .me-duo > button, .weread-me .me-list > button { padding-left: 16px; padding-right: 16px; }
+.weread-me .me-review { padding-left: 16px; padding-right: 16px; }
+.weread-me .me-duo > button + button { border-left: 1px solid var(--wr-line); }
+
+/* ---------- 12. v3.3 细节：真实封面满铺、加号瓦片更轻 ---------- */
+.document-cover.has-real-cover { padding: 0 !important; background: #fff !important; border-color: var(--wr-line) !important; }
+.document-cover.has-real-cover .real-document-cover { width: 100%; height: 100%; object-fit: cover; }
+.book-add-tile, .reference-add-book { border: 1px solid var(--wr-line) !important; background: #fff !important; }
+.book-add-tile svg, .reference-add-book svg { opacity: .55; }
+.reference-add-book span { font-size: 11px; color: var(--wr-text-3); }
+
+@media (max-width: 760px) {
+  .reader-note { width: 44px; padding: 0; font-size: 0; justify-content: center; }
+  .reader-note svg { width: 18px; height: 18px; }
+}
+
+/* ---------- 13. v3.4 ---------- */
+/* 移动端：未收藏时不显示封面上的星标圆钮（长按菜单里有收藏） */
+@media (max-width: 760px) {
+  .document-star { opacity: 0 !important; }
+  .document-star.is-starred { opacity: .9 !important; }
+  .page-home .weread-book-grid .document-tile-wrap { min-height: 0; }
+  .page-record .page-content { padding-top: 18px; }
+  .exam-tabs { gap: 22px; }
+}
+/* 桌面端：录音页收窄到阅读舒适宽度，避免一张空卡横满全屏 */
+@media (min-width: 761px) {
+  .recorder-page { max-width: 760px; }
+  .exam-page, .quiz-page { max-width: 980px; }
+  .recorder-panel { padding: 22px; border-radius: 10px; }
+  .recorder-main { height: 48px; min-width: 200px; border-radius: 8px; }
+  .recorder-actions { justify-content: flex-start; }
+  .transcript-list.is-empty { min-height: 0; }
+}
+
+/* ---------- 14. 书架：文件夹式封面（纸叠效果），去掉彩色色块 ---------- */
+.shelf-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 16px !important; margin-bottom: 18px; }
+.shelf-card { border: 0 !important; background: transparent !important; border-radius: 0 !important; padding: 0 !important; box-shadow: none !important; gap: 0; }
+.shelf-cover, .shelf-art-1, .shelf-art-2, .shelf-art-3, .shelf-art-4, .shelf-art-5 {
+  width: 100%; aspect-ratio: 3 / 4; border-radius: 2px;
+  background: var(--wr-paper) !important; color: var(--wr-text) !important;
+  border: 1px solid var(--wr-line);
+  box-shadow: 5px 5px 0 -1px #fff, 5px 5px 0 0 var(--wr-line-strong);
+  margin-bottom: 12px;
+}
+.shelf-cover > span { font-family: var(--wr-font-reading); font-size: 34px !important; opacity: .85; color: var(--wr-text-2); }
+.shelf-books { display: none; }
+.shelf-card > b { font-size: 13px; font-weight: 500; margin: 0 0 2px; color: var(--wr-text); }
+.shelf-card > small { font-size: 11px; color: var(--wr-text-3); }
+.shelf-card.selected .shelf-cover { border-color: var(--wr-accent); box-shadow: 5px 5px 0 -1px #fff, 5px 5px 0 0 var(--wr-accent-weak); }
+.shelf-remove { position: absolute; right: 0; bottom: 26px; width: 28px; height: 28px; border-radius: 4px; color: var(--wr-text-3); background: transparent; opacity: .75; }
+.shelf-card { position: relative; }
+
+/* ---------- 15. v3.5 收口 ---------- */
+.button { border-radius: 6px !important; }
+.button-primary, .button-secondary { border-radius: 6px !important; }
+.shelf-grid { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; gap: 20px 14px !important; }
+.shelf-cover > span { font-size: 26px !important; }
+.shelf-remove { bottom: auto; top: 4px; right: 2px; }
+
+/* ---------- 16. 真题页降噪：按钮层级收一层 ---------- */
+@media (max-width: 760px) {
+  .exam-head .button-primary { height: 34px !important; padding: 0 12px !important; font-size: 12px !important; border-radius: 6px !important; }
+  .exam-head .button-primary svg { width: 14px; height: 14px; }
+  .exam-card-actions > .button { height: 34px; padding: 0 8px; background: transparent; border-color: transparent; color: var(--wr-text-3); font-size: 12px; }
+  .exam-card-actions > .button:hover { background: var(--wr-surface); color: var(--wr-text-2); }
+  .exam-tabs button { font-size: 15px; }
+  .exam-card-actions > button:not(.button) { min-height: 40px; }
+  .exam-card-actions > button:not(.button) span { font-size: 11px; color: var(--wr-text-3); }
+}
