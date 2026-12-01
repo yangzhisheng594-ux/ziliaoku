@@ -3,7 +3,7 @@
  * 全部返回 { id, title, status: pass|fail|skip, detail, metrics, artifacts }。
  */
 import { spawn, spawnSync, execFileSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { launchChrome, waitForPage, connectCdp } from './cdp.mjs'
 
@@ -187,6 +187,22 @@ export const gates = {
     if (!prepared.ok) {
       return { status: 'fail', detail: `镜像目录准备失败：${prepared.detail}`, metrics: {} }
     }
+    // ★ 关键：tauri custom-protocol 会把 frontendDist（dist/）编进 .so，安卓端读的是 .so 里那份。
+    // MIRROR_SKIP 排除了 dist，镜像里的 dist 永远是旧的，于是无论怎么改前端，APK 里都是旧界面。
+    // 必须在 cargo build 之前把源码最新 dist 同步进镜像，并在 cargo 之后校验 .so 里嵌的 index.html 与之一致。
+    const srcDist = join(root, 'dist')
+    if (!existsSync(join(srcDist, 'index.html'))) {
+      return { status: 'fail', detail: '源码目录没有 dist/index.html，先跑 web 门禁', metrics: {} }
+    }
+    const dstDist = join(buildRoot, 'dist')
+    rmSync(dstDist, { recursive: true, force: true })
+    mkdirSync(dstDist, { recursive: true })
+    const syncDist = await ctx.run('robocopy', [srcDist, dstDist, '/E', '/NFL', '/NDL', '/NJH', '/NJS', '/NC', '/NS'], { timeout: 120000, shell: false })
+    if (syncDist.code >= 8) return { status: 'fail', detail: `dist 同步到镜像失败 robocopy ${syncDist.code}`, metrics: {} }
+    // tauri-build 的 rerun-if-changed 盯的是 tauri.conf.json，不一定盯 dist；touch 一下保证 build script 重跑、重新嵌入前端
+    const now = new Date()
+    const confPath = join(buildRoot, 'src-tauri', 'tauri.conf.json')
+    try { utimesSync(confPath, now, now) } catch { /* 文件不存在则交给 cargo 自然报错 */ }
     // 不走 `tauri android build`：本机创建符号链接会返回 os error 2（链接其实建成功了），
     // tauri CLI 把 jniLibs 的 .so 软链当硬失败。改成「cargo 出 .so → 复制成真文件 → 跳过 rust 任务直接 gradle 出包」。
     const rustTarget = config.android?.rustTarget || 'aarch64-linux-android'
@@ -229,6 +245,15 @@ export const gates = {
       mkdirSync(outDir, { recursive: true })
       writeFileSync(join(outDir, 'android-build.log'), fullLog, 'utf8')
       return { status: 'fail', detail: `编译成了 dev 模式（dev=${devFlag}）：手机会去连 localhost:1420 直接白屏。cargo 必须带 --features tauri/custom-protocol`, metrics: { devFlag }, artifacts: [relative(root, join(outDir, 'android-build.log'))] }
+    }
+
+    // ★ 校验 .so 里嵌的前端就是刚才同步进去的那份；不一致 = 手机上必然还是旧界面
+    const soCheck = verifyEmbeddedFrontend(soSrc, join(srcDist, 'index.html'))
+    fullLog += `\nembedded frontend check = ${JSON.stringify(soCheck)}\n`
+    if (!soCheck.ok) {
+      mkdirSync(outDir, { recursive: true })
+      writeFileSync(join(outDir, 'android-build.log'), fullLog, 'utf8')
+      return { status: 'fail', detail: `.so 内嵌前端与 dist 不一致：${soCheck.reason}。APK 装上去还是旧界面，禁止出包。`, metrics: soCheck, artifacts: [relative(root, join(outDir, 'android-build.log'))] }
     }
 
     const jniDir = join(buildRoot, 'src-tauri', 'gen', 'android', 'app', 'src', 'main', 'jniLibs', abi)
@@ -280,19 +305,30 @@ export const gates = {
     const missing = required.filter(name => !permissions.includes(name))
     const entries = readApkEntries(apk)
     const hasFrontend = entries.includes('assets/index.html')
+    // 最终成品再校验一次：从 APK 里抽出 .so，确认内嵌前端主入口与 dist 一致（防止 gradle 阶段又换回旧 .so）
+    const soInApk = entries.find(item => item === `lib/${abi}/libapp_lib.so`)
+    let embedded = { ok: false, reason: `APK 里没有 lib/${abi}/libapp_lib.so` }
+    if (soInApk) {
+      const tmpSo = join(outDir, 'libapp_lib.so')
+      mkdirSync(outDir, { recursive: true })
+      extractApkEntry(apk, soInApk, tmpSo)
+      embedded = verifyEmbeddedFrontend(tmpSo, join(srcDist, 'index.html'))
+      rmSync(tmpSo, { force: true })
+    }
     const checks = [
       { name: 'permissions', ok: missing.length === 0, detail: missing.length ? `缺 ${missing.join(',')}` : '录音/联网权限齐全' },
       { name: 'native-code', ok: badging.nativeCode.includes(abi), detail: `ABI ${badging.nativeCode.join(',') || '无'}（期望 ${abi}）` },
       { name: 'launchable', ok: Boolean(badging.launchable), detail: badging.launchable || '没有启动 Activity' },
       { name: 'version', ok: Boolean(badging.versionName), detail: `${badging.packageName} v${badging.versionName}` },
       { name: 'frontend-assets', ok: hasFrontend, detail: hasFrontend ? `assets/ 内共 ${entries.filter(item => item.startsWith('assets/')).length} 个文件` : 'APK 里没有 assets/index.html，装到手机上必白屏' },
+      { name: 'embedded-frontend', ok: embedded.ok, detail: embedded.ok ? `.so 内嵌前端 ${embedded.mainJs} = dist` : `APK 内 .so 是旧前端：${embedded.reason}` },
     ]
     const failed = checks.filter(item => !item.ok)
     return {
       status: failed.length ? 'fail' : 'pass',
       detail: failed.length
         ? failed.map(item => `${item.name}: ${item.detail}`).join(' · ')
-        : `${apk.split('\\').pop()} · ${sizeMb}MB · ${badging.packageName} v${badging.versionName} · ${badging.nativeCode.join(',')} · 权限齐全`,
+        : `${apk.split('\\').pop()} · ${sizeMb}MB · ${badging.packageName} v${badging.versionName} · ${badging.nativeCode.join(',')} · 内嵌前端 ${embedded.mainJs} · 权限齐全`,
       metrics: { apk, sizeMb, profile, permissions, badging, checks, ms: rustBuild.ms + gradle.ms },
       artifacts: [relative(root, join(outDir, 'android-build.log'))],
     }
@@ -569,6 +605,24 @@ const PROBE_SCRIPT = `(() => {
 /** 把源码镜像到纯 ASCII 目录（安卓链接器不认中文路径），node_modules 用目录联接省时间。 */
 const MIRROR_SKIP = ['node_modules', '.git', 'dist', 'output', '.venv-asr', 'models', 'releases', 'community', 'keys', '.playwright-cli', 'target']
 
+/**
+ * 校验 .so 里内嵌的前端资源是否就是 dist/ 这一份。
+ * tauri codegen 会把 index.html + 资源 brotli 压缩后嵌入，JS 内容在 .so 里不是明文，
+ * 但资源路径名是明文。vite 的文件名 hash 由内容决定，所以主入口文件名匹配 == JS 内容匹配。
+ *   1) dist/index.html 引用的主入口 JS 文件名必须在 .so 里
+ *   2) dist 里引用的 CSS 文件名也必须在 .so 里（防 index 对了、样式没换）
+ */
+function verifyEmbeddedFrontend(soPath, distIndexPath) {
+  const indexHtml = readFileSync(distIndexPath, 'utf8')
+  const so = readFileSync(soPath)
+  const mainJs = (indexHtml.match(/assets\/(index-[\w-]+\.js)/) || [])[1]
+  if (!mainJs) return { ok: false, reason: 'dist/index.html 里找不到主入口 JS 文件名' }
+  if (!so.includes(Buffer.from(mainJs, 'utf8'))) return { ok: false, reason: `主入口 ${mainJs} 不在 .so 中（.so 里是旧前端）` }
+  const mainCss = (indexHtml.match(/assets\/(index-[\w-]+\.css)/) || [])[1]
+  if (mainCss && !so.includes(Buffer.from(mainCss, 'utf8'))) return { ok: false, reason: `样式 ${mainCss} 不在 .so 中` }
+  return { ok: true, mainJs, mainCss }
+}
+
 async function prepareBuildMirror(ctx, src, dst) {
   if (!dst || dst === src) return { ok: true }
   mkdirSync(dst, { recursive: true })
@@ -639,6 +693,12 @@ function readApkEntries(apk) {
     const out = execFileSync('tar', ['-tf', apk], { encoding: 'utf8', windowsHide: true, maxBuffer: 32 * 1024 * 1024 })
     return out.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
   } catch { return [] }
+}
+
+/** 从 APK 里抽出单个条目（APK 就是 zip，用 PowerShell 的 ZipFile 不依赖 tar 的路径解析） */
+function extractApkEntry(apk, entryName, dest) {
+  const ps = `Add-Type -AssemblyName System.IO.Compression.FileSystem; $z=[System.IO.Compression.ZipFile]::OpenRead('${apk.replace(/'/g, "''")}'); $e=$z.Entries | Where-Object FullName -eq '${entryName.replace(/'/g, "''")}'; if(-not $e){$z.Dispose(); exit 2}; [System.IO.Compression.ZipFileExtensions]::ExtractToFile($e,'${dest.replace(/'/g, "''")}',\$true); $z.Dispose()`
+  execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps], { stdio: 'pipe', windowsHide: true })
 }
 
 /** 读 tauri crate 构建脚本产出的 dev 标记（dev=true 表示编成了 dev 模式，运行时连 devUrl）。 */
