@@ -172,7 +172,7 @@
   .exam-card-actions { width: 100%; justify-content: flex-end; border-top: 1px solid var(--line); padding-top: 9px; }
   .exam-toolbar { flex-wrap: wrap; }
   .exam-tabs { gap: 14px; overflow-x: auto; }
-  .mobile-tabbar button { gap: 2px; font-size: 10px; }
+  .mobile-tabbar button { gap: 4px; font-size: 10px; }
   .mobile-tabbar button svg { width: 18px; height: 18px; }
   .pdf-bottom-controls .pdf-stroke-width input { width: 40px; flex-basis: 40px; }
 }

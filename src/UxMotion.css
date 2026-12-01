@@ -1,0 +1,51 @@
+/* UX 红线：微色阶分层、换页动效分性格、流式文字水墨渐显、数字等宽。
+   这里只补动效与排版稳定性，不改配色，也不加投影和渐变。 */
+
+/* 1. 换页：同组滑动、跨组淡入淡出 */
+@keyframes ux-group-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes ux-group-slide { from { opacity: .55; transform: translateX(9px); } to { opacity: 1; transform: translateX(0); } }
+.page-content.anim-fade { animation: ux-group-fade .18s ease-out both; }
+.page-content.anim-slide { animation: ux-group-slide .2s cubic-bezier(.2, .7, .3, 1) both; }
+
+/* 2. 侧栏：同组高亮滑动，不跳变 */
+.nav-item { transition: background-color .16s ease, color .16s ease; }
+.sidebar { transition: transform .22s cubic-bezier(.2, .7, .3, 1); }
+
+/* 3. 流式文稿：新句子水墨晕染般渐显，相邻句错开一点 */
+@keyframes ux-ink-in { from { opacity: 0; filter: blur(5px); } to { opacity: 1; filter: blur(0); } }
+.live-line { animation: ux-ink-in .3s ease-out both; }
+.live-line:nth-child(2) { animation-delay: .04s; }
+.live-line:nth-child(3) { animation-delay: .08s; }
+.live-line.is-partial span { transition: color .18s ease; }
+.transcript-line { animation: ux-ink-in .26s ease-out both; }
+
+/* 4. 数字等宽：计时、计数、进度不左右抖 */
+.stats-line b,
+.quiz-result b,
+.quiz-result span,
+.quiz-submit span,
+.exam-tabs small,
+.rain-list-title span,
+.reader-note-page,
+.pdf-zoom span,
+.booklist-card-body small,
+.collection-toolbar > span { font-variant-numeric: tabular-nums; }
+
+/* 5. 动效分性格：拖拽瞬间到位，反馈 Q 弹 */
+.is-dragging, .dragging, .document-tile:active { transition: none; }
+@keyframes ux-pop { 0% { transform: scale(1); } 45% { transform: scale(1.22); } 100% { transform: scale(1); } }
+.document-star.is-starred svg,
+.exam-card-actions .liked svg,
+.quiz-list-row .favorited svg,
+.quiz-question-head .favorited svg { animation: ux-pop .28s cubic-bezier(.34, 1.56, .64, 1); }
+.button:active { transform: scale(.97); transition: transform .08s cubic-bezier(.34, 1.56, .64, 1); }
+
+/* 6. 行内小图标与文字基线对齐，不飘在字上方 */
+.recorder-subhead svg,
+.quiz-comments p svg,
+.exam-privacy svg { position: relative; top: .125em; }
+
+@media (prefers-reduced-motion: reduce) {
+  .page-content.anim-fade, .page-content.anim-slide, .live-line, .transcript-line,
+  .document-star.is-starred svg, .exam-card-actions .liked svg { animation: none; }
+}

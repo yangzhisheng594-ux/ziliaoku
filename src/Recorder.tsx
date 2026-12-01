@@ -58,14 +58,14 @@ function pickAudioMime(): { mime: string; label: string } {
 export function describeMicError(error: unknown): string {
   const name = (error as { name?: string })?.name ?? ''
   const table: Record<string, string> = {
-    NotAllowedError: '没拿到麦克风权限：Windows 设置 → 隐私和安全性 → 麦克风 → 打开「麦克风访问权限」和「让桌面应用访问麦克风」，然后重新开始',
-    SecurityError: '没拿到麦克风权限：请在系统设置里允许「资料哭」使用麦克风',
-    NotFoundError: '没找到麦克风设备：插上耳机或 USB 麦克风，或在 Windows 设置 → 系统 → 声音 → 输入里启用录制设备',
-    DevicesNotFoundError: '没找到麦克风设备：插上耳机或 USB 麦克风，或在 Windows 设置 → 系统 → 声音 → 输入里启用录制设备',
-    NotReadableError: '麦克风被其他程序占着：关掉微信、QQ、腾讯会议等正在用麦克风的软件再试',
-    TrackStartError: '麦克风启动失败：在 Windows 设置 → 系统 → 声音 → 输入里换一个默认设备再试',
-    OverconstrainedError: '麦克风不满足录音参数：在 Windows 设置 → 系统 → 声音 → 输入里换一个默认设备再试',
-    AbortError: '麦克风启动被中断：请重新点「开始录音」',
+    NotAllowedError: '麦克风没被允许使用，放开权限后整节课都能自动成文。',
+    SecurityError: '麦克风没被允许使用，放开权限后整节课都能自动成文。',
+    NotFoundError: '没找到可用的麦克风，接上设备后课堂内容就能自动成文。',
+    DevicesNotFoundError: '没找到可用的麦克风，接上设备后课堂内容就能自动成文。',
+    NotReadableError: '麦克风被别的软件占着，空出来就能继续录整节课。',
+    TrackStartError: '这支麦克风启动不了，换一支就能继续录整节课。',
+    OverconstrainedError: '这支麦克风不支持录音，换一支就能继续录整节课。',
+    AbortError: '这次启动被打断了，重来一次就能正常录。',
   }
   return table[name] ?? `无法访问麦克风（${name || '未知原因'}）`
 }
@@ -537,7 +537,7 @@ export function Recorder() {
       mimeRef.current = picked.mime
       const recorder = picked.mime ? new MediaRecorder(stream, { mimeType: picked.mime }) : new MediaRecorder(stream)
       recorder.ondataavailable = event => { if (event.data.size) chunksRef.current.push(event.data) }
-      recorder.onerror = () => setError('录音编码出错，这条录音可能不完整，结束后请检查播放器')
+      recorder.onerror = () => setError('这条录音可能不完整，已录到的文稿仍然保留。')
       recorder.onstop = () => {
         const blob = chunksRef.current.length ? new Blob(chunksRef.current, { type: recorder.mimeType || picked.mime || 'audio/webm' }) : undefined
         saveRecording(blob)
@@ -762,11 +762,11 @@ export function Recorder() {
           {speaker !== 'unknown' && (renaming === speaker
             ? <input className="spk-rename" autoFocus value={renameValue} aria-label="说话人改名" onChange={e => setRenameValue(e.target.value)} onBlur={commitRename}
               onKeyDown={e => { if (e.key === 'Enter') commitRename(); if (e.key === 'Escape') setRenaming(null) }} />
-            : <button className="live-spk" title="点击给这个说话人改名（如：老师）" onClick={() => startRename(speaker)}>{speakerLabel(speaker)}{isAndroid ? '（推测）' : ''}</button>)}
+            : <button className="live-spk" title="给这个说话人改名" onClick={() => startRename(speaker)}>{speakerLabel(speaker)}{isAndroid ? '（推测）' : ''}</button>)}
           <span>{line.text}</span>
         </div> })}
         {partial && <div className="live-line is-partial"><span>{partial}…</span></div>}
-        {!lines.length && !partial && <div className="live-empty">{engineReadyRef.current || isAndroid ? '开始说话，文字会实时出现在这里' : '正在等待本地引擎就绪…（音频已在录制）'}</div>}
+        {!lines.length && !partial && <div className="live-empty"><b>{engineReadyRef.current || isAndroid ? '还没听到内容' : '引擎正在就绪'}</b><span>{engineReadyRef.current || isAndroid ? '老师一开口，文字就实时出现在这里' : '音频已经在录，这节课不会漏掉'}</span></div>}
       </div>
     </div>
 
@@ -783,10 +783,10 @@ export function Recorder() {
     {liveView}
     <section className="recorder-page" hidden={recording}>
       <header className="recorder-head">
-        <div><h1>录音</h1><p>{isAndroid ? '选一种场景开始；转写用手机系统语音服务（可能需要联网），音频默认不留存' : '选一种场景开始，音频只在本机处理、不上传服务器'}</p></div>
+        <div><h1>录音</h1><p>{isAndroid ? '课堂、会议、访谈都能录，转写用手机自带的语音服务' : '课堂、会议、访谈都能录，音频只在本机处理，不上传'}</p></div>
         {isAndroid ? <span className={`recorder-privacy${nativeState === 'ready' || nativeState === 'listening' ? ' ready' : ''}`}>
           <Mic size={14} />{nativeState === 'missing' ? '无系统语音服务' : nativeState === 'unavailable' ? '仅录音模式' : '系统语音识别'}
-        </span> : <button className={`recorder-privacy${engineReady ? ' ready' : ''}`} onClick={() => void refreshEngine()} disabled={statusLoading} title={engine?.instance ? `引擎实例 ${engine.instance} · pid ${engine.pid}` : '点击重新检测引擎'}>
+        </span> : <button className={`recorder-privacy${engineReady ? ' ready' : ''}`} onClick={() => void refreshEngine()} disabled={statusLoading} title={engine?.instance ? '本地引擎已连接' : '重新检测本地引擎'}>
           <RefreshCw size={14} />{statusLoading ? '检测中' : engineReady ? '本地引擎就绪' : engine?.asr ? '引擎部分就绪' : '引擎未就绪'}
         </button>}
       </header>
@@ -795,7 +795,7 @@ export function Recorder() {
       {hint && <p role="status" className="recorder-hint">{hint}</p>}
 
       {draft && <div className="recorder-draft" role="status">
-        <div><b>上次录音没有正常结束</b><small>{new Date(draft.startedAt).toLocaleString('zh-CN')} · 已到 {formatDuration(draft.elapsedMs)} · {draft.lines.length} 句文稿{draft.blob ? ' · 含音频草稿' : ''}</small></div>
+        <div><b>上次录音没存完</b><small>{new Date(draft.startedAt).toLocaleString('zh-CN')} · 已到 {formatDuration(draft.elapsedMs)} · {draft.lines.length} 句文稿{draft.blob ? ' · 含音频草稿' : ''}，恢复后这节课的内容一句不丢。</small></div>
         <button className="button button-primary" onClick={() => void restoreDraft()}>恢复为录音记录</button>
         <button className="button button-secondary" onClick={() => void discardDraft()}>丢弃</button>
       </div>}
@@ -833,7 +833,7 @@ export function Recorder() {
             {record.marks.length > 0 && <div className="recorder-detail-marks">{record.marks.map(mark => <button key={mark.id} onClick={() => jump(mark.offsetMs)}>{formatDuration(mark.offsetMs)} · {mark.label}</button>)}</div>}
             <div className="modal-footer"><span>音频与文稿仅存本机</span><button className="button button-primary" onClick={() => void saveMeta()}><Check size={15} />保存</button><button className="button button-secondary" onClick={() => setOpenId('')}><X size={15} />收起</button></div>
           </div>}
-        </article>) : <div className="community-empty">还没有录音。选好场景，点「开始录音」。</div>}
+        </article>) : <div className="community-empty"><b>还没有录音</b><small>整节课录下来自动成文，复习时搜一句就能找到原话</small></div>}
       </div>
     </section>
   </>

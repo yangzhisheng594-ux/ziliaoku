@@ -8,9 +8,6 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline-colo
 .sidebar { width: 224px; flex-basis: 224px; background: #fff; border-color: var(--line); padding: 28px 16px 18px; }
 .brand-row { font-size: 23px; gap: 12px; margin-bottom: 26px; }
 .brand-icon { width: 39px; height: 39px; border: 0; border-radius: 0; object-fit: contain; }
-.workspace-switch { border: 0; background: #f5f6f8; height: 60px; border-radius: 10px; cursor: default; }
-.workspace-avatar { background: #e5f2ff; color: var(--accent); }
-.workspace-label b { font-size: 14px; }.workspace-label small { font-size: 11px; color: var(--muted); }
 .nav-caption { font-size: 11px; color: #9b9fa7; padding-top: 24px; }
 .nav-item { min-height: 46px; font-size: 14px; color: #606672; border-radius: 8px; gap: 12px; }
 .nav-item svg { color: inherit; }
@@ -119,7 +116,6 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline-colo
 /* Reference: library shelf */
 .page-documents .sidebar { width: 188px; flex-basis: 188px; padding: 24px 12px 16px; background: #fff; }
 .page-documents .brand-row { margin: 0 6px 20px; font-size: 19px; }
-.page-documents .workspace-switch { display: none; }
 .page-documents .nav-caption, .page-documents .shelf-caption, .page-documents .shelf-nav { display: none; }
 .page-documents .primary-nav { gap: 4px; }
 .page-documents .nav-item { min-height: 44px; padding: 0 12px; }

@@ -20,9 +20,9 @@ const CONFIG = JSON.parse(readFileSync(join(HERE, 'config.json'), 'utf8'))
 const OUTPUT = join(ROOT, 'output', 'loop')
 const STATE_FILE = join(OUTPUT, 'state.json')
 
-const GATE_ORDER = ['env', 'unit', 'typecheck', 'lint', 'web', 'visual', 'spec', 'formats', 'recorder', 'recorder-e2e', 'pdf-reader', 'patrol', 'mobile-ui', 'android', 'device']
+const GATE_ORDER = ['env', 'unit', 'typecheck', 'lint', 'web', 'visual', 'spec', 'ux', 'formats', 'recorder', 'recorder-e2e', 'pdf-reader', 'patrol', 'mobile-ui', 'android', 'device']
 // 出包红线：任一条没绿，就不允许打安装包、不允许提交发布
-const REQUIRED_FOR_RELEASE = ['unit', 'typecheck', 'web', 'spec', 'formats', 'recorder', 'recorder-e2e', 'pdf-reader', 'patrol', 'mobile-ui']
+const REQUIRED_FOR_RELEASE = ['unit', 'typecheck', 'web', 'spec', 'ux', 'formats', 'recorder', 'recorder-e2e', 'pdf-reader', 'patrol', 'mobile-ui']
 const GATE_TITLES = {
   env: '环境工具链',
   unit: '单元测试（vitest + Python 连接器）',
@@ -31,6 +31,7 @@ const GATE_TITLES = {
   web: '前端产物构建',
   visual: '视觉规范（微信读书风）',
   spec: '版本/更新日志/导航/安全区',
+  ux: 'UX 巡检（文案 + 底部导航布局）',
   formats: '全格式导入渲染（照片不能乱码）',
   recorder: '录音链路（假麦克风冒烟）',
   'recorder-e2e': '录音端到端（真应用·真引擎·真语音出字）',
@@ -52,6 +53,7 @@ const GATE_IMPL = {
   'recorder-e2e': gateTable['recorder-e2e'],
   'pdf-reader': gateTable['pdf-reader'],
   unit: gateTable.unit,
+  ux: gateTable.ux,
   patrol: gateTable.patrol,
   'mobile-ui': gateTable.mobileUi,
   android: gateTable.android,

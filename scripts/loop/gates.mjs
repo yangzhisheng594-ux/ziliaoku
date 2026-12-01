@@ -77,6 +77,29 @@ export const gates = {
   /** 单元测试：vitest（前端纯逻辑）+ Python 连接器 unittest，秒级，回归第一道网 */
   unit: unitGate,
 
+  /** UX 巡检：文案（操作指令 / 空状态无收益 / 机器视角）+ 布局（底部安全区 / 44px 触控） */
+  ux: async ctx => {
+    const text = await ctx.run(process.execPath, [join(ctx.root, 'scripts', 'loop', 'ux-patrol.mjs')], { timeout: 120000, shell: false, name: 'ux-text' })
+    const textFindings = existsSync(join(ctx.root, 'output', 'ux-patrol', 'text-findings.json'))
+      ? JSON.parse(readFileSync(join(ctx.root, 'output', 'ux-patrol', 'text-findings.json'), 'utf8'))
+      : [{ rule: '未产出报告' }]
+    const layout = await ctx.run(process.execPath, [join(ctx.root, 'scripts', 'loop', 'ux-layout.mjs')], { timeout: 180000, shell: false, name: 'ux-layout' })
+    const style = await ctx.run(process.execPath, [join(ctx.root, 'scripts', 'loop', 'ux-style.mjs')], { timeout: 60000, shell: false, name: 'ux-style' })
+    const styleFindings = existsSync(join(ctx.root, 'output', 'ux-patrol', 'style-findings.json'))
+      ? JSON.parse(readFileSync(join(ctx.root, 'output', 'ux-patrol', 'style-findings.json'), 'utf8'))
+      : [{ rule: '未产出报告' }]
+    const layoutReport = existsSync(join(ctx.root, 'output', 'ux-patrol', 'layout-findings.json'))
+      ? JSON.parse(readFileSync(join(ctx.root, 'output', 'ux-patrol', 'layout-findings.json'), 'utf8'))
+      : { findings: [{ rule: '未产出报告' }] }
+    const failed = text.code !== 0 || layout.code !== 0 || style.code !== 0 || textFindings.length > 0 || layoutReport.findings.length > 0 || styleFindings.length > 0
+    const lines = [
+      `文案违规 ${textFindings.length}${textFindings.length ? ` → ${textFindings.map(f => `${f.file}:${f.line} [${f.rule}] ${f.text}`).join('；').slice(0, 500)}` : ''}`,
+      `布局违规 ${layoutReport.findings.length}${layoutReport.findings.length ? ` → ${layoutReport.findings.map(f => `[${f.rule}] ${f.detail}`).join('；').slice(0, 400)}` : ''}`,
+      `视觉红线违规 ${styleFindings.length}${styleFindings.length ? ` → ${styleFindings.map(f => `[${f.rule}] ${f.detail}`).join('；').slice(0, 400)}` : ''}`,
+    ]
+    return { status: failed ? 'fail' : 'pass', detail: lines.join('\n'), metrics: { text: textFindings.length, layout: layoutReport.findings.length, style: styleFindings.length }, artifacts: ['output/ux-patrol/mobile-tabbar.png'] }
+  },
+
   /** 巡检门禁：全流程真点一遍（导入/阅读/星标/删除/回收站/笔记/书架/四入口/录音），有错就红 */
   patrol: async ctx => {
     const runs = [
