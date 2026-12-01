@@ -12,6 +12,7 @@
 - **文案如实**：真题社区去掉「24 小时审核 / 稿费提现 / 运营补标」、刷题去掉「AI 变式题」、笔记去掉「自动保存」——这些功能都没有，统一改成「只存本机 / 社区服务尚未接入」
 - **资料库**：搜索框现在真的会过滤笔记（以前只过滤资料名）；删笔记先确认；导入选择器补全 csv / json / yaml / webp / gif / xlsx / epub 等阅读器能读的格式；阅读页 blob 地址不再每次渲染泄漏
 - **安卓**：不再一打开 App 就索要麦克风权限（点开始录音才申请）；系统语音识别优先离线；录音页文案如实（系统识别可能需联网、音频默认不留存）
+  - 上一轮改权限时机时在嵌套类里写了 `this@MainActivity`（Kotlin 嵌套类拿不到外部实例标签），**整个安卓工程编不过**——本轮出包时抓到并修掉；APK 版本号现在由构建脚本按 `tauri.conf.json` 强制写入并校验（以前绕过 tauri CLI 直接 gradle，APK 会显示旧版本号）；关掉 Kotlin 增量编译（镜像在 D 盘、tauri 插件源码在 C 盘 cargo registry，增量缓存算相对路径必崩）
 - **录音重采样兜底是个静音 bug**（单元测试抓出来的）：设备给不出 16k 采样率时走的降采样路径，把 -1..1 的浮点直接 `Math.round` 成 0/±1，等于送给引擎一片静音。现在正确映射到 int16；单测 `resampleTo16k` 48k→16k 钉死
 - **测试体系进门禁**：新增 `unit` 门禁（vitest 23 条前端纯逻辑 + Python 连接器 25 条 unittest，秒级），列入出包红线；`npm run test:unit`。覆盖：PCM 转换 / 重采样 / sidecar 请求体 / MIME 嗅探 / 导入过滤器 / 本地存储工具 / PCM 解码 / 会话时间轴 / 噪声底 / 句首兜底 / 说话人兜底
 - **构建脚本修复**：`connector:build` 以前裸调 PATH 上的 `python`，本机 PATH 上那个没有 PyInstaller，`npm run bundle` 第一步就挂；现在 `scripts/build-connector.mjs` 自动选带 PyInstaller + requests 的解释器

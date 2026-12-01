@@ -133,7 +133,7 @@ class MainActivity : TauriActivity() {
    * 这里只放行麦克风/摄像头，其余请求（含文件选择）原样交给 Tauri 原来的 client，
    * 保证 <input type="file"> 还能正常弹系统选择器。
    */
-  private class MicPermissionClient(private val delegate: WebChromeClient?) : WebChromeClient() {
+  private class MicPermissionClient(private val activity: MainActivity, private val delegate: WebChromeClient?) : WebChromeClient() {
     override fun onPermissionRequest(request: PermissionRequest) {
       val allowed = request.resources.filter {
         it == PermissionRequest.RESOURCE_AUDIO_CAPTURE || it == PermissionRequest.RESOURCE_VIDEO_CAPTURE
@@ -141,10 +141,11 @@ class MainActivity : TauriActivity() {
       if (allowed.isEmpty()) { request.deny(); return }
       // 麦克风权限只在用户真的开始录音时才申请（不再一打开 App 就弹系统授权框）。
       // 这一次网页请求先拒绝，同时把系统授权框弹出来；用户同意后再点一次开始即可。
+      // 注意：这是嵌套类（非 inner），拿不到 this@MainActivity，必须显式传 activity 进来。
       if (PermissionRequest.RESOURCE_AUDIO_CAPTURE in allowed &&
-        this@MainActivity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+        activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
         request.deny()
-        this@MainActivity.ensureMicPermission()
+        activity.ensureMicPermission()
         return
       }
       request.grant(allowed.toTypedArray())
@@ -168,7 +169,7 @@ class MainActivity : TauriActivity() {
     // 覆盖安装后最怕 WebView 还端着旧 index.html；内嵌资源直接禁用缓存，启动即是最新包内容
     webView.settings.cacheMode = WebSettings.LOAD_NO_CACHE
     webView.settings.mediaPlaybackRequiresUserGesture = false
-    webView.webChromeClient = MicPermissionClient(webView.webChromeClient)
+    webView.webChromeClient = MicPermissionClient(this, webView.webChromeClient)
     webView.clearCache(true)
     // 版本变了再补一次「清缓存 + 重载」，防止首次加载抢在设置生效之前读了旧资源
     val installedVersion = packageManager.getPackageInfo(packageName, 0).versionName ?: ""

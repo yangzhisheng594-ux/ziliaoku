@@ -111,13 +111,15 @@
         "R6 首次失败",
         "R12 门禁通过自动关闭",
         "R42 回归失败：.so 内嵌前端与 dist 不一致：dist/index.html 原文不在 .so 中。APK 装上去还是旧界面，禁止出包。",
-        "R43 门禁通过自动关闭"
+        "R43 门禁通过自动关闭",
+        "R61 回归失败：FAILURE: Build failed with an exception.",
+        "R62 门禁通过自动关闭"
       ],
       "roundCreated": 6,
       "id": "GATE-ANDROID",
       "title": "Android APK 构建未通过：\u001b[1m\u001b[92m   Compiling\u001b[0m fern v0.7.1",
       "area": "gate:android",
-      "roundClosed": 43
+      "roundClosed": 62
     },
     {
       "status": "verified",

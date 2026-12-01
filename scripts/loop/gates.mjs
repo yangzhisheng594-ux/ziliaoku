@@ -4,7 +4,7 @@
  */
 import { spawn, spawnSync, execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 import { launchChrome, waitForPage, connectCdp } from './cdp.mjs'
 import { formatsGate, recorderGate } from './format-gates.mjs'
 import { recorderE2EGate } from './recorder-e2e.mjs'
@@ -244,6 +244,13 @@ export const gates = {
     const now = new Date()
     const confPath = join(buildRoot, 'src-tauri', 'tauri.conf.json')
     try { utimesSync(confPath, now, now) } catch { /* 文件不存在则交给 cargo 自然报错 */ }
+    // ★ 版本号：gen/android/app/tauri.properties 是 tauri CLI 生成、不进 git 的文件；这里绕过 CLI 直接 gradle，
+    // 它就永远停在上一次 CLI 跑过的版本 → APK 显示 v0.8.2、装的却是 0.8.3 的内容。按 tauri.conf.json 重写。
+    const appVersion = String(JSON.parse(readFileSync(join(root, 'src-tauri', 'tauri.conf.json'), 'utf8')).version || '')
+    const [major, minor, patch] = (appVersion.match(/\d+/g) || [0, 0, 0]).map(Number)
+    const propsPath = join(buildRoot, 'src-tauri', 'gen', 'android', 'app', 'tauri.properties')
+    mkdirSync(dirname(propsPath), { recursive: true })
+    writeFileSync(propsPath, `tauri.android.versionName=${appVersion}\ntauri.android.versionCode=${major * 1000000 + minor * 1000 + patch}\n`, 'utf8')
     // 不走 `tauri android build`：本机创建符号链接会返回 os error 2（链接其实建成功了），
     // tauri CLI 把 jniLibs 的 .so 软链当硬失败。改成「cargo 出 .so → 复制成真文件 → 跳过 rust 任务直接 gradle 出包」。
     const rustTarget = config.android?.rustTarget || 'aarch64-linux-android'
@@ -360,7 +367,7 @@ export const gates = {
       { name: 'permissions', ok: missing.length === 0, detail: missing.length ? `缺 ${missing.join(',')}` : '录音/联网权限齐全' },
       { name: 'native-code', ok: badging.nativeCode.includes(abi), detail: `ABI ${badging.nativeCode.join(',') || '无'}（期望 ${abi}）` },
       { name: 'launchable', ok: Boolean(badging.launchable), detail: badging.launchable || '没有启动 Activity' },
-      { name: 'version', ok: Boolean(badging.versionName), detail: `${badging.packageName} v${badging.versionName}` },
+      { name: 'version', ok: Boolean(appVersion) && badging.versionName === appVersion, detail: badging.versionName === appVersion ? `${badging.packageName} v${badging.versionName}` : `APK 版本是 v${badging.versionName || '?'}，应为 v${appVersion}（tauri.properties 没同步）` },
       { name: 'frontend-assets', ok: hasFrontend, detail: hasFrontend ? `assets/ 内共 ${entries.filter(item => item.startsWith('assets/')).length} 个文件` : 'APK 里没有 assets/index.html，装到手机上必白屏' },
       { name: 'embedded-frontend', ok: embedded.ok, detail: embedded.ok ? `.so 内嵌前端 ${embedded.mainJs} = dist` : `APK 内 .so 是旧前端：${embedded.reason}` },
     ]
