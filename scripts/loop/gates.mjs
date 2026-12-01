@@ -157,7 +157,7 @@ export const gates = {
             results.push({ viewportName: label, forcedAndroid: Boolean(query), ...probe, screenshot: relative(root, file) })
           }
           const failing = results.filter(item =>
-            !item.recorderVisible || item.overflowPx > 1 || item.mainButtonHeight < 44 || (item.forcedAndroid && item.speakerPanel) || item.contentTop < 30)
+            !item.recorderVisible || item.overflowPx > 1 || item.mainButtonHeight < 44 || item.modeCards !== 4 || (item.forcedAndroid && item.speakerPanel) || item.contentTop < 30)
           return {
             status: failing.length ? 'fail' : 'pass',
             detail: failing.length
@@ -166,6 +166,7 @@ export const gates = {
                 item.contentTop < 30 && `内容顶到 ${item.contentTop}px（安全区 --safe-top=${item.safeTop}）`,
                 item.overflowPx > 1 && `横向溢出 ${item.overflowPx}px`,
                 item.mainButtonHeight < 44 && `主按钮高 ${item.mainButtonHeight}px`,
+                item.modeCards !== 4 && `模式卡 ${item.modeCards} 个（应为 4）`,
                 item.forcedAndroid && item.speakerPanel && '安卓分支仍显示说话人面板',
               ].filter(Boolean).join('、')}`).join('；')
               : `${results.length} 个安卓视口用例（含 2 个强制安卓分支）无溢出，主按钮 ≥44px`,
@@ -564,7 +565,9 @@ const PROBE_SCRIPT = `(() => {
   const width = window.innerWidth
   const scrollWidth = Math.max(document.documentElement.scrollWidth, document.body.scrollWidth)
   const recorder = document.querySelector('.recorder-page')
-  const main = document.querySelector('.recorder-main')
+  const main = document.querySelector('.live-start')
+  const modeCards = document.querySelectorAll('.mode-card').length
+  const activeMode = document.querySelector('.mode-card.active b')?.textContent || ''
   const offenders = []
   for (const el of document.querySelectorAll('body *')) {
     const rect = el.getBoundingClientRect()
@@ -590,6 +593,7 @@ const PROBE_SCRIPT = `(() => {
     ocrPanel: Boolean(document.querySelector('.ocr-panel')),
     badge: (document.querySelector('.recorder-privacy')?.textContent || '').trim(),
     mainButtonHeight: main ? Math.round(main.getBoundingClientRect().height) : 0,
+    modeCards, activeMode,
     recorderHeight: recorder ? Math.round(recorder.getBoundingClientRect().height) : 0,
     safeTop: parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--safe-top')) || 0,
     contentTop: (() => {
