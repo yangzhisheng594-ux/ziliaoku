@@ -12,7 +12,7 @@
 
 1. **打检查点**：`git tag loop-rXXX-before`，任何一轮搞坏了都能 `git reset --hard` 回去。
 2. **跑门禁**：`node scripts/loop/loop.mjs`，顺序固定
-   `env → typecheck → lint → web → visual → spec → formats → recorder → mobile-ui → android → device`。
+   `env → typecheck → lint → web → visual → spec → formats → recorder → patrol → mobile-ui → android → device`。
 3. **落证据**：每轮写 `output/loop/rXXX/report.md`、失败截图、`git-status-before.txt`。没有证据等于没做。
 4. **同步台账**：门禁红 → 自动开 `GATE-xxx` 待办；绿 → 自动关。台账不清零不算完。
 5. **出下一轮工作单**：`next.md` 按 P0→P3 排序，下一轮只按这个单子干。

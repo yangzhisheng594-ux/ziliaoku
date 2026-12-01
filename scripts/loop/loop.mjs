@@ -20,9 +20,9 @@ const CONFIG = JSON.parse(readFileSync(join(HERE, 'config.json'), 'utf8'))
 const OUTPUT = join(ROOT, 'output', 'loop')
 const STATE_FILE = join(OUTPUT, 'state.json')
 
-const GATE_ORDER = ['env', 'typecheck', 'lint', 'web', 'visual', 'spec', 'formats', 'recorder', 'mobile-ui', 'android', 'device']
+const GATE_ORDER = ['env', 'typecheck', 'lint', 'web', 'visual', 'spec', 'formats', 'recorder', 'patrol', 'mobile-ui', 'android', 'device']
 // 出包红线：任一条没绿，就不允许打安装包、不允许提交发布
-const REQUIRED_FOR_RELEASE = ['typecheck', 'web', 'spec', 'formats', 'recorder', 'mobile-ui']
+const REQUIRED_FOR_RELEASE = ['typecheck', 'web', 'spec', 'formats', 'recorder', 'patrol', 'mobile-ui']
 const GATE_TITLES = {
   env: '环境工具链',
   typecheck: 'TypeScript 类型',
@@ -32,6 +32,7 @@ const GATE_TITLES = {
   spec: '版本/更新日志/导航/安全区',
   formats: '全格式导入渲染（照片不能乱码）',
   recorder: '录音链路（假麦克风冒烟）',
+  patrol: '全流程巡检（真点一遍找错）',
   'mobile-ui': '安卓视口 UI',
   android: 'Android APK 构建',
   device: '真机安装启动',
@@ -45,6 +46,7 @@ const GATE_IMPL = {
   spec: gateTable.spec,
   formats: gateTable.formats,
   recorder: gateTable.recorder,
+  patrol: gateTable.patrol,
   'mobile-ui': gateTable.mobileUi,
   android: gateTable.android,
   device: gateTable.device,

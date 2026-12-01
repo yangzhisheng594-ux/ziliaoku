@@ -68,6 +68,31 @@ export const gates = {
   /** 录音门禁：假麦克风跑一遍录音页，必须真的开始计时，不能报「被占用」 */
   recorder: recorderGate,
 
+  /** 巡检门禁：全流程真点一遍（导入/阅读/星标/删除/回收站/笔记/书架/四入口/录音），有错就红 */
+  patrol: async ctx => {
+    const runs = [
+      { name: '手机 430', env: { PATROL_PORT: '4220', PATROL_WIDTH: '430' } },
+      { name: '桌面 1440', env: { PATROL_PORT: '4230', PATROL_WIDTH: '1440' } },
+    ]
+    const lines = []
+    let failed = false
+    for (const run of runs) {
+      const result = await ctx.run(process.execPath, [join(ctx.root, 'scripts', 'loop', 'patrol.mjs')], { timeout: 300000, shell: false, extraEnv: run.env, name: 'patrol' })
+      const report = existsSync(join(ctx.root, 'output', 'patrol', 'report.json'))
+        ? JSON.parse(readFileSync(join(ctx.root, 'output', 'patrol', 'report.json'), 'utf8'))
+        : { errors: -1, warnings: 0, findings: [] }
+      const errors = report.errors > 0 ? report.findings.filter(item => item.level === 'error') : []
+      if (result.code !== 0 || report.errors > 0) failed = true
+      lines.push(`${run.name}：错误 ${Math.max(0, report.errors)}，警告 ${report.warnings}${errors.length ? ` → ${errors.map(item => `[${item.area}] ${item.message}`).join('；').slice(0, 400)}` : ''}`)
+    }
+    return {
+      status: failed ? 'fail' : 'pass',
+      detail: lines.join('\n'),
+      metrics: { runs: runs.length },
+      artifacts: ['output/patrol/01-书架.png', 'output/patrol/report.md'],
+    }
+  },
+
   /** 环境门禁：工具链齐不齐，决定后面能不能跑 */
   async env(ctx) {
     const { run, config } = ctx
