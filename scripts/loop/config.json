@@ -40,6 +40,7 @@
     "spec": 120000,
     "formats": 180000,
     "recorder": 180000,
+    "recorder-e2e": 1500000,
     "android": 2400000,
     "device": 180000,
     "patrol": 600000

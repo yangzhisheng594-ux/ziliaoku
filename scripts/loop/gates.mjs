@@ -7,6 +7,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync,
 import { join, relative } from 'node:path'
 import { launchChrome, waitForPage, connectCdp } from './cdp.mjs'
 import { formatsGate, recorderGate } from './format-gates.mjs'
+import { recorderE2EGate } from './recorder-e2e.mjs'
 
 const isWin = process.platform === 'win32'
 
@@ -67,6 +68,8 @@ export const gates = {
   formats: formatsGate,
   /** 录音门禁：假麦克风跑一遍录音页，必须真的开始计时，不能报「被占用」 */
   recorder: recorderGate,
+  /** 录音端到端：真应用 + 真 sidecar + 真模型，中文语音必须真的出字、暂停/结束/回放/持久化/离线全验 */
+  'recorder-e2e': recorderE2EGate,
 
   /** 巡检门禁：全流程真点一遍（导入/阅读/星标/删除/回收站/笔记/书架/四入口/录音），有错就红 */
   patrol: async ctx => {

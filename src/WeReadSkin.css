@@ -420,12 +420,15 @@ body, button, input, textarea, select { font-family: var(--wr-font-ui); }
 .live-start:hover { background: var(--wr-accent-press); }
 .live-start svg { width: 22px; height: 22px; }
 
-/* 录音中：脱离页面流，整屏就是转写。盖住顶栏与底部导航，安全区用 --safe-top/--safe-bottom */
+/* 录音中：脱离页面流，整屏就是转写（React 挂到 body 上）。盖住侧栏/顶栏/底部导航，安全区用 --safe-top/--safe-bottom */
 .recorder-page.is-live {
-  position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column;
-  padding: calc(10px + var(--safe-top)) 0 0; background: var(--wr-page);
+  position: fixed; inset: 0; z-index: 1000; display: flex; flex-direction: column;
+  max-width: none; margin: 0; padding: calc(10px + var(--safe-top)) 0 0; background: var(--wr-page);
 }
-.live-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 18px 10px; border-bottom: 1px solid var(--wr-line); }
+/* 各条带按阅读宽度（760）居中；手机上退回 18px 边距 */
+.live-head, .live-hint, .live-bar { padding-left: max(18px, calc((100vw - 760px) / 2)); padding-right: max(18px, calc((100vw - 760px) / 2)); }
+.live-flow { display: flex; flex-direction: column; gap: 14px; width: 100%; max-width: 760px; margin: 0 auto; padding: 16px 18px 24px; box-sizing: border-box; }
+.live-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 0; padding-bottom: 10px; border-bottom: 1px solid var(--wr-line); }
 .live-head-main { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .live-head-main h1 { margin: 0; font-size: var(--wr-fs-title); font-weight: 600; color: var(--wr-text); line-height: 1.25; }
 .live-head-main p { margin: 2px 0 0; font-size: var(--wr-fs-cap); color: var(--wr-text-3); display: flex; align-items: center; gap: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -434,13 +437,16 @@ body, button, input, textarea, select { font-family: var(--wr-font-ui); }
 .recorder-dot.live.paused { background: var(--wr-text-3); animation: none; }
 @keyframes live-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
 .live-timer { font-size: 26px; font-weight: 600; color: var(--wr-text); font-variant-numeric: tabular-nums; letter-spacing: .02em; flex: 0 0 auto; }
-.live-hint { margin: 0; padding: 8px 18px; font-size: var(--wr-fs-cap); color: var(--wr-text-3); background: var(--wr-surface); }
+.live-hint { margin: 0; padding-top: 8px; padding-bottom: 8px; font-size: var(--wr-fs-cap); color: var(--wr-text-3); background: var(--wr-surface); }
 
 /* 转写流：占满剩余高度，自动滚到底。说话人用缩进 + 左侧细线 + 小字标签，不用气泡底色 */
 .live-transcript { flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
-.live-flow { display: flex; flex-direction: column; gap: 14px; padding: 16px 18px 24px; }
 .live-line { position: relative; padding-left: 12px; border-left: 2px solid var(--wr-line); }
 .live-line b { display: block; margin-bottom: 3px; font-size: 10px; font-weight: 500; color: var(--wr-text-3); letter-spacing: .02em; }
+/* 说话人标签是可点的：点一下改名（老师/学生），名字记在本机 */
+.live-spk { display: block; margin-bottom: 3px; padding: 0; border: 0; background: none; font: inherit; font-size: 10px; font-weight: 500; color: var(--wr-text-3); letter-spacing: .02em; cursor: pointer; text-align: left; }
+.live-spk:hover { color: var(--wr-accent); text-decoration: underline dotted; }
+.spk-rename { width: 140px; height: 22px; margin-bottom: 3px; border: 1px solid var(--wr-accent); border-radius: 4px; font-size: 11px; padding: 0 6px; color: var(--wr-text); outline: 0; background: #fff; }
 .live-line span { display: block; font-size: 15px; line-height: 1.75; color: var(--wr-text); word-break: break-word; }
 /* 三个说话人只在左侧细线色相上区分（同一蓝的深浅，不引入第二个强调色） */
 .live-line.spk-1 { border-left-color: var(--wr-accent); }
@@ -453,7 +459,7 @@ body, button, input, textarea, select { font-family: var(--wr-font-ui); }
 /* 底部操作条：标记 / 大暂停 / 结束。高度固定，底部留安全区，不被手势条遮挡 */
 .live-bar {
   flex: 0 0 auto; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; justify-items: center;
-  padding: 10px 18px calc(12px + var(--safe-bottom)); border-top: 1px solid var(--wr-line); background: #fff;
+  padding-top: 10px; padding-bottom: calc(12px + var(--safe-bottom)); border-top: 1px solid var(--wr-line); background: #fff;
 }
 .live-tool {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-width: var(--wr-tap); min-height: var(--wr-tap);
@@ -470,14 +476,20 @@ body, button, input, textarea, select { font-family: var(--wr-font-ui); }
 }
 .live-main:hover { background: var(--wr-accent-press); }
 .live-main svg { width: 26px; height: 26px; stroke-width: 2; fill: currentColor; }
+.live-main:disabled { opacity: .6; cursor: default; }
 
-/* 桌面端宽度下保持整屏也居中，避免超宽 */
-@media (min-width: 761px) {
-  .recorder-page.is-live { padding-top: 18px; }
-  .live-head, .live-flow, .live-bar, .live-hint { padding-left: max(18px, calc((100vw - 720px) / 2)); padding-right: max(18px, calc((100vw - 720px) / 2)); }
-  .live-head { padding-top: 0; }
-  .live-hint { padding-top: 8px; padding-bottom: 8px; }
-  .live-bar { padding-top: 10px; padding-bottom: 18px; }
-}
+/* 崩溃后留下的录音草稿：黄条提示，可恢复/丢弃 */
+.recorder-draft { display: flex; align-items: center; gap: 10px; margin: 12px 0; padding: 12px 14px; border: 1px solid #f0d9a8; background: #fff8e6; border-radius: 8px; }
+.recorder-draft > div { flex: 1; display: grid; gap: 3px; }
+.recorder-draft b { font-size: 13px; color: #6b5320; }
+.recorder-draft small { font-size: 11px; color: #8c7a52; }
+
+/* 录音详情：结构化文稿，时间戳可点跳转 */
+.recorder-lines { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; max-height: 260px; overflow-y: auto; }
+.recorder-lines li { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; line-height: 1.7; color: var(--wr-text); }
+.recorder-stamp { flex: 0 0 auto; height: 22px; padding: 0 7px; border: 1px solid var(--wr-line); border-radius: 4px; background: var(--wr-surface); color: var(--wr-accent); font-size: 11px; font-variant-numeric: tabular-nums; cursor: pointer; }
+.recorder-stamp:disabled { color: var(--wr-text-3); cursor: default; }
+.recorder-edit summary { font-size: 11px; color: var(--wr-text-3); cursor: pointer; margin: 6px 0; }
+.recorder-edit textarea { width: 100%; box-sizing: border-box; border: 1px solid var(--wr-line); border-radius: 6px; padding: 10px; font-size: 13px; line-height: 1.7; color: var(--wr-text); }
 /* 徽标就绪态：压回单一蓝（Learning.css 的绿是旧主题残留） */
 .recorder-privacy.ready { color: var(--wr-accent); border-color: var(--wr-accent); }

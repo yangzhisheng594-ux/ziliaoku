@@ -5,6 +5,218 @@ use tauri_plugin_shell::process::CommandChild;
 #[cfg(target_os = "windows")]
 struct AsrChild(std::sync::Mutex<Option<CommandChild>>);
 
+/// 两个本机引擎的端口：雨课堂连接器 / 本地语音引擎
+#[cfg(target_os = "windows")]
+const YUKETANG_PORT: u16 = 39742;
+#[cfg(target_os = "windows")]
+const ASR_PORT: u16 = 39743;
+
+/// Windows 下两个 sidecar 的启动、清场与退出。
+///
+/// 背景：两个引擎都是 PyInstaller 单文件，运行时是「引导进程 + 真正干活的子进程」两层。
+/// 以前只 kill 直接子进程：主程序正常退出时可能留下引导进程，主程序被强制结束/崩溃时两层都留下。
+/// 残留的旧引擎一直占着端口，新版本引擎因端口冲突起不来，
+/// 结果就是「代码修了，前端却一直在跟上一版的旧进程说话」。
+#[cfg(target_os = "windows")]
+mod sidecars {
+    use std::ffi::c_void;
+    use std::io::{Read, Write};
+    use std::net::{TcpStream, ToSocketAddrs};
+    use std::process::{Command, Stdio};
+    use std::time::Duration;
+    use tauri_plugin_shell::process::CommandChild;
+
+    /// CREATE_NO_WINDOW：图形程序里调命令行工具不要闪黑框
+    const NO_WINDOW: u32 = 0x0800_0000;
+
+    /// 本机回环上连一个没人监听的端口，Windows 要 2 秒多才回「拒绝」，所以只等 250ms：
+    /// 有人监听时 1ms 内就连上，等不到就当没人。
+    fn connect(port: u16) -> Option<TcpStream> {
+        let address = format!("127.0.0.1:{port}").to_socket_addrs().ok()?.next()?;
+        TcpStream::connect_timeout(&address, Duration::from_millis(250)).ok()
+    }
+
+    /// 向本机引擎发一个极小的 HTTP 请求，返回响应正文。连不上返回 None。
+    fn http(port: u16, method: &str, path: &str) -> Option<String> {
+        let mut stream = connect(port)?;
+        stream.set_read_timeout(Some(Duration::from_millis(1500))).ok()?;
+        stream.set_write_timeout(Some(Duration::from_millis(800))).ok()?;
+        let request = format!(
+            "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+        );
+        stream.write_all(request.as_bytes()).ok()?;
+        let mut raw = Vec::new();
+        stream.read_to_end(&mut raw).ok()?;
+        let text = String::from_utf8_lossy(&raw).to_string();
+        Some(match text.find("\r\n\r\n") {
+            Some(index) => text[index + 4..].to_string(),
+            None => text,
+        })
+    }
+
+    /// 从一行 JSON 里取一个整数字段（引擎的状态接口都是扁平的小对象，不值得引入解析库）
+    fn json_u32(text: &str, key: &str) -> Option<u32> {
+        let start = text.find(&format!("\"{key}\""))? + key.len() + 2;
+        let rest = text[start..].trim_start().strip_prefix(':')?.trim_start();
+        rest.chars().take_while(char::is_ascii_digit).collect::<String>().parse().ok()
+    }
+
+    fn process_alive(pid: u32) -> bool {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
+            fn GetExitCodeProcess(handle: *mut c_void, code: *mut u32) -> i32;
+            fn CloseHandle(handle: *mut c_void) -> i32;
+        }
+        const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+        const STILL_ACTIVE: u32 = 259;
+        // SAFETY: 只查询这个进程的退出码，句柄用完即关
+        unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if handle.is_null() {
+                return false;
+            }
+            let mut code: u32 = 0;
+            let ok = GetExitCodeProcess(handle, &mut code) != 0;
+            CloseHandle(handle);
+            ok && code == STILL_ACTIVE
+        }
+    }
+
+    fn hidden(command: &mut Command) -> &mut Command {
+        use std::os::windows::process::CommandExt;
+        command
+            .creation_flags(NO_WINDOW)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+    }
+
+    /// 连同子进程一起结束（PyInstaller 的引导进程下面还有真正干活的那个）
+    fn kill_tree(pid: u32) {
+        let mut command = Command::new("taskkill");
+        let _ = hidden(&mut command)
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .status();
+    }
+
+    fn kill_by_name(names: &[&str]) {
+        for name in names {
+            let mut command = Command::new("taskkill");
+            let _ = hidden(&mut command).args(["/F", "/T", "/IM", name]).status();
+        }
+    }
+
+    /// 启动新引擎之前先清场：端口上如果已经坐着一份引擎，只可能是上一次没退干净的。
+    ///
+    /// - 带实例号、而且它的主程序还活着：那是另一个正在运行的应用实例的引擎，不动它。
+    /// - 带实例号但主程序已经没了：孤儿，按进程号连树结束。
+    /// - 不带实例号：更早的版本（没有自退逻辑），按映像名结束。
+    fn clear_stale(port: u16, status_path: &str, legacy_names: &[&str]) {
+        let Some(body) = http(port, "GET", status_path) else {
+            return;
+        };
+        if !body.contains("\"instance\"") {
+            eprintln!("[sidecar] 端口 {port} 上有不带实例号的旧引擎，按映像名结束");
+            kill_by_name(legacy_names);
+        } else {
+            let owner = json_u32(&body, "owner").unwrap_or(0);
+            if owner != 0 && process_alive(owner) {
+                eprintln!("[sidecar] 端口 {port} 上的引擎属于另一个还在运行的主程序（pid {owner}），保留");
+                return;
+            }
+            if let Some(pid) = json_u32(&body, "pid") {
+                eprintln!("[sidecar] 端口 {port} 上的引擎是残留实例（主程序已退出），结束 pid {pid}");
+                kill_tree(pid);
+            } else {
+                kill_by_name(legacy_names);
+            }
+        }
+        // 等端口真正放开，最多 2 秒；没放开也不拦，新引擎会自己报端口冲突
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while connect(port).is_some() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    pub fn instance_id() -> String {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|value| value.subsec_nanos())
+            .unwrap_or(0);
+        format!("{}-{}", std::process::id(), nanos)
+    }
+
+    pub fn spawn(
+        app: &tauri::AppHandle,
+        name: &str,
+        args: &[&str],
+        port: u16,
+        status_path: &str,
+        legacy_names: &[&str],
+        instance: &str,
+    ) -> Result<CommandChild, tauri_plugin_shell::Error> {
+        use tauri_plugin_shell::ShellExt;
+        clear_stale(port, status_path, legacy_names);
+        let mut command = app.shell().sidecar(name)?;
+        for arg in args {
+            command = command.arg(arg.to_string());
+        }
+        let (mut events, child) = command
+            .env("ZILIAOKU_PARENT_PID", std::process::id().to_string())
+            .env("ZILIAOKU_INSTANCE", instance)
+            .spawn()?;
+        // 引擎的输出管道必须有人收，否则写满以后引擎会卡住
+        tauri::async_runtime::spawn(async move {
+            while events.recv().await.is_some() {}
+        });
+        Ok(child)
+    }
+
+    /// 结束引擎：先连树杀（引导进程 + 干活的子进程），再收掉我们手里那个句柄。
+    pub fn stop(child: CommandChild) {
+        kill_tree(child.pid());
+        let _ = child.kill();
+    }
+}
+
+#[cfg(target_os = "windows")]
+struct ConnectorChild(std::sync::Mutex<Option<CommandChild>>);
+
+/// Windows 桌面版：启动两个本机引擎（清场 → 拉起），失败不拖垮主应用。
+/// 放在后台线程里做：清场要探测端口，不该让窗口等。
+#[cfg(target_os = "windows")]
+fn start_sidecars(app: tauri::AppHandle) {
+    let instance = sidecars::instance_id();
+
+    match sidecars::spawn(
+        &app,
+        "yuketang-connector",
+        &["serve"],
+        YUKETANG_PORT,
+        "/status",
+        &["yuketang-connector.exe", "yuketang-connector-x86_64-pc-windows-msvc.exe"],
+        &instance,
+    ) {
+        Ok(child) => { app.manage(ConnectorChild(std::sync::Mutex::new(Some(child)))); }
+        Err(error) => eprintln!("[yuketang-connector] 启动失败：{error}"),
+    }
+
+    // 本地语音引擎 sidecar：失败不影响主应用（前端会显示「引擎未就绪」）
+    match sidecars::spawn(
+        &app,
+        "asr-connector",
+        &[],
+        ASR_PORT,
+        "/health",
+        &["asr-connector.exe", "asr-connector-x86_64-pc-windows-msvc.exe"],
+        &instance,
+    ) {
+        Ok(child) => { app.manage(AsrChild(std::sync::Mutex::new(Some(child)))); }
+        Err(error) => eprintln!("[asr-connector] 启动失败：{error}"),
+    }
+}
+
 #[tauri::command]
 fn rain_import_supported() -> bool {
   cfg!(target_os = "windows")
@@ -59,33 +271,10 @@ pub fn run() {
     .setup(|app| {
       #[cfg(target_os = "windows")]
       {
-        use tauri_plugin_shell::ShellExt;
-        let (mut events, child) = app
-          .handle()
-          .shell()
-          .sidecar("yuketang-connector")?
-          .args(["serve"])
-          .spawn()?;
-        app.manage(std::sync::Mutex::<Option<CommandChild>>::new(Some(child)));
-        tauri::async_runtime::spawn(async move {
-            while events.recv().await.is_some() {}
-        });
-
-        // 本地语音引擎 sidecar：失败不影响主应用（前端会显示「引擎未就绪」）
-        let asr = app
-            .handle()
-            .shell()
-            .sidecar("asr-connector")
-            .and_then(|command| command.spawn());
-        match asr {
-            Ok((mut events, child)) => {
-                app.manage(AsrChild(std::sync::Mutex::new(Some(child))));
-                tauri::async_runtime::spawn(async move {
-                    while events.recv().await.is_some() {}
-                });
-            }
-            Err(error) => eprintln!("[asr-connector] 启动失败：{error}"),
-        }
+        let handle = app.handle().clone();
+        std::thread::Builder::new()
+          .name("sidecars".into())
+          .spawn(move || start_sidecars(handle))?;
       }
       if cfg!(debug_assertions) {
         app.handle().plugin(
@@ -101,10 +290,11 @@ pub fn run() {
     .run(|app_handle: &tauri::AppHandle, event: tauri::RunEvent| {
       #[cfg(target_os = "windows")]
       if matches!(event, tauri::RunEvent::Exit) {
-        if let Some(child) = app_handle.try_state::<std::sync::Mutex<Option<CommandChild>>>() {
-          if let Ok(mut process) = child.lock() {
+        // 主程序退出：两个引擎连树结束。引擎自己也有看护（主程序没了就自退），这里是正常退出路径。
+        if let Some(child) = app_handle.try_state::<ConnectorChild>() {
+          if let Ok(mut process) = child.0.lock() {
             if let Some(process) = process.take() {
-              let _ = process.kill();
+              sidecars::stop(process);
             }
           }
         }
@@ -112,7 +302,7 @@ pub fn run() {
         if let Some(asr) = app_handle.try_state::<AsrChild>() {
           if let Ok(mut process) = asr.0.lock() {
             if let Some(process) = process.take() {
-              let _ = process.kill();
+              sidecars::stop(process);
             }
           }
         }

@@ -5,9 +5,12 @@
  */
 
 const DATABASE = 'ziliaoku-learning'
-const VERSION = 1
+// v2：新增 recorder-drafts（录音中的草稿，应用崩溃/断电能找回文稿与音频）
+const VERSION = 2
 
 export type Mark = { id: string; offsetMs: number; label: string }
+/** 录音文稿里的一句话：说话人、文本、起点（毫秒）。点时间戳能跳回音频对应位置。 */
+export type TranscriptEntry = { speaker: string; text: string; offsetMs: number; endMs?: number }
 export type Recording = {
   id: string
   title: string
@@ -17,6 +20,22 @@ export type Recording = {
   blob?: Blob
   marks: Mark[]
   transcript: string
+  /** 结构化文稿（旧记录没有）；有了它才能点时间戳跳转 */
+  lines?: TranscriptEntry[]
+  /** 这条录音里说话人显示名（spk-1 → 老师），旧记录没有 */
+  speakerNames?: Record<string, string>
+}
+
+/** 录音中定期落盘的草稿：正常结束会删掉，只有崩溃/断电时它才会留下来。 */
+export type RecordingDraft = {
+  id: 'draft'
+  mode: string
+  startedAt: number
+  elapsedMs: number
+  savedAt: number
+  marks: Mark[]
+  lines: TranscriptEntry[]
+  blob?: Blob
 }
 
 export type Point = { x: number; y: number }
@@ -94,9 +113,9 @@ export type Feedback = {
   createdAt: number
 }
 
-type StoreName = 'recordings' | 'annotations' | 'materials' | 'questions' | 'attempts' | 'reviews' | 'comments' | 'feedbacks' | 'meta'
+type StoreName = 'recordings' | 'recorder-drafts' | 'annotations' | 'materials' | 'questions' | 'attempts' | 'reviews' | 'comments' | 'feedbacks' | 'meta'
 
-const STORES: StoreName[] = ['recordings', 'annotations', 'materials', 'questions', 'attempts', 'reviews', 'comments', 'feedbacks', 'meta']
+const STORES: StoreName[] = ['recordings', 'recorder-drafts', 'annotations', 'materials', 'questions', 'attempts', 'reviews', 'comments', 'feedbacks', 'meta']
 
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {

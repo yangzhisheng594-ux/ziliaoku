@@ -26,6 +26,56 @@ recommendation_lock = threading.Lock()
 recommendation_cache: Dict[str, Any] = {"expires_at": 0.0, "courses": [], "trees": {}}
 recommendation_cache["errors"] = []
 RECENT_COURSE_DAYS = 210
+
+# 主程序启动连接器时通过环境变量告知自己的进程号：主程序没了，连接器必须自己退出。
+# 否则主程序被强制结束/崩溃后它会变成孤儿进程一直占着端口，新版本连接器因端口冲突起不来。
+OWNER_PID = int(os.environ.get("ZILIAOKU_PARENT_PID", "0") or 0)
+INSTANCE = os.environ.get("ZILIAOKU_INSTANCE", "") or f"py-{os.getpid()}-{int(time.time())}"
+
+
+def start_owner_watchdog() -> None:
+    """盯着主程序：主程序一退出，连接器立刻自己收摊。"""
+    if os.name != "nt":
+        parent = os.getppid()
+
+        def watch_posix() -> None:
+            while True:
+                time.sleep(2)
+                if os.getppid() != parent:
+                    print("[connector] 主程序已退出，连接器随之退出", file=sys.stderr, flush=True)
+                    os._exit(0)
+
+        threading.Thread(target=watch_posix, daemon=True).start()
+        return
+
+    pid = OWNER_PID or os.getppid()
+    if pid <= 0:
+        return
+
+    from ctypes import wintypes
+
+    kernel32 = ctypes.windll.kernel32
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.WaitForSingleObject.restype = wintypes.DWORD
+    kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    # SYNCHRONIZE：只为了等它结束
+    handle = kernel32.OpenProcess(0x00100000, False, pid)
+    if not handle:
+        print(f"[connector] 主程序（pid {pid}）已经不在，连接器不启动", file=sys.stderr, flush=True)
+        os._exit(0)
+
+    def watch_windows() -> None:
+        kernel32.WaitForSingleObject(wintypes.HANDLE(handle), 0xFFFFFFFF)
+        print("[connector] 主程序已退出，连接器随之退出", file=sys.stderr, flush=True)
+        os._exit(0)
+
+    threading.Thread(target=watch_windows, daemon=True).start()
+
+
+def owner_info() -> Dict[str, Any]:
+    """随状态接口一起返回：主程序据此分辨「还在用的引擎」和「上次没退干净的残留」。"""
+    return {"instance": INSTANCE, "pid": os.getpid(), "owner": OWNER_PID}
 DATE_KEYS = {
     "start_time", "end_time", "start_at", "end_at", "start_date", "end_date",
     "course_start_time", "course_end_time", "classroom_start_time", "classroom_end_time",
@@ -346,12 +396,12 @@ class Handler(BaseHTTPRequestHandler):
                     name = state["name"]
                 if thread is not None and thread.is_alive():
                     qr = ykt.CACHE_DIR / "wechat-login-qrcode.jpg"
-                    self._json({"state": "waiting_scan" if qr.exists() else "connecting", "qr": qr.exists()})
+                    self._json({**owner_info(), "state": "waiting_scan" if qr.exists() else "connecting", "qr": qr.exists()})
                     return
                 if error:
-                    self._json({"state": "error", "message": error})
+                    self._json({**owner_info(), "state": "error", "message": error})
                     return
-                self._json({"state": login, "name": name})
+                self._json({**owner_info(), "state": login, "name": name})
                 return
             if parsed.path == "/qr":
                 qr = ykt.CACHE_DIR / "wechat-login-qrcode.jpg"
@@ -490,6 +540,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
+    start_owner_watchdog()
     data_dir = Path(os.environ.get("APPDATA", str(Path.home()))) / "资料哭" / "雨课堂"
     data_dir.mkdir(parents=True, exist_ok=True)
     ykt.SCRIPT_DIR = data_dir

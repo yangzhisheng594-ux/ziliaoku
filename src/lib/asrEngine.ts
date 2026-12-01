@@ -6,19 +6,35 @@ import { newId } from './localStore'
 
 const BASE = 'http://127.0.0.1:39743'
 
-export type SpeakerId = 'spk-1' | 'spk-2' | 'spk-3'
-export const SPEAKER_IDS: SpeakerId[] = ['spk-1', 'spk-2', 'spk-3']
-export const DEFAULT_SPEAKER_NAMES: Record<SpeakerId, string> = { 'spk-1': '说话人一', 'spk-2': '说话人二', 'spk-3': '说话人三' }
+/** 引擎一次录音里最多区分 6 个说话人（按音色聚类，名字可改）。 */
+export type SpeakerId = 'spk-1' | 'spk-2' | 'spk-3' | 'spk-4' | 'spk-5' | 'spk-6'
+export const SPEAKER_IDS: SpeakerId[] = ['spk-1', 'spk-2', 'spk-3', 'spk-4', 'spk-5', 'spk-6']
+export const DEFAULT_SPEAKER_NAMES: Record<SpeakerId, string> = {
+  'spk-1': '说话人一', 'spk-2': '说话人二', 'spk-3': '说话人三', 'spk-4': '说话人四', 'spk-5': '说话人五', 'spk-6': '说话人六',
+}
+export function isSpeakerId(value: unknown): value is SpeakerId {
+  return typeof value === 'string' && (SPEAKER_IDS as string[]).includes(value)
+}
 
 export type TranscriptLine = {
   id: string
   speaker: SpeakerId | 'unknown'
   text: string
+  /** 这句话在录音时间轴上的起点（毫秒，已扣除暂停的时间） */
   offsetMs: number
+  /** 这句话结束的时间点（毫秒）；旧数据没有 */
+  endMs?: number
   final: boolean
 }
 
-export type EngineStatus = { ok: boolean; asr: boolean; speaker: boolean; ocr: boolean; speakers: SpeakerId[] }
+/** sidecar 单次定稿返回的一句话：文本 + 起止秒 + 说话人 */
+export type AsrSegment = { text: string; start?: number; end?: number; speaker?: string }
+
+export type EngineStatus = {
+  ok: boolean; asr: boolean; speaker: boolean; ocr: boolean; speakers: string[]
+  /** 下面这些是新版 sidecar 才有的身份字段，旧版残留进程不会带 */
+  instance?: string; pid?: number; owner?: number; build?: string; source?: string
+}
 
 async function request<T>(path: string, body?: unknown): Promise<T> {
   const response = await fetch(`${BASE}${path}`, {
@@ -90,11 +106,22 @@ function toBase64(pcm: Int16Array): string {
   return btoa(binary)
 }
 
-export type AsrResult = { text: { text: string }[]; partial: string }
+export type AsrResult = { text: AsrSegment[]; partial: string }
 
-/** 分片按 sid 顺序送：由调用方保证串行（同一时刻只有一个请求在飞）。 */
-export function acceptAudio(pcm: Int16Array, sid?: string): Promise<AsrResult> {
-  return request<AsrResult>('/asr/accept', sid ? { pcm: toBase64(pcm), sid } : { pcm: toBase64(pcm) })
+/**
+ * 分片按 sid 顺序送：由调用方保证串行（同一时刻只有一个请求在飞）。
+ * t 是这片音频在录音时间轴上的起点（秒），引擎用它给每句话标起止时间，暂停后依然连续。
+ */
+export function acceptAudio(pcm: Int16Array, sid?: string, t?: number): Promise<AsrResult> {
+  const payload: Record<string, unknown> = { pcm: toBase64(pcm) }
+  if (sid) payload.sid = sid
+  if (typeof t === 'number' && Number.isFinite(t) && t >= 0) payload.t = t
+  return request<AsrResult>('/asr/accept', payload)
+}
+
+/** 把还含在嘴里的半句立刻定稿：暂停/结束时调用，否则最后一句要等 1.5 秒静音才出来。 */
+export function flushAsr(sid?: string): Promise<{ text: AsrSegment[] }> {
+  return request<{ text: AsrSegment[] }>('/asr/flush', sid ? { sid } : {})
 }
 
 export function resetAsr(sid?: string): Promise<{ ok: boolean }> {
@@ -124,6 +151,6 @@ export function recognizeImage(image: Blob): Promise<{ lines: OcrLine[] }> {
   })
 }
 
-export function newTranscriptLine(speaker: SpeakerId | 'unknown', text: string, offsetMs: number, final = true): TranscriptLine {
-  return { id: newId('line'), speaker, text, offsetMs, final }
+export function newTranscriptLine(speaker: SpeakerId | 'unknown', text: string, offsetMs: number, final = true, endMs?: number): TranscriptLine {
+  return { id: newId('line'), speaker, text, offsetMs, final, ...(endMs === undefined ? {} : { endMs }) }
 }
