@@ -15,6 +15,7 @@ import {
   formatDuration, getAll, newId, put, remove,
   type Mark, type Recording, type RecordingDraft, type TranscriptEntry,
 } from './lib/localStore'
+import { AiOutline } from './AiOutline'
 
 /** 跑在哪种壳里：安卓原生包 / Windows 桌面包 / 浏览器预览。决定走本机引擎还是系统语音服务。 */
 type Platform = 'android' | 'desktop' | 'web'
@@ -873,6 +874,7 @@ export function Recorder() {
               <details className="recorder-edit"><summary>编辑文稿文字</summary>
                 <textarea value={draftTranscript} onChange={e => setDraftTranscript(e.target.value)} rows={6} />
               </details>
+              <AiOutline lines={record.lines.map(line => ({ offsetMs: line.offsetMs, text: line.text, speaker: line.speaker }))} jump={jump} />
             </> : <label className="field-label">转写文稿（可修改）<textarea value={draftTranscript} onChange={e => setDraftTranscript(e.target.value)} rows={5} /></label>}
             {record.marks.length > 0 && <div className="recorder-detail-marks">{record.marks.map(mark => <button key={mark.id} onClick={() => jump(mark.offsetMs)}>{formatDuration(mark.offsetMs)} · {mark.label}</button>)}</div>}
             <div className="modal-footer"><span>音频与文稿仅存本机</span><button className="button button-primary" onClick={() => void saveMeta()}><Check size={15} />保存</button><button className="button button-secondary" onClick={() => setOpenId('')}><X size={15} />收起</button></div>

@@ -1,6 +1,6 @@
 [package]
 name = "ziliaoku"
-version = "0.8.5"
+version = "0.8.6"
 description = "资料哭（ZILIAOKU）— 大学生个人学习工作台：录课、实时转写、资料库、雨课堂、真题"
 authors = ["杨志胜 <yangzhisheng594@gmail.com>"]
 license = "MIT"
@@ -28,6 +28,7 @@ tauri-plugin-fs = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-sql = { version = "2", features = ["sqlite"] }
 tauri-plugin-shell = "2"
+
 
 
 

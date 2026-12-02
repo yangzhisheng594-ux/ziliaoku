@@ -1,7 +1,7 @@
 {
   "name": "ziliaoku",
   "private": true,
-  "version": "0.8.5",
+  "version": "0.8.6",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -58,3 +58,4 @@
   },
   "homepage": "https://github.com/yangzhisheng594-ux/ziliaoku#readme"
 }
+
