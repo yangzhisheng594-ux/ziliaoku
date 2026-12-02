@@ -20,7 +20,9 @@
 - README 重构成标准结构（badges / 功能 / 快速开始 / 架构 / 文档索引 / 贡献 / 许可证）；
 - `src-tauri/Cargo.toml` 元数据从脚手架默认值改成真实信息。
 
-**验证**：本机 `npm run build`、`vitest run`、`ux-patrol`、`ux-style` 全绿；连接器 `python -m unittest discover` 26 项通过。
+**验证**：本机 `npm run build`、`vitest run`、`ux-patrol`、`ux-style` 全绿；连接器 `python -m unittest discover` 26 项通过；GitHub CI 首次运行通过。
+
+**踩到的坑（下次直接用）**：Actions 里的 `GITHUB_TOKEN` **不能推送 `.github/workflows/*` 文件**，它会报 creating-or-updating-workflow 权限错误、10 秒内失败。解法：业务提交走 bundle→Actions，`ci.yml` 这类 workflow 文件用带 `workflow` 权限的账号令牌经 API 单独写到 main，本地把这个文件放进 `.git/info/exclude`。导入工作流统一用 `git rebase origin/main` 再接 push，能吸收这类「远端比本地多一个提交」的偏差。
 
 ---
 
