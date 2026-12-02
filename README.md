@@ -106,6 +106,7 @@ node scripts/loop/loop.mjs # 全部门禁，任一不绿不出包
 | [docs/OPEN_SOURCE_RESEARCH.md](docs/OPEN_SOURCE_RESEARCH.md) | 每个模块查了哪些开源方案、许可证、为什么用/不用 |
 | [docs/PRODUCT_ROADMAP.md](docs/PRODUCT_ROADMAP.md) | 五个模块现状与阶段计划、明确不做的事 |
 | [docs/IMPLEMENTATION_LOG.md](docs/IMPLEMENTATION_LOG.md) | 每轮 LOOP 的问题、做法、验证结果 |
+| [docs/qa/测试标准与执行手册.md](docs/qa/测试标准与执行手册.md) | 测试标准：用户画像、旅程剧本、场景矩阵、量化门槛、取证规范、缺陷写法 |
 | [docs/00-文档总览与开发模型.md](docs/00-文档总览与开发模型.md) | 早期设计与开发模型（历史文档，编号 00~21） |
 | [CHANGELOG.md](CHANGELOG.md) | 版本变更 |
 
