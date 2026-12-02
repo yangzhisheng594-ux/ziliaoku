@@ -1,0 +1,41 @@
+name: Feature request
+description: 提一个功能或改进
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提之前先看一眼 `docs/PRODUCT_ROADMAP.md`，可能已经在计划里。
+        也请顺手查一下 GitHub 有没有现成开源方案——这个项目优先复用，不重复造轮子。
+  - type: textarea
+    id: problem
+    attributes:
+      label: 你想解决什么
+      description: 说场景，不要先说方案
+      placeholder: "上课记不过来，回宿舍想按老师的原话复习，现在只能拖进度条听"
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 你希望的解决方式
+  - type: textarea
+    id: upstream
+    attributes:
+      label: 有没有现成开源方案
+      description: 仓库地址 + 许可证（可选）
+  - type: dropdown
+    id: area
+    attributes:
+      label: 属于哪块
+      options:
+        - 录课 / 转写
+        - AI 学习（总结 / 问答）
+        - 资料库 / 阅读器
+        - 雨课堂
+        - 真题 / 刷题
+        - 界面与体验
+        - 其他
+    validations:
+      required: true

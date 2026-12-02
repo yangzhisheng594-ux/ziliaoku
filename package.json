@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "app": "npm run connector:build && tauri dev",
-    "connector:build": "node scripts/write-build-info.mjs && node scripts/build-connector.mjs", "test:unit": "vitest run",
+    "connector:build": "node scripts/write-build-info.mjs && node scripts/build-connector.mjs",
+    "test:unit": "vitest run",
     "asr:models": "python scripts/download-models.py",
     "asr:build": "node scripts/write-build-info.mjs && .venv-asr\\Scripts\\python.exe -m PyInstaller --onefile --noconsole --clean --name asr-connector-x86_64-pc-windows-msvc --distpath src-tauri/binaries --workpath src-tauri/target/pyinstaller-asr --specpath src-tauri/target/pyinstaller-asr --add-data \"%CD%/src-tauri/resources/models;models\" --collect-data rapidocr_onnxruntime --hidden-import build_info --hidden-import rapidocr_onnxruntime.ch_ppocr_v3_det --hidden-import rapidocr_onnxruntime.ch_ppocr_v3_rec --hidden-import rapidocr_onnxruntime.ch_ppocr_v2_cls src-tauri/connector/asr_connector.py",
     "bundle": "npm run connector:build && npm run asr:build && tauri build --bundles nsis",
@@ -47,5 +48,13 @@
     "typescript": "~7.0.2",
     "vite": "^8.3.5",
     "vitest": "^5.1.2"
-  }
+  },
+  "description": "资料哭（ZILIAOKU）— 大学生个人学习工作台：录课、实时转写、资料库、雨课堂、真题",
+  "author": "杨志胜 <yangzhisheng594@gmail.com>",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yangzhisheng594-ux/ziliaoku.git"
+  },
+  "homepage": "https://github.com/yangzhisheng594-ux/ziliaoku#readme"
 }

@@ -1,10 +1,11 @@
 [package]
 name = "ziliaoku"
 version = "0.8.5"
-description = "A Tauri App"
-authors = ["you"]
-license = ""
-repository = ""
+description = "资料哭（ZILIAOKU）— 大学生个人学习工作台：录课、实时转写、资料库、雨课堂、真题"
+authors = ["杨志胜 <yangzhisheng594@gmail.com>"]
+license = "MIT"
+repository = "https://github.com/yangzhisheng594-ux/ziliaoku"
+homepage = "https://github.com/yangzhisheng594-ux/ziliaoku#readme"
 edition = "2024"
 rust-version = "1.90"
 

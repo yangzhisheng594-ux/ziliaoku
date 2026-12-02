@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 安全问题
+    url: https://github.com/yangzhisheng594-ux/ziliaoku/security/advisories/new
+    about: 漏洞请走私密渠道，不要开公开 Issue
+  - name: 使用说明与已知限制
+    url: https://github.com/yangzhisheng594-ux/ziliaoku#readme
+    about: 先看 README 的「已知限制」，很多问题那里写了
