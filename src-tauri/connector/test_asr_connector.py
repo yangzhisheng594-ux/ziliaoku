@@ -4,6 +4,7 @@
 门禁 scripts/loop/sidecar-unit.mjs 会自动跑。
 """
 import base64
+import io
 import struct
 import unittest
 from unittest.mock import patch
@@ -124,6 +125,44 @@ class IdentifySpeakerTests(unittest.TestCase):
     def test_identify_without_enrolled_speakers_is_unknown(self):
         with patch.dict(connector.speakers, {}, clear=True):
             self.assertEqual(connector.identify_speaker([1.0, 0.0, 0.0]), "unknown")
+
+
+class BodyParseTests(unittest.TestCase):
+    """坏请求体回 400，不该像以前那样整段被 except Exception 兜成 500（A14）。"""
+
+    class _Handler(connector.Handler):
+        def __init__(self, raw: bytes = b"", length=None):
+            self.rfile = io.BytesIO(raw)
+            self.headers = {} if length is None else {"Content-Length": length}
+
+    def test_valid_json_object_is_parsed(self):
+        handler = self._Handler('{"sid": "a"}'.encode(), "12")
+        self.assertEqual(handler._body(), {"sid": "a"})
+
+    def test_empty_body_is_empty_dict(self):
+        self.assertEqual(self._Handler(b"", "0")._body(), {})
+
+    def test_broken_json_raises_bad_request(self):
+        with self.assertRaises(connector.BadRequest):
+            self._Handler(b"{oops", "5")._body()
+
+    def test_non_object_json_raises_bad_request(self):
+        with self.assertRaises(connector.BadRequest):
+            self._Handler(b"[1,2]", "5")._body()
+
+    def test_non_utf8_body_raises_bad_request(self):
+        with self.assertRaises(connector.BadRequest):
+            self._Handler(b"\xff\xfe", "2")._body()
+
+    def test_non_numeric_length_raises_bad_request(self):
+        with self.assertRaises(connector.BadRequest):
+            self._Handler(b"", "abc")._body()
+
+    def test_negative_and_oversized_lengths_raise_bad_request(self):
+        with self.assertRaises(connector.BadRequest):
+            self._Handler(b"", "-1")._body()
+        with self.assertRaises(connector.BadRequest):
+            self._Handler(b"", str(connector.MAX_BODY_BYTES + 1))._body()
 
 
 if __name__ == "__main__":

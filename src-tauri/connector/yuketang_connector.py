@@ -20,11 +20,35 @@ import changjiang_yuketang_cli as ykt
 
 state: Dict[str, Any] = {"thread": None, "error": "", "login": "checking", "name": ""}
 state_lock = threading.Lock()
+# 允许调用本机连接器的页面来源（资料哭自己的 WebView）
+ALLOWED_ORIGINS = (
+    "http://localhost:5173",
+    "http://localhost:1420",
+    "http://tauri.localhost",
+    "https://tauri.localhost",
+)
 course_lock = threading.Lock()
 course_cache: Dict[str, Any] = {"expires_at": 0.0, "courses": []}
 recommendation_lock = threading.Lock()
 recommendation_cache: Dict[str, Any] = {"expires_at": 0.0, "courses": [], "trees": {}}
 recommendation_cache["errors"] = []
+# 缓存代号：清缓存只加一位数字，不再等正在跑的抓取释放锁。
+# 以前 /login、/logout 里的 clear_course_caches() 会阻塞在 recommendation_lock 上，
+# 登录失效时点重登就卡住（A06）。
+epoch_lock = threading.Lock()
+cache_epoch = 0
+
+
+def bump_cache_epoch() -> int:
+    global cache_epoch
+    with epoch_lock:
+        cache_epoch += 1
+        return cache_epoch
+
+
+def current_cache_epoch() -> int:
+    with epoch_lock:
+        return cache_epoch
 RECENT_COURSE_DAYS = 210
 
 # 主程序启动连接器时通过环境变量告知自己的进程号：主程序没了，连接器必须自己退出。
@@ -251,10 +275,10 @@ def _semester_label(classroom: Dict[str, Any], tree: Dict[str, Any]) -> str:
 
 
 def clear_course_caches() -> None:
-    with recommendation_lock:
-        recommendation_cache.update({"expires_at": 0.0, "courses": [], "trees": {}, "errors": []})
-    with course_lock:
-        course_cache.update({"expires_at": 0.0, "courses": []})
+    # 只抬代号 + 就地清空，不抢任何一把锁：登录/登出线程永远不会被慢抓取堵住（A06）
+    bump_cache_epoch()
+    recommendation_cache.update({"expires_at": 0.0, "courses": [], "trees": {}, "errors": []})
+    course_cache.update({"expires_at": 0.0, "courses": []})
 
 
 def mark_logged_out(message: str = "雨课堂登录已失效，请重新扫码登录") -> None:
@@ -267,92 +291,95 @@ def get_current_student_courses(refresh: bool = False) -> Any:
     with course_lock:
         if not refresh and course_cache["expires_at"] > time.monotonic():
             return course_cache["courses"]
-        client = ykt.YktClient()
-        client.check_status()
-        courses = [item for item in ykt.discover_classrooms(client, student_only=True, include_archived=True) if item.get("classroom_id")]
-        course_cache["courses"] = courses
-        course_cache["expires_at"] = time.monotonic() + 45
-        return courses
+    epoch = current_cache_epoch()
+    # 网络请求放在锁外面：登录失效重登时清缓存不会被一次慢请求拖住（A06）
+    client = ykt.YktClient()
+    client.check_status()
+    courses = [item for item in ykt.discover_classrooms(client, student_only=True, include_archived=True) if item.get("classroom_id")]
+    with course_lock:
+        if epoch == current_cache_epoch():
+            course_cache["courses"] = courses
+            course_cache["expires_at"] = time.monotonic() + 45
+    return courses
 
 
 def get_recommended_student_courses(refresh: bool = False) -> tuple[list[Dict[str, Any]], Dict[str, Dict[str, Any]]]:
     with recommendation_lock:
         if not refresh and recommendation_cache["expires_at"] > time.monotonic():
             return recommendation_cache["courses"], recommendation_cache["trees"]
-        classrooms = get_current_student_courses(refresh=refresh)
-        def inspect(classroom: Dict[str, Any]) -> Tuple[Dict[str, Any], Optional[Dict[str, Any]], str]:
-            client = ykt.YktClient()
-            client.auto_save = False
-            tree = ykt.get_course_tree(client, classroom)
-            if tree and _has_courseware(tree):
-                tree["_resolved_lessons"] = ykt.discover_lessons(client, [classroom], course_trees={str(classroom["classroom_id"]): tree})
-            return classroom, tree, ""
+    epoch = current_cache_epoch()
+    # 计算阶段不持锁：一次慢抓取不该把登录/登出时的清缓存挡住（A06）
+    classrooms = get_current_student_courses(refresh=refresh)
+    def inspect(classroom: Dict[str, Any]) -> Tuple[Dict[str, Any], Optional[Dict[str, Any]], str]:
+        client = ykt.YktClient()
+        client.auto_save = False
+        tree = ykt.get_course_tree(client, classroom)
+        if tree and _has_courseware(tree):
+            tree["_resolved_lessons"] = ykt.discover_lessons(client, [classroom], course_trees={str(classroom["classroom_id"]): tree})
+        return classroom, tree, ""
 
-        available: list[tuple[Dict[str, Any], Dict[str, Any]]] = []
-        errors: list[Dict[str, str]] = []
-        if classrooms:
-            with ThreadPoolExecutor(max_workers=min(2, len(classrooms))) as pool:
-                results = iter(pool.map(inspect, classrooms))
-                for classroom in classrooms:
-                    try:
-                        scanned_classroom, tree, _ = next(results)
-                    except Exception as exc:
-                        # 附带最后一段堆栈，避免只显示裸 "[Errno 22] Invalid argument" 无法定位
-                        error = str(exc)
-                        detail = "".join(traceback.format_exception_only(type(exc), exc)).strip()
-                        tb = traceback.format_exc().strip().splitlines()
-                        frames = [line.strip() for line in tb if 'File "' in line][-2:]
-                        if frames:
-                            detail += " @ " + " | ".join(frames)
-                        errors.append({"course": classroom.get("course_name") or classroom.get("classroom_name") or str(classroom.get("classroom_id")), "error": detail or error})
-                        if "HTTP 429" in error or "HTTP 403" in error:
-                            errors.append({"course": "", "error": "雨课堂暂时限制了请求，请停止刷新并稍后再试。"})
-                            break
-                        continue
-                    classroom = scanned_classroom
-                    if tree and _has_courseware(tree):
-                        tree.setdefault("_resolved_lessons", [])
-                        available.append((classroom, tree))
-        def sort_key(item: Tuple[Dict[str, Any], Dict[str, Any]]) -> Tuple[int, int, int, int, float, str]:
-            try:
-                semester = _semester_rank(item[0], item[1])
-                score, latest, title = _course_priority(item[0], item[1])
-            except Exception:
-                title = str(item[0].get("course_name") or item[0].get("classroom_name") or "")
-                return 0, 0, 0, 0, 0.0, title
-            return -semester[0], -semester[1], -semester[2], -score, -latest, title
+    available: list[tuple[Dict[str, Any], Dict[str, Any]]] = []
+    errors: list[Dict[str, str]] = []
+    if classrooms:
+        with ThreadPoolExecutor(max_workers=min(2, len(classrooms))) as pool:
+            results = iter(pool.map(inspect, classrooms))
+            for classroom in classrooms:
+                try:
+                    scanned_classroom, tree, _ = next(results)
+                except Exception as exc:
+                    # 附带最后一段堆栈，避免只显示裸 "[Errno 22] Invalid argument" 无法定位
+                    error = str(exc)
+                    detail = "".join(traceback.format_exception_only(type(exc), exc)).strip()
+                    tb = traceback.format_exc().strip().splitlines()
+                    frames = [line.strip() for line in tb if 'File "' in line][-2:]
+                    if frames:
+                        detail += " @ " + " | ".join(frames)
+                    errors.append({"course": classroom.get("course_name") or classroom.get("classroom_name") or str(classroom.get("classroom_id")), "error": detail or error})
+                    if "HTTP 429" in error or "HTTP 403" in error:
+                        errors.append({"course": "", "error": "雨课堂暂时限制了请求，请停止刷新并稍后再试。"})
+                        break
+                    continue
+                classroom = scanned_classroom
+                if tree and _has_courseware(tree):
+                    tree.setdefault("_resolved_lessons", [])
+                    available.append((classroom, tree))
+    def sort_key(item: Tuple[Dict[str, Any], Dict[str, Any]]) -> Tuple[int, int, int, int, float, str]:
+        try:
+            semester = _semester_rank(item[0], item[1])
+            score, latest, title = _course_priority(item[0], item[1])
+        except Exception:
+            title = str(item[0].get("course_name") or item[0].get("classroom_name") or "")
+            return 0, 0, 0, 0, 0.0, title
+        return -semester[0], -semester[1], -semester[2], -score, -latest, title
 
-        available.sort(key=sort_key)
-        if any("UNAUTHENTICATED" in item.get("error", "") or "not logged in" in item.get("error", "").lower() for item in errors):
-            mark_logged_out()
-            raise ykt.ApiError("not logged in: UNAUTHENTICATED")
-        courses = []
-        trees: Dict[str, Dict[str, Any]] = {}
-        for classroom, tree in available:
-            filtered = {**classroom, "semester_label": _semester_label(classroom, tree), "presentation_count": sum(len(lesson.presentation_ids) for lesson in tree["_resolved_lessons"]), "courseware_count": _courseware_count(tree), "resolution_pending": not bool(tree["_resolved_lessons"])}
-            courses.append(filtered)
-            trees[str(classroom.get("classroom_id"))] = tree
-        recommendation_cache["courses"] = courses
-        recommendation_cache["trees"] = trees
-        recommendation_cache["errors"] = errors
-        recommendation_cache["expires_at"] = time.monotonic() + 300
-        return courses, trees
+    available.sort(key=sort_key)
+    if any("UNAUTHENTICATED" in item.get("error", "") or "not logged in" in item.get("error", "").lower() for item in errors):
+        mark_logged_out()
+        raise ykt.ApiError("not logged in: UNAUTHENTICATED")
+    courses = []
+    trees: Dict[str, Dict[str, Any]] = {}
+    for classroom, tree in available:
+        filtered = {**classroom, "semester_label": _semester_label(classroom, tree), "presentation_count": sum(len(lesson.presentation_ids) for lesson in tree["_resolved_lessons"]), "courseware_count": _courseware_count(tree), "resolution_pending": not bool(tree["_resolved_lessons"])}
+        courses.append(filtered)
+        trees[str(classroom.get("classroom_id"))] = tree
+    with recommendation_lock:
+        # 抓取期间有人清了缓存（重新登录/登出）就别把旧结果写回去
+        if epoch == current_cache_epoch():
+            recommendation_cache["courses"] = courses
+            recommendation_cache["trees"] = trees
+            recommendation_cache["errors"] = errors
+            recommendation_cache["expires_at"] = time.monotonic() + 300
+    return courses, trees
 
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "ZiliaokuConnector/1.0"
-
     def log_message(self, format: str, *args: Any) -> None:
         return
 
     def _cors(self) -> None:
         origin = self.headers.get("Origin", "")
-        if origin in (
-            "http://localhost:5173",
-            "http://localhost:1420",
-            "http://tauri.localhost",
-            "https://tauri.localhost",
-        ):
+        if origin in ALLOWED_ORIGINS:
             self.send_header("Access-Control-Allow-Origin", origin)
             self.send_header("Vary", "Origin")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
@@ -379,6 +406,21 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + quoted)
         self.end_headers()
         self.wfile.write(raw)
+
+    def _forbidden_if_cross_site(self) -> bool:
+        """只接受资料哭自身页面发起的写操作。
+
+        浏览器允许任何网页向 127.0.0.1 发明文 POST；没有这道检查，
+        随便一个恶意页面都能调 /logout 把人踢下线（A07）。
+        """
+        origin = self.headers.get("Origin", "")
+        if origin and origin not in ALLOWED_ORIGINS:
+            self._json({"error": "只允许资料哭应用自身调用本机连接器"}, 403)
+            return True
+        if self.headers.get("Sec-Fetch-Site", "") == "cross-site":
+            self._json({"error": "只允许资料哭应用自身调用本机连接器"}, 403)
+            return True
+        return False
 
     def do_OPTIONS(self) -> None:
         self.send_response(204)
@@ -452,6 +494,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": str(exc)}, 502)
 
     def do_POST(self) -> None:
+        if self._forbidden_if_cross_site():
+            return
         parsed = urllib.parse.urlparse(self.path)
         try:
             if parsed.path == "/login":

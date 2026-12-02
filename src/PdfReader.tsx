@@ -82,10 +82,10 @@ function contentBox(source: HTMLCanvasElement): Box | null {
   return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
 }
 
-type PageProps = { pdf: pdfjs.PDFDocumentProxy; documentId: string; tool: AnnotationTool; color: string; strokeWidth: number }
+type PageProps = { pdf: pdfjs.PDFDocumentProxy; documentId: string; tool: AnnotationTool; color: string; strokeWidth: number; onInteract?: () => void }
 
 /** 一页 PDF：按给定 CSS 宽度渲染到自己的 canvas，并盖一层批注。单页 / 双页 / 连续滚动都复用它。 */
-function PageCanvas({ pdf, index, width, documentId, tool, color, strokeWidth }: PageProps & { index: number; width: number }) {
+function PageCanvas({ pdf, index, width, documentId, tool, color, strokeWidth, onInteract }: PageProps & { index: number; width: number }) {
   const canvas = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
     let live = true
@@ -110,7 +110,7 @@ function PageCanvas({ pdf, index, width, documentId, tool, color, strokeWidth }:
     })
     return () => { live = false; render?.cancel() }
   }, [pdf, index, width])
-  return <AnnotationLayer documentId={documentId} page={index} tool={tool} color={color} width={strokeWidth}><canvas ref={canvas} /></AnnotationLayer>
+  return <AnnotationLayer documentId={documentId} page={index} tool={tool} color={color} width={strokeWidth} onInteract={onInteract}><canvas ref={canvas} /></AnnotationLayer>
 }
 
 /**
@@ -143,6 +143,8 @@ export function PdfReader({ blob, documentId }: { blob: Blob; documentId: string
   const [zoom, setZoom] = useState(100)
   const [mode, setMode] = useState<ReaderMode>('single')
   const [activeTool, setActiveTool] = useState<AnnotationTool>('select')
+  // 最后一笔落在哪一页：双页模式撤销/清空都作用于这一页，不能再拿左页页码顶替（A02）
+  const [annotPage, setAnnotPage] = useState(1)
   const [color, setColor] = useState('#398be8')
   const [strokeWidth, setStrokeWidth] = useState(2)
   const [showThumbs, setShowThumbs] = useState(true)
@@ -232,6 +234,9 @@ export function PdfReader({ blob, documentId }: { blob: Blob; documentId: string
     if (!pdf || loading) return
     saveProgress(documentId, { page, mode, zoom })
   }, [pdf, loading, page, mode, zoom, documentId])
+
+  // 翻页后撤销默认作用于新页，避免上一页留下的「最后落笔页」把撤销带偏
+  useEffect(() => { setAnnotPage(page) }, [page])
 
   // 连续滚动模式下等页面都排好（拿到高宽比）再滚到上次读到的页
   useEffect(() => {
@@ -410,9 +415,9 @@ export function PdfReader({ blob, documentId }: { blob: Blob; documentId: string
       </header>
       <div className="pdf-stage" ref={stage} onScroll={mode === 'scroll' ? onStageScroll : undefined}>
         {mode !== 'scroll' && <button className="pdf-side-button left" aria-label="上一页" disabled={!pdf || page === 1} onClick={() => go(page - (mode === 'double' ? 2 : 1))}><ChevronLeft size={23} /></button>}
-        {pdf && pageProps && mode === 'single' && singleWidth > 0 && <div className="pdf-page-wrap"><PageCanvas key={page} index={page} width={singleWidth} {...pageProps} /></div>}
-        {pdf && pageProps && mode === 'double' && box.w > 0 && <div className="pdf-spread" data-pages={spread.join(',')}>{spread.map(index => <div className="pdf-page-wrap" key={index}><PageCanvas index={index} width={doubleWidth} {...pageProps} /></div>)}</div>}
-        {pdf && pageProps && mode === 'scroll' && box.w > 0 && <div className="pdf-scroll" data-count={pdf.numPages}>{Array.from({ length: pdf.numPages }, (_, index) => <ScrollPage key={index + 1} index={index + 1} ratio={ratios[index] ?? 0.707} width={scrollWidth} {...pageProps} />)}</div>}
+        {pdf && pageProps && mode === 'single' && singleWidth > 0 && <div className="pdf-page-wrap"><PageCanvas key={page} index={page} width={singleWidth} {...pageProps} onInteract={() => setAnnotPage(page)} /></div>}
+        {pdf && pageProps && mode === 'double' && box.w > 0 && <div className="pdf-spread" data-pages={spread.join(',')}>{spread.map(index => <div className="pdf-page-wrap" key={index}><PageCanvas index={index} width={doubleWidth} {...pageProps} onInteract={() => setAnnotPage(index)} /></div>)}</div>}
+        {pdf && pageProps && mode === 'scroll' && box.w > 0 && <div className="pdf-scroll" data-count={pdf.numPages}>{Array.from({ length: pdf.numPages }, (_, index) => <ScrollPage key={index + 1} index={index + 1} ratio={ratios[index] ?? 0.707} width={scrollWidth} {...pageProps} onInteract={() => setAnnotPage(index + 1)} />)}</div>}
         {mode !== 'scroll' && <button className="pdf-side-button right" aria-label="下一页" disabled={!pdf || page >= pdf.numPages} onClick={() => go(page + (mode === 'double' ? 2 : 1))}><ChevronRight size={23} /></button>}
       </div>
       <div className="pdf-bottom-controls">
@@ -421,7 +426,7 @@ export function PdfReader({ blob, documentId }: { blob: Blob; documentId: string
         <div className="pdf-colors">{['#f5df49', '#f1788f', '#a9d787', '#398be8'].map(value => <button key={value} className={`pdf-color-swatch${color === value ? ' active' : ''}`} style={{ '--swatch': value } as React.CSSProperties} title={`颜色 ${value}`} aria-label={`选择颜色 ${value}`} aria-pressed={color === value} onClick={() => setColor(value)} />)}</div>
         <span className="pdf-tool-separator" />
         <label className="pdf-stroke-width" title="笔迹粗细">粗细<input type="range" min={1} max={8} value={strokeWidth} onChange={event => setStrokeWidth(Number(event.target.value))} aria-label="笔迹粗细" /><span>{strokeWidth}</span></label>
-        <AnnotationControls documentId={documentId} page={page} />
+        <AnnotationControls documentId={documentId} page={mode === 'double' || mode === 'scroll' ? annotPage : page} />
         <span className="pdf-tool-separator" />
         <div className="pdf-pager"><button disabled={!pdf || page === 1} onClick={() => go(1)}>首页</button><input aria-label="快速翻页" type="range" min={1} max={pdf?.numPages ?? 1} value={page} disabled={!pdf} onChange={event => go(Number(event.target.value))} /><span>{pdf ? `${page} / ${pdf.numPages}` : '正在打开…'}</span><button disabled={!pdf || page >= pdf.numPages} onClick={() => go(page + (mode === 'double' ? 2 : 1))}>下一页</button></div>
       </div>

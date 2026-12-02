@@ -15,6 +15,7 @@ import {
   formatDuration, getAll, newId, put, remove,
   type Mark, type Recording, type RecordingDraft, type TranscriptEntry,
 } from './lib/localStore'
+import { parseTranscriptLines } from './lib/aiNotes'
 import { AiOutline } from './AiOutline'
 
 /** 跑在哪种壳里：安卓原生包 / Windows 桌面包 / 浏览器预览。决定走本机引擎还是系统语音服务。 */
@@ -141,6 +142,9 @@ export function Recorder() {
   const [engineLabel, setEngineLabel] = useState('系统语音识别')
   const awaitNativeAudio = useRef(false)
   const nativeAudioTimer = useRef(0)
+  // 落库失败时把这条录音留在内存里，重试保存用（A03）
+  const pendingSaveRef = useRef<Recording | null>(null)
+  const [saveFailed, setSaveFailed] = useState(false)
   const saveRecordingRef = useRef<(blob?: Blob) => void>(() => undefined)
 
   const recorderRef = useRef<MediaRecorder | null>(null)
@@ -463,6 +467,27 @@ export function Recorder() {
   }, [setPartialText, setAudioUrl])
 
   /** 落库。只用 ref 里的数据，保证在录音开始时注册的 onstop 回调拿到的也是最新状态。 */
+  const commitRecording = useCallback(async (record: Recording) => {
+    try {
+      await put('recordings', record)
+      pendingSaveRef.current = null
+      setSaveFailed(false)
+      setError('')
+      await load()
+      resetAfterSave(record)
+      window.requestAnimationFrame(() => {
+        document.querySelector('.recorder-item.active .recorder-detail')?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+      })
+    } catch (e) {
+      // 存不进去时不能把界面锁在「正在保存」：留住这条录音，允许原地重试（A03）
+      pendingSaveRef.current = record
+      stoppingRef.current = false
+      setStopping(false)
+      setSaveFailed(true)
+      setError(`录音还没存进本机（${e instanceof Error ? e.message : String(e)}），点「重试保存」再试一次`)
+    }
+  }, [load, resetAfterSave])
+
   const saveRecording = useCallback((blob: Blob | undefined) => {
     const now = Date.now()
     const lines = linesRef.current
@@ -476,14 +501,8 @@ export function Recorder() {
       lines: lines.map(line => ({ speaker: line.speaker, text: line.text, offsetMs: line.offsetMs, endMs: line.endMs })),
       speakerNames: Object.fromEntries(Object.entries(names).filter(([key]) => (SPEAKER_IDS as string[]).includes(key))),
     }
-    void put('recordings', record).then(() => {
-      void load()
-      resetAfterSave(record)
-      window.requestAnimationFrame(() => {
-        document.querySelector('.recorder-item.active .recorder-detail')?.scrollIntoView({ block: 'center', behavior: 'smooth' })
-      })
-    }).catch(e => setError(String(e)))
-  }, [load, resetAfterSave])
+    void commitRecording(record)
+  }, [commitRecording])
   saveRecordingRef.current = saveRecording
 
   /** 安卓：系统语音识别负责转写，MediaRecorder 尽力留一份音频；两者冲突时保录音。 */
@@ -678,6 +697,8 @@ export function Recorder() {
 
   const stop = () => {
     if (stoppingRef.current) return
+    // 上一次没存进去：这一下就是重试保存，不再新起一条把音频丢掉（A03）
+    if (pendingSaveRef.current) { void commitRecording(pendingSaveRef.current); return }
     if (isAndroid) {
       const recorder = recorderRef.current
       // 本机离线引擎：原生封好 m4a 后推 audio 事件，这里等它，别把录音丢了
@@ -732,11 +753,19 @@ export function Recorder() {
     setAudioUrl(record.blob ? URL.createObjectURL(record.blob) : '')
   }
 
+  /** 页内短提示：复用 hint，不弹系统对话框 */
+  const setToastless = (text: string) => { setHint(text); window.setTimeout(() => setHint(''), 2200) }
+
   const saveMeta = async () => {
     const current = recordings.find(item => item.id === openId)
     if (!current) return
-    await put('recordings', { ...current, title: draftTitle.trim() || current.title, transcript: draftTranscript })
+    // 文稿改过字就按新文本重建行：光存 transcript 不改 lines，提纲还会用旧文字（A09）。
+    const edited = draftTranscript !== renderTranscript(current.lines ?? [], speakerNames)
+    const reparsed = edited ? parseTranscriptLines(draftTranscript) : []
+    const lines = reparsed.length ? reparsed : current.lines
+    await put('recordings', { ...current, title: draftTitle.trim() || current.title, transcript: draftTranscript, lines })
     await load()
+    setToastless('文稿已保存')
   }
 
   const jump = (offsetMs: number) => {
@@ -817,8 +846,10 @@ export function Recorder() {
 
     <footer className="live-bar">
       <button className="live-tool" onClick={addMark} disabled={paused || stopping}><Flag size={18} /><span>{markCount ? `标记 ${markCount}` : '标记'}</span></button>
-      <button className="live-main" onClick={pause} disabled={stopping} aria-label={paused ? '继续录音' : '暂停录音'}>{paused ? <Play size={26} /> : <Pause size={26} />}</button>
-      <button className="live-tool live-stop" onClick={stop} disabled={stopping}><Square size={18} /><span>{stopping ? '保存中' : '结束'}</span></button>
+      <button className="live-main" onClick={pause} disabled={stopping || saveFailed} aria-label={paused ? '继续录音' : '暂停录音'}>{paused ? <Play size={26} /> : <Pause size={26} />}</button>
+      {saveFailed
+        ? <button className="live-tool live-stop" onClick={() => { if (pendingSaveRef.current) void commitRecording(pendingSaveRef.current) }}><RefreshCw size={18} /><span>重试保存</span></button>
+        : <button className="live-tool live-stop" onClick={stop} disabled={stopping}><Square size={18} /><span>{stopping ? '保存中' : '结束'}</span></button>}
     </footer>
   </section>, document.body) : null
 
@@ -874,7 +905,7 @@ export function Recorder() {
               <details className="recorder-edit"><summary>编辑文稿文字</summary>
                 <textarea value={draftTranscript} onChange={e => setDraftTranscript(e.target.value)} rows={6} />
               </details>
-              <AiOutline lines={record.lines.map(line => ({ offsetMs: line.offsetMs, text: line.text, speaker: line.speaker }))} jump={jump} />
+              <AiOutline lines={parseTranscriptLines(draftTranscript).length ? parseTranscriptLines(draftTranscript) : record.lines.map(line => ({ offsetMs: line.offsetMs, text: line.text, speaker: line.speaker }))} jump={jump} />
             </> : <label className="field-label">转写文稿（可修改）<textarea value={draftTranscript} onChange={e => setDraftTranscript(e.target.value)} rows={5} /></label>}
             {record.marks.length > 0 && <div className="recorder-detail-marks">{record.marks.map(mark => <button key={mark.id} onClick={() => jump(mark.offsetMs)}>{formatDuration(mark.offsetMs)} · {mark.label}</button>)}</div>}
             <div className="modal-footer"><span>音频与文稿仅存本机</span><button className="button button-primary" onClick={() => void saveMeta()}><Check size={15} />保存</button><button className="button button-secondary" onClick={() => setOpenId('')}><X size={15} />收起</button></div>

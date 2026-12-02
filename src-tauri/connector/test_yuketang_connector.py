@@ -99,5 +99,89 @@ class OwnerWatchdogTests(unittest.TestCase):
                 self.fail(f"看护线程启动抛 NameError：{error}")
 
 
+class CrossSiteGuardTests(unittest.TestCase):
+    """恶意网页不许直接调本机连接器（A07：以前任意页面 POST /logout 就能把人踢下线）。"""
+
+    class _Handler(connector.Handler):
+        def __init__(self, origin: str = "", fetch_site: str = ""):
+            self.headers = {"Origin": origin} if origin else {}
+            if fetch_site:
+                self.headers["Sec-Fetch-Site"] = fetch_site
+
+    def _guard(self, **kwargs) -> bool:
+        from unittest.mock import patch
+        handler = self._Handler(**kwargs)
+        with patch.object(connector.Handler, "_json") as reply:
+            blocked = handler._forbidden_if_cross_site()
+        self.blocked_reply = reply
+        return blocked
+
+    def test_app_own_origin_is_allowed(self):
+        self.assertFalse(self._guard(origin="http://localhost:1420"))
+        self.assertFalse(self._guard(origin="http://tauri.localhost"))
+
+    def test_other_websites_are_rejected(self):
+        self.assertTrue(self._guard(origin="https://evil.example.com"))
+        self.assertTrue(self._guard(origin="http://127.0.0.1:9999"))
+
+    def test_cross_site_fetch_is_rejected_even_without_origin(self):
+        self.assertTrue(self._guard(fetch_site="cross-site"))
+
+    def test_request_without_any_origin_header_is_allowed(self):
+        # 应用自身（无 Origin 的本机调用）不能被误杀
+        self.assertFalse(self._guard())
+
+
+class CacheEpochTests(unittest.TestCase):
+    """重新登录/登出时的清缓存不再等正在跑的抓取（A06）。"""
+
+    def test_clear_bumps_epoch_and_empties_cache(self):
+        connector.recommendation_cache["courses"] = [{"classroom_id": "1"}]
+        before = connector.current_cache_epoch()
+        connector.clear_course_caches()
+        self.assertEqual(connector.current_cache_epoch(), before + 1)
+        self.assertEqual(connector.recommendation_cache["courses"], [])
+
+    def test_stale_fetch_does_not_write_back_after_clear(self):
+        import threading
+        from unittest.mock import patch
+        classroom = {"classroom_id": "1", "classroom_name": "2026秋", "course_name": "生物学"}
+        tree = {"chapters": [{"id": 1001, "leaf_type": 8, "name": "第1讲"}]}
+        connector.clear_course_caches()
+        cleared = threading.Event()
+
+        def slow_tree(_client, _classroom):
+            # 抓取途中用户重新登录，缓存被清
+            connector.clear_course_caches()
+            cleared.set()
+            return tree
+
+        with patch.object(connector, "get_current_student_courses", return_value=[classroom]), \
+                patch.object(connector.ykt, "YktClient"), \
+                patch.object(connector.ykt, "get_course_tree", side_effect=slow_tree), \
+                patch.object(connector.ykt, "discover_lessons", return_value=[]):
+            courses, trees = connector.get_recommended_student_courses(refresh=True)
+        self.assertTrue(cleared.is_set())
+        # 返回值照常给本次调用方，但不许把旧结果塞回缓存
+        self.assertEqual(len(courses), 1)
+        self.assertEqual(connector.recommendation_cache["courses"], [])
+        self.assertEqual(connector.recommendation_cache["trees"], {})
+
+    def test_clear_does_not_wait_for_a_running_fetch(self):
+        import threading
+        # 模拟「抓取占着锁」的情况：清缓存必须立刻返回
+        with connector.recommendation_lock:
+            done = threading.Event()
+
+            def clear():
+                connector.clear_course_caches()
+                done.set()
+
+            worker = threading.Thread(target=clear, daemon=True)
+            worker.start()
+            finished = done.wait(timeout=1.5)
+        self.assertTrue(finished, "清缓存被推荐缓存锁卡住了")
+
+
 if __name__ == "__main__":
     unittest.main()

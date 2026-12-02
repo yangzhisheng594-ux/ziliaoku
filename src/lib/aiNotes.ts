@@ -54,6 +54,34 @@ export function formatStamp(ms: number) {
   return `${h ? `${h}:` : ''}${mm}:${String(s).padStart(2, '0')}`
 }
 
+const STAMP_PREFIX = /^\[(?:(\d{1,3}):)?(\d{1,3}):(\d{2})\]\s*/
+
+/**
+ * 把用户改过的文稿文本还原成带时间点的行。
+ * 录音详情里改字改的是整段文本，以前提纲仍用改前的 lines（A09）；
+ * 这里按「[00:12] 说话人：内容」重新解析，改完立刻生效。
+ */
+export function parseTranscriptLines(transcript: string): NoteLine[] {
+  const lines: NoteLine[] = []
+  for (const row of transcript.split(/\r?\n/)) {
+    const text = row.trim()
+    if (!text) continue
+    const stamp = text.match(STAMP_PREFIX)
+    if (!stamp) continue
+    const hours = stamp[1] ? Number(stamp[1]) : 0
+    const minutes = Number(stamp[2])
+    const seconds = Number(stamp[3])
+    const offsetMs = ((hours * 60 + minutes) * 60 + seconds) * 1000
+    const rest = text.slice(stamp[0].length)
+    const colon = rest.indexOf('：')
+    const speaker = colon > 0 ? rest.slice(0, colon).trim() : undefined
+    const body = colon > 0 ? rest.slice(colon + 1).trim() : rest
+    if (!body) continue
+    lines.push({ offsetMs, text: body, speaker })
+  }
+  return lines
+}
+
 function promptLines(lines: NoteLine[]) {
   return lines.slice(0, MAX_PROMPT_LINES).map((line, index) => {
     const who = line.speaker && line.speaker !== 'unknown' ? `${line.speaker}：` : ''

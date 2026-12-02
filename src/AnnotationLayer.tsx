@@ -8,13 +8,15 @@ export type AnnotationTool = 'select' | 'pen' | 'highlight' | 'erase'
  * 笔迹使用归一化坐标保存，窗口缩放、翻页、切换全屏都不会错位；
  * 数据与 documentId + page 绑定，写在本机 IndexedDB。
  */
-export function AnnotationLayer({ documentId, page = 0, tool, color, width, children }: {
+export function AnnotationLayer({ documentId, page = 0, tool, color, width, children, onInteract }: {
   documentId: string
   page?: number
   tool: AnnotationTool
   color: string
   width: number
   children: ReactNode
+  /** 这一页上真的落了笔/擦了一笔：双页模式靠它知道撤销该撤哪一页（A02） */
+  onInteract?: () => void
 }) {
   const host = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ w: 0, h: 0 })
@@ -57,6 +59,7 @@ export function AnnotationLayer({ documentId, page = 0, tool, color, width, chil
   const onPointerDown = (event: React.PointerEvent<SVGSVGElement>) => {
     if (tool === 'select' || !size.w) return
     event.preventDefault()
+    onInteract?.()
     event.currentTarget.setPointerCapture(event.pointerId)
     const point = pointFrom(event)
     if (tool === 'erase') {

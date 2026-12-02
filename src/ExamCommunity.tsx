@@ -92,6 +92,22 @@ export function ExamCommunity({ onQuiz }: { onQuiz?: () => void } = {}) {
 
   const mine = materials.filter(item => item.source === 'user')
 
+  /** 「我的投稿」里把附件找回来：附了文件就下载原文件，只填了网盘链接就打开链接（A10）。 */
+  const openSubmission = (item: Material) => {
+    if (item.blob && item.blob.size) {
+      const url = URL.createObjectURL(item.blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = item.fileName || item.title
+      link.click()
+      window.setTimeout(() => URL.revokeObjectURL(url), 5000)
+      setMessage('已开始导出投稿附件')
+      return
+    }
+    if (item.netdiskUrl) { window.open(item.netdiskUrl, '_blank', 'noopener,noreferrer'); return }
+    setMessage('这条投稿没有附文件')
+  }
+
   return <section className="exam-page">
     <header className="exam-head"><div><h1>真题社区</h1><p>历年题目集中一处，资料和投稿都留在自己电脑上</p></div><div className="exam-head-actions">{onQuiz && <button className="button button-secondary" onClick={onQuiz}>刷题</button>}<button className="button button-primary" onClick={() => setForm(!form)}><Plus size={16} />投稿真题</button></div></header>
 
@@ -125,7 +141,7 @@ export function ExamCommunity({ onQuiz }: { onQuiz?: () => void } = {}) {
         <div className="exam-card-main"><b>{item.title}</b><small>{item.course} · {item.subject}{item.tags.length ? ` · ${item.tags.join(' / ')}` : ''}</small><span>{new Date(item.createdAt).toLocaleDateString('zh-CN')} · {item.source === 'seed' ? '站内存量' : '用户投稿'}</span></div>
         <div className="exam-card-actions"><button title={liked.includes(item.id) ? '取消点赞' : '点赞'} aria-label={liked.includes(item.id) ? '取消点赞' : '点赞'} aria-pressed={liked.includes(item.id)} className={liked.includes(item.id) ? 'liked' : ''} onClick={() => void toggleLike(item.id)}><Heart size={16} />{item.likes}</button><button title="收藏" aria-label="收藏" className={favorites.includes(item.id) ? 'favorited' : ''} onClick={() => void toggleFavorite(item.id)}><Star size={16} /></button>{item.netdiskUrl ? <button className="button button-secondary" onClick={() => download(item)}><Download size={15} />免费下载</button> : <button className="button button-secondary" title="这份资料还没附文件，收藏后更新时能看到" onClick={() => download(item)}><Download size={15} />暂无文件</button>}</div>
       </article>)}{!visible.length && <div className="community-empty"><b>没找到相关资料</b></div>}</div>
-      {mine.length > 0 && <div className="exam-mine"><div className="recorder-subhead"><b>我的投稿</b><small>{mine.length} 份</small></div>{mine.map(item => <div className="exam-mine-row" key={item.id}><span>{item.title}</span><em className={item.status === 'approved' ? 'approved' : ''}>{item.status === 'approved' ? '本机可见' : '仅存本机'}</em></div>)}</div>}
+      {mine.length > 0 && <div className="exam-mine"><div className="recorder-subhead"><b>我的投稿</b><small>{mine.length} 份</small></div>{mine.map(item => <div className="exam-mine-row" key={item.id}><span>{item.title}</span><em className={item.status === 'approved' ? 'approved' : ''}>{item.status === 'approved' ? '本机可见' : '仅存本机'}</em><button className="button button-secondary" onClick={() => openSubmission(item)} disabled={!item.blob?.size && !item.netdiskUrl}>{item.blob?.size ? '打开附件' : item.netdiskUrl ? '打开链接' : '无附件'}</button></div>)}</div>}
     </>}
 
     {section === 'announce' && <div className="exam-announce">{ANNOUNCEMENTS.map(item => <article key={item.id}><span className="announce-icon"><Bell size={16} /></span><div><b>{item.title}</b><p>{item.body}</p><time>{item.at}</time></div></article>)}</div>}

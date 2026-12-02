@@ -46,6 +46,12 @@ if not (MODEL_ASR / "encoder.int8.onnx").exists():
     MODEL_SPK = RESOURCE_ROOT / "models" / "spk"
 PORT = 39743
 SAMPLE_RATE = 16000
+# 单次请求体上限：正常分片只有几十 KB，超过这个数基本是坏请求或误用
+MAX_BODY_BYTES = 8 * 1024 * 1024
+
+
+class BadRequest(Exception):
+    """客户端把请求发坏了：回 400，不当前端 500 处理。"""
 
 # 构建信息由打包脚本生成（build_info.py）；开发态没有这个文件就是空
 BUILD_TAG = ""
@@ -352,10 +358,30 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def _body(self) -> dict[str, Any]:
-        length = int(self.headers.get("Content-Length", "0"))
+        # 坏请求统一抛 BadRequest（400）：以前直接把 json 异常抛给外层，
+        # 客户端拿到的是 500 + Python 堆栈文案（A14）。
+        raw_length = self.headers.get("Content-Length", "0")
+        try:
+            length = int(raw_length)
+        except (TypeError, ValueError):
+            raise BadRequest("Content-Length 不是数字")
+        if length < 0:
+            raise BadRequest("Content-Length 不能是负数")
+        if length > MAX_BODY_BYTES:
+            raise BadRequest("请求体太大")
         if not length:
             return {}
-        return json.loads(self.rfile.read(length).decode("utf-8"))
+        try:
+            text = self.rfile.read(length).decode("utf-8")
+        except UnicodeDecodeError:
+            raise BadRequest("请求体不是 UTF-8")
+        try:
+            body = json.loads(text)
+        except json.JSONDecodeError:
+            raise BadRequest("请求体不是合法 JSON")
+        if not isinstance(body, dict):
+            raise BadRequest("请求体必须是 JSON 对象")
+        return body
 
     def do_GET(self) -> None:  # noqa: N802
         if self._forbidden_if_cross_site():
@@ -399,6 +425,13 @@ class Handler(BaseHTTPRequestHandler):
                 self._shutdown()
             else:
                 self._json({"error": "未知接口"}, 404)
+        except BadRequest as exc:
+            log(f"请求不合法 {self.path}: {exc}")
+            self._json({"error": str(exc)}, 400)
+        except (KeyError, TypeError, ValueError) as exc:
+            # 请求体里的字段类型/取值不对，同样是客户端问题，不该报 500
+            log(f"请求字段有误 {self.path}: {exc}")
+            self._json({"error": str(exc)}, 400)
         except Exception as exc:  # noqa: BLE001
             log(f"请求失败 {self.path}: {exc}")
             self._json({"error": str(exc)}, 500)

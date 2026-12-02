@@ -117,3 +117,13 @@
   .rain-presentation span { font-size: 10px; }
   .course-saved-heading { margin-top: 23px; }
 }
+
+/* 手机上的批注工具：原来 26px 的按钮和 14px 的色块容易点错相邻项（A11）。
+   触摸设备上放大到 40px 以上，色块之间留足间距；桌面鼠标操作不受影响。 */
+@media (max-width: 760px), (pointer: coarse) {
+  .pdf-bottom-controls .pdf-tool-button { flex: 0 0 40px; width: 40px; height: 40px; border-radius: 8px; }
+  .pdf-bottom-controls .pdf-color-swatch { flex: 0 0 26px; width: 26px; height: 26px; margin: 0 5px; }
+  .pdf-bottom-controls .annotation-controls { gap: 8px; }
+  .pdf-bottom-controls .annotation-controls button { min-height: 40px; padding: 0 12px; font-size: 12px; }
+  .pdf-bottom-controls .pdf-tools { gap: 6px; }
+}

@@ -54,8 +54,15 @@ export function Community() {
     const { data } = communityClient.auth.onAuthStateChange((_event, session) => {
       const nextUser = session?.user ?? null
       setUser(nextUser)
-      if (!nextUser) setRole('user')
-      else void communityClient.from('profiles').select('role').eq('id', nextUser.id).maybeSingle().then(({ data: profile }) => setRole(profile?.role || 'user'))
+      if (!nextUser) {
+        // 换号/退出后必须丢掉上一账号看到的内容：管理员看得到的隐藏帖子，
+        // 不退缓存会留在普通账号的屏幕上（A05）。
+        setPosts([]); setLikes([]); setComments([]); setSelected(''); setRole('user')
+        // 用未登录身份重新拉一遍，服务端的可见性规则这时才生效
+        void load().catch(() => undefined)
+      }
+      if (!nextUser) return
+      void communityClient.from('profiles').select('role').eq('id', nextUser.id).maybeSingle().then(({ data: profile }) => setRole(profile?.role || 'user'))
     })
     void load().catch(error => setMessage(error.message))
     return () => data.subscription.unsubscribe()

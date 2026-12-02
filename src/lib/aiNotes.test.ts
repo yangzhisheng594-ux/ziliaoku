@@ -6,6 +6,7 @@ import {
   isAiConfigured,
   outlineToText,
   parseOutline,
+  parseTranscriptLines,
   requestOutline,
 } from './aiNotes'
 
@@ -77,6 +78,31 @@ describe('requestOutline', () => {
     await expect(requestOutline({ baseUrl: 'http://x/v1', model: 'm', apiKey: '' }, lines, bad)).rejects.toThrow('接口返回 401')
     const empty = (async () => ({ ok: true, json: async () => ({ choices: [] }) })) as unknown as typeof fetch
     await expect(requestOutline({ baseUrl: 'http://x/v1', model: 'm', apiKey: '' }, lines, empty)).rejects.toThrow('接口没返回内容')
+  })
+})
+
+describe('parseTranscriptLines', () => {
+  it('把改过的文稿按时间戳还原成行', () => {
+    const rows = parseTranscriptLines('[0:05] spk-1：温跃层\n[1:05] spk-1：水温骤降\n[2:05] spk-2：会考')
+    expect(rows).toEqual([
+      { offsetMs: 5_000, text: '温跃层', speaker: 'spk-1' },
+      { offsetMs: 65_000, text: '水温骤降', speaker: 'spk-1' },
+      { offsetMs: 125_000, text: '会考', speaker: 'spk-2' },
+    ])
+  })
+
+  it('超过一小时、超过 59 分钟都算对', () => {
+    expect(parseTranscriptLines('[1:02:05] 老师说：接上页')[0].offsetMs).toBe(3_725_000)
+    expect(parseTranscriptLines('[75:30] 接上页')[0].offsetMs).toBe(4_530_000)
+  })
+
+  it('说话人后面的冒号不再切开，没时间戳的空行丢掉', () => {
+    const rows = parseTranscriptLines('随便写的一句话\n\n[0:01] 张三：他说：好的')
+    expect(rows).toEqual([{ offsetMs: 1_000, text: '他说：好的', speaker: '张三' }])
+  })
+
+  it('没写说话人也能解析，空内容丢掉', () => {
+    expect(parseTranscriptLines('[0:03] 只有内容\n[0:04] spk-1：')).toEqual([{ offsetMs: 3_000, text: '只有内容', speaker: undefined }])
   })
 })
 

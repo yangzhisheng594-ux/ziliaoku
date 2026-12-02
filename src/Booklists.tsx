@@ -20,10 +20,16 @@ export function Booklists({ client, user }: { client: SupabaseClient; user: User
     const result = await query.order('updated_at', { ascending: false })
     if (result.error) throw result.error
     let next = result.data as Booklist[]
-    if (tab === 'saved' && user) {
+    // 收藏列表以前只在「我收藏的」页签里查，切回「公开书单」就显示成未收藏（A13）。
+    // 登录后每次加载都取一次收藏，收藏态与页签无关。
+    if (user) {
       const fav = await client.from('booklist_favorites').select('booklist_id').eq('user_id', user.id)
       if (fav.error) throw fav.error
-      const ids = fav.data.map(item => item.booklist_id); setSaved(ids); next = next.filter(item => ids.includes(item.id))
+      const ids = fav.data.map(item => item.booklist_id)
+      setSaved(ids)
+      if (tab === 'saved') next = next.filter(item => ids.includes(item.id))
+    } else {
+      setSaved([])
     }
     setLists(next)
   }
