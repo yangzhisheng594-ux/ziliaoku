@@ -7,6 +7,8 @@ const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react()],
+  // 防止 pdf.js 之类第三方包把 react 打成第二份实例（hooks 报错 / 白屏的常见根因）
+  resolve: { dedupe: ['react', 'react-dom'] },
   // 版本号唯一真源 = package.json，前端只读 __APP_VERSION__，避免页面里再手写一次
   define: { __APP_VERSION__: JSON.stringify(pkg.version) },
 })

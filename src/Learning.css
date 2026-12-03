@@ -44,7 +44,10 @@
 .recorder-mark-row > span { width: 18px; color: var(--ink-3); }
 .recorder-mark-row button { padding: 2px 7px; border: 1px solid var(--line); border-radius: 3px; background: #f7f9fc; color: var(--accent); font-variant-numeric: tabular-nums; }
 .recorder-mark-row b { font-weight: 500; color: var(--ink-2); }
-.recorder-item { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px; padding: 12px 14px; }
+/* B01：录音记录是列表行，不是输入框。去掉卡片描边，改成分隔线，避免看着像可编辑区域 */
+.recorder-item { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 0; padding: 12px 14px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; }
+.recorder-item:last-child { border-bottom: 0; }
+.recorder-item:hover { background: #fafbfa; }
 .recorder-item.active { border-color: #cfe0f8; }
 .recorder-item-main { display: flex; align-items: center; gap: 11px; flex: 1; text-align: left; min-width: 0; }
 .recorder-item-icon, .exam-card-icon, .quiz-set-icon { display: grid; place-items: center; flex-shrink: 0; width: 34px; height: 34px; border-radius: 6px; background: var(--bg); color: var(--accent); font-size: 10px; font-weight: 700; }

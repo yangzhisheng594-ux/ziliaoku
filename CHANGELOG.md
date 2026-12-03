@@ -1,5 +1,18 @@
 # 更新日志
 
+## 0.8.8 — 2026-12-04
+
+你截图里指出的 6 条界面毛病，逐条修完了。这一版只动界面与容错，不改数据格式，可以直接覆盖装。
+
+- **点「资料库」侧边栏不再变窄**（B06）：`ReferenceRefresh.css` 里有一条只对资料库页生效的 `width: 188px`，其他页是 224/228px，所以一切页整块内容就左移。现在删掉这条覆盖，跟随全局宽度。
+- **筛选条右侧的上下箭头没了**（B02/B05）：`.reference-category-tabs` 只写了 `overflow-x: auto`，浏览器把另一轴也当成 auto，容器高度差 1px 就长出竖向滚动条（Windows 上显示成上下箭头）。补 `overflow-y: hidden`。
+- **封面不再被切断**（B03/B04）：`.real-document-cover` 原来是 `object-fit: cover`，A4 竖版首页塞进 0.69 比例容器必然左右裁掉，「物 理」只剩一半、底部课程信息挤在一起。改成 `contain` + 白底，首页完整显示。
+- **录音记录不再像输入框**（B01）：`.recorder-item` 继承了卡片的 1px 边框和圆角，跟外层容器重复。改成列表行 + 分隔线。
+- **React 只打一份**：`vite.config.ts` 加 `resolve.dedupe: ['react','react-dom']`，防第三方包（pdf.js 等）带进第二份 React 导致 hooks 报错。
+- **重模块不再整页白屏**：新增 `ErrorBoundary.tsx`，「课堂录音」和「PDF 阅读器」各包一层。崩了只坏那一块，显示「加载失败 + 重试 / 刷新页面」卡片。
+- **浏览器原生实时转写（实验，未接主界面）**：新增 `src/useSpeechRecognition.ts` + `src/SpeechCapture.tsx`。不支持的环境（iOS Safari / 安卓 WebView / 打包后的 WebView2）只显示提示、不渲染按钮、不崩溃。注意 Chrome 这条链路需要联网，离线请用本机 sherpa-onnx 引擎。
+- 门禁：`tsc` 0 错误、`oxlint` 0 error、单测 38 → 44 条全过、`vite build` 通过、UX 巡检文案违规 0 / 视觉红线 0。
+
 ## 0.8.7 — 2026-12-03
 
 一次「把查出来的毛病集中修掉」的版本，14 条里修了 12 条，剩 2 条在服务端。

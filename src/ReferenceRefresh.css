@@ -28,7 +28,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline-colo
 .weread-book-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 34px 28px; align-items: start; }.weread-book-grid.compact { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .document-tile { min-width: 0; text-align: left; border: 0; background: transparent; padding: 0; transition: transform .18s ease; }.document-tile:hover { transform: translateY(-3px); }
 .document-cover, .mode-cover .document-cover { position: relative; aspect-ratio: .69; padding: 15px; border: 1px solid #dee2e8; border-radius: 3px; overflow: hidden; box-shadow: 0 5px 12px #202d4410; }
-.document-cover.has-real-cover { padding: 0; background: white; }.real-document-cover { width: 100%; height: 100%; display: block; object-fit: cover; }
+.document-cover.has-real-cover { padding: 0; background: white; }.real-document-cover { width: 100%; height: 100%; display: block; object-fit: contain; background: #fff; }
 .course-pdf-tile .document-cover { aspect-ratio: 1.28 / 1 !important; padding: 0; background: #f1f3f5; border-radius: 8px; box-shadow: 0 6px 16px rgba(32,45,68,.12); }
 .course-pdf-tile .real-document-cover { object-fit: contain; }
 .course-cover-title { position: absolute; inset: auto 0 0; z-index: 1; display: grid; gap: 4px; padding: 28px 14px 12px; color: #fff; background: linear-gradient(transparent, rgba(16,25,37,.92)); text-shadow: 0 1px 2px rgba(0,0,0,.25); }
@@ -114,7 +114,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline-colo
 .profile-avatar { width: 76px; height: 76px; display: grid; place-items: center; flex: 0 0 76px; border-radius: 50%; background: #e8f3ff; color: #278bea; }
 
 /* Reference: library shelf */
-.page-documents .sidebar { width: 188px; flex-basis: 188px; padding: 24px 12px 16px; background: #fff; }
+/* B06：资料库页侧边栏不再单独改窄，宽度/内边距跟其他页保持一致，避免切换页面时整页左移 */
+.page-documents .sidebar { background: #fff; }
 .page-documents .brand-row { margin: 0 6px 20px; font-size: 19px; }
 .page-documents .nav-caption, .page-documents .shelf-caption, .page-documents .shelf-nav { display: none; }
 .page-documents .primary-nav { gap: 4px; }
@@ -131,7 +132,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline-colo
 .reference-library-heading .eyebrow { color: #929aa3; font-size: 12px; }
 .reference-library-heading h1 { margin: 4px 0 0; color: #25303d; font-size: 27px; font-weight: 650; }
 .reference-library-count { color: #8d96a0; font-size: 12px; }
-.reference-category-tabs { min-height: 54px; display: flex; align-items: stretch; gap: 30px; overflow-x: auto; border-bottom: 1px solid #e3e8ed; white-space: nowrap; }
+.reference-category-tabs { min-height: 54px; display: flex; align-items: stretch; gap: 30px; overflow-x: auto; overflow-y: hidden; border-bottom: 1px solid #e3e8ed; white-space: nowrap; }
 .reference-category-tabs button { position: relative; display: inline-flex; align-items: center; padding: 0 2px; border: 0; background: transparent; color: #727d89; font-size: 14px; }
 .reference-category-tabs button.active { color: #2589e8; font-weight: 600; }
 .reference-category-tabs button.active::after { content: ''; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: #298be8; }
