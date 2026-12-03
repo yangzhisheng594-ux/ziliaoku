@@ -104,6 +104,7 @@ node scripts/loop/loop.mjs # 全部门禁，任一不绿不出包
 
 | 文档 | 内容 |
 | --- | --- |
+| [docs/README.md](docs/README.md) | **文档总索引**：34 份文档按用途分组，找东西从这进 |
 | [docs/OPEN_SOURCE_RESEARCH.md](docs/OPEN_SOURCE_RESEARCH.md) | 每个模块查了哪些开源方案、许可证、为什么用/不用 |
 | [docs/PRODUCT_ROADMAP.md](docs/PRODUCT_ROADMAP.md) | 五个模块现状与阶段计划、明确不做的事 |
 | [docs/IMPLEMENTATION_LOG.md](docs/IMPLEMENTATION_LOG.md) | 每轮 LOOP 的问题、做法、验证结果 |

@@ -1,0 +1,41 @@
+# 统一换行判定，避免 Windows / Linux 之间来回改行尾
+* text=auto
+
+# 脚本保持各自平台的换行
+*.ps1   text eol=crlf
+*.bat   text eol=crlf
+*.cmd   text eol=crlf
+*.sh    text eol=lf
+
+# 二进制：不参与文本合并、不改行尾
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.webp  binary
+*.ico   binary
+*.icns  binary
+*.gif   binary
+*.pdf   binary
+*.wav   binary
+*.mp3   binary
+*.m4a   binary
+*.onnx  binary
+*.aar   binary
+*.jar   binary
+*.apk   binary
+*.exe   binary
+*.msi   binary
+*.dll   binary
+*.so    binary
+*.jks   binary
+*.keystore binary
+
+# 锁文件：别在 diff 里刷屏
+package-lock.json linguist-generated=true
+src-tauri/Cargo.lock linguist-generated=true
+
+# 图标资源在语言统计里不算业务代码
+public/**       linguist-documentation=false
+src-tauri/icons/** linguist-vendored
+src-tauri/gen/android/app/libs/** linguist-vendored
+tests/loop/fixture*.pdf linguist-documentation
