@@ -46,9 +46,30 @@ class MainActivity : TauriActivity() {
       val file = synchronized(exports) { exports.remove(id) } ?: return
       runOnUiThread {
         val uri = androidx.core.content.FileProvider.getUriForFile(this@MainActivity, "$packageName.fileprovider", file)
-        val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: "application/octet-stream"
-        try { startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "打开文件")) }
-        catch (error: Exception) { Toast.makeText(this@MainActivity, "没有可打开此文件的应用", Toast.LENGTH_LONG).show() }
+        val extension = file.extension.lowercase()
+        // MimeTypeMap 对 Office 扩展名经常返回 null，落到 octet-stream 就没有应用认领，选择器里自然看不到 WPS
+        val mime = when (extension) {
+          "doc" -> "application/msword"
+          "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+          "xls" -> "application/vnd.ms-excel"
+          "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+          "ppt" -> "application/vnd.ms-powerpoint"
+          "pptx" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+          "pdf" -> "application/pdf"
+          "txt" -> "text/plain"
+          "csv" -> "text/csv"
+          else -> android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: "application/octet-stream"
+        }
+        val view = Intent(Intent.ACTION_VIEW)
+          .setDataAndType(uri, mime)
+          .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        // 装了 WPS 就直接交给它（微信同款）；它不接这个类型再回退到系统选择器
+        try {
+          startActivity(Intent(view).setPackage("cn.wps.moffice_eng"))
+          return@runOnUiThread
+        } catch (_: Exception) { /* 没装 WPS 或 WPS 不认这个 mime */ }
+        try { startActivity(Intent.createChooser(view, "用其他应用打开")) }
+        catch (error: Exception) { Toast.makeText(this@MainActivity, "没有可打开此文件的应用，装个 WPS 就行", Toast.LENGTH_LONG).show() }
       }
     }
     @JavascriptInterface fun pending(): String = synchronized(incoming) {
