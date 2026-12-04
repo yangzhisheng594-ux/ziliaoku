@@ -1,5 +1,25 @@
 # 更新日志
 
+## 0.8.9 — 前端体验收口
+
+### 字体
+- 内嵌 MiSans（Regular / Medium，112 个 woff2 切片共 3.7MB），Windows 与安卓不再回退到微软雅黑
+- 字体栈收口到 `theme.css` 唯一真源，删掉 App / LibraryRefresh / ReferenceRefresh 三处抢 `:root` 的声明
+
+### 视觉
+- 字号下限提到 12px，全站 117 处过小字号统一抬升
+- 圆角收敛到 6 / 10 / 16 / 22 四档，138 处越界值归一
+- 删掉把胶囊按钮压回 6px 的四条 `!important`
+- 主按钮 44px，侧栏导航项 37px → 44px（对齐 `--wr-tap`）
+
+### 加载
+- 新增 `Skeleton` 骨架屏（grid / list / post / text 四种），CSS 延迟 120ms 出现，快接口不闪
+- 首页启动接骨架，并加 1.2 秒兜底：本地库打不开也不会一直转圈
+- 社区动态接骨架，不再先闪一下「还没有动态」
+
+### 工具
+- 新增 `scripts/loop/ux-audit.mjs`：7 项硬指标审计，支持 `--fix` 自动修字号与圆角
+- `npm run audit:ux` / `npm run audit:ux:fix`
 ## 0.8.8 — 2026-12-04
 
 你截图里指出的 6 条界面毛病，逐条修完了。这一版只动界面与容错，不改数据格式，可以直接覆盖装。

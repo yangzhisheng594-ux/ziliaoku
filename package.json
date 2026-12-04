@@ -1,7 +1,7 @@
 {
   "name": "ziliaoku",
   "private": true,
-  "version": "0.8.8",
+  "version": "0.8.9",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -19,6 +19,8 @@
     "android:prepare-icons": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/generate-android-static-icons.ps1",
     "android:build": "npm run android:prepare-icons && tauri android build",
     "loop": "node scripts/loop/loop.mjs",
+    "audit:ux": "node scripts/loop/ux-audit.mjs",
+    "audit:ux:fix": "node scripts/loop/ux-audit.mjs --fix",
     "loop:issues": "node scripts/loop/issues.mjs"
   },
   "dependencies": {
@@ -32,6 +34,7 @@
     "jszip": "^3.10.2",
     "lucide-react": "^1.66.0",
     "mammoth": "^1.13.0",
+    "misans": "^5.0.0",
     "pdfjs-dist": "^5.7.284",
     "pptx-preview": "^1.0.7",
     "react": "^19.3.1",
@@ -58,4 +61,3 @@
   },
   "homepage": "https://github.com/yangzhisheng594-ux/ziliaoku#readme"
 }
-

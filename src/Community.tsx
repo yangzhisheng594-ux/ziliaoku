@@ -3,6 +3,7 @@ import { createClient, type User } from '@supabase/supabase-js'
 import { Heart, MessageCircle, Plus, LogOut } from 'lucide-react'
 import { Booklists } from './Booklists'
 import { AdminPanel } from './AdminPanel'
+import { Skeleton } from './Skeleton'
 
 const url = import.meta.env.VITE_COMMUNITY_URL
 const key = import.meta.env.VITE_COMMUNITY_ANON_KEY
@@ -26,10 +27,12 @@ export function Community() {
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [more, setMore] = useState(false)
+  const [feedLoading, setFeedLoading] = useState(true)
   const [section, setSection] = useState<'feed' | 'booklists' | 'admin'>('feed')
   const [role, setRole] = useState('user')
   const load = async (append = false) => {
-    if (!communityClient) return
+    if (!communityClient) { setFeedLoading(false); return }
+    try {
     const offset = append ? posts.length : 0
     const result = await communityClient.from('posts').select('id,author_id,body,created_at,profiles(display_name)').order('created_at', { ascending: false }).range(offset, offset + 19)
     if (result.error) throw result.error
@@ -41,6 +44,7 @@ export function Community() {
       if (result.error) throw result.error
       setLikes(result.data)
     }
+    } finally { setFeedLoading(false) }
   }
   const run = async (action: () => Promise<void>) => {
     if (busy) return
@@ -77,8 +81,9 @@ export function Community() {
       <div className="community-account"><span>{user ? user.user_metadata.display_name || '读者' : '阅读，遇见同路人'}</span><div><button className={section === 'feed' ? 'community-nav-active' : ''} onClick={() => setSection('feed')}>动态</button><button className={section === 'booklists' ? 'community-nav-active' : ''} onClick={() => setSection('booklists')}>书单</button>{role === 'admin' && <button onClick={() => setSection('admin')}>管理</button>}<button onClick={() => void run(async () => { if (user) { const r = await communityClient.auth.signOut(); if (r.error) throw r.error } else setAuth(true) })}>{user ? <LogOut size={17} /> : '登录'}</button></div></div>
       {section === 'booklists' ? <Booklists client={communityClient} user={user} /> : section === 'admin' && role === 'admin' ? <AdminPanel client={communityClient} /> : <>
       {message && <p role="status" className="rain-error">{message}</p>}
-      {posts.map(post => <article className="community-post" key={post.id}><div className="community-author"><span>{post.profiles?.display_name?.slice(0, 1) || '读'}</span><b>{post.profiles?.display_name || '读者'}</b><time>{new Date(post.created_at).toLocaleDateString()}</time></div><p>{post.body}</p><footer><button disabled={busy} onClick={() => void run(() => showComments(post.id))}><MessageCircle size={20} />评论</button><button disabled={busy} className={likes.some(l => l.post_id === post.id && l.user_id === user?.id) ? 'liked' : ''} onClick={() => { if (!user) { setAuth(true); return } void run(async () => { const liked = likes.some(l => l.post_id === post.id && l.user_id === user.id); const r = liked ? await communityClient.from('likes').delete().eq('post_id', post.id).eq('user_id', user.id) : await communityClient.from('likes').insert({ post_id: post.id, user_id: user.id }); if (r.error) throw r.error; await load() }) }}><Heart size={20} />{likes.filter(l => l.post_id === post.id).length}</button>{post.author_id === user?.id && <button disabled={busy} onClick={() => { if (window.confirm('删除这条帖子？')) void run(async () => { const r = await communityClient.from('posts').delete().eq('id', post.id); if (r.error) throw r.error; await load() }) }}>删除</button>}</footer></article>)}
-      {!posts.length && <div className="community-empty"><b>还没有动态</b></div>}{more && <button className="button" disabled={busy} onClick={() => void run(() => load(true))}>加载更多</button>}
+      {feedLoading && <Skeleton variant="post" rows={6} />}
+      {!feedLoading && posts.map(post => <article className="community-post" key={post.id}><div className="community-author"><span>{post.profiles?.display_name?.slice(0, 1) || '读'}</span><b>{post.profiles?.display_name || '读者'}</b><time>{new Date(post.created_at).toLocaleDateString()}</time></div><p>{post.body}</p><footer><button disabled={busy} onClick={() => void run(() => showComments(post.id))}><MessageCircle size={20} />评论</button><button disabled={busy} className={likes.some(l => l.post_id === post.id && l.user_id === user?.id) ? 'liked' : ''} onClick={() => { if (!user) { setAuth(true); return } void run(async () => { const liked = likes.some(l => l.post_id === post.id && l.user_id === user.id); const r = liked ? await communityClient.from('likes').delete().eq('post_id', post.id).eq('user_id', user.id) : await communityClient.from('likes').insert({ post_id: post.id, user_id: user.id }); if (r.error) throw r.error; await load() }) }}><Heart size={20} />{likes.filter(l => l.post_id === post.id).length}</button>{post.author_id === user?.id && <button disabled={busy} onClick={() => { if (window.confirm('删除这条帖子？')) void run(async () => { const r = await communityClient.from('posts').delete().eq('id', post.id); if (r.error) throw r.error; await load() }) }}>删除</button>}</footer></article>)}
+      {!feedLoading && !posts.length && <div className="community-empty"><b>还没有动态</b></div>}{more && <button className="button" disabled={busy} onClick={() => void run(() => load(true))}>加载更多</button>}
       {(auth || compose || selected) && <div className="import-menu-backdrop"><form className="community-form" onSubmit={event => { event.preventDefault(); void run(async () => {
         if (auth) { const r = register ? await communityClient.auth.signUp({ email, password, options: { data: { display_name: name.trim() } } }) : await communityClient.auth.signInWithPassword({ email, password }); if (r.error) throw r.error; if (register && !r.data.session) setMessage('确认邮件已发出'); setAuth(false); setPassword('') }
         else if (compose && user) { const r = await communityClient.from('posts').insert({ author_id: user.id, body: body.trim() }); if (r.error) throw r.error; setCompose(false); setBody(''); await load() }

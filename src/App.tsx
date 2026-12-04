@@ -24,6 +24,7 @@ import './WeReadAlign.css'
 import './Learning.css'
 import './WeReadSkin.css'
 import './UxMotion.css'
+import { Skeleton } from './Skeleton'
 import { ShelfNavIcon } from './ShelfNavIcon'
 import { PdfReader } from './PdfReader'
 import { FormatReader } from './FormatReader'
@@ -94,6 +95,7 @@ function App() {
   const pageHistory = useRef<Page[]>([])
   const currentPage = useRef<Page>('home')
   const setPage = (next: Page) => { if (next !== currentPage.current) { pageHistory.current.push(currentPage.current); currentPage.current = next; updatePage(next) } }
+  const [booting, setBooting] = useState(true)
   const [documents, setDocuments] = useState<DocumentRecord[]>([])
   const [shelves, setShelves] = useState<ShelfRecord[]>([])
   const [notes, setNotes] = useState<NoteRecord[]>([])
@@ -258,13 +260,19 @@ function App() {
 
   useEffect(() => {
     let mounted = true
+    // 兜底：本地库打不开也别让骨架屏一直转，最多等 1.2 秒就放行
+    const gate = window.setTimeout(() => { if (mounted) setBooting(false) }, 1200)
     Promise.all([getDocuments(), getShelves(), getNotes()]).then(([nextDocuments, nextShelves, nextNotes]) => {
       if (!mounted) return
       setDocuments(nextDocuments)
       setShelves(nextShelves)
       setNotes(nextNotes.sort((a, b) => b.updatedAt - a.updatedAt))
-    }).catch(() => { if (mounted) setToast('本地资料库暂时无法打开') })
-    return () => { mounted = false }
+    }).catch(() => { if (mounted) setToast('本地资料库暂时无法打开') }).finally(() => {
+      if (!mounted) return
+      window.clearTimeout(gate)
+      setBooting(false)
+    })
+    return () => { mounted = false; window.clearTimeout(gate) }
   }, [])
   useEffect(() => {
     if (!toast) return
@@ -488,6 +496,7 @@ function App() {
         <header className="topbar"><button className="icon-button mobile-menu" aria-label="打开导航" onClick={() => setMobileNav(true)}><Menu size={19} /></button><div className="breadcrumbs"><span>资料哭</span><ChevronRight size={14} /><b>{pageTitle}</b></div><div className="topbar-actions">{page !== 'record' && <label className="search-box"><Search size={16} /><input value={search} onChange={event => setSearch(event.target.value)} placeholder="搜索资料、课程或笔记" /><kbd>⌘ K</kbd></label>}<button className="button button-primary top-import" onClick={() => setImportMenu(true)} disabled={busy}><Plus size={16} />{busy ? '正在导入' : '导入资料'}</button><button className="icon-button" aria-label="新建笔记" title="新建笔记" onClick={() => { setSelectedNote(null); setDraftNoteTitle(''); setDraftNoteContent(''); setModal('note') }}><FilePlus2 size={18} /></button></div></header>
         <input ref={fileInput} className="visually-hidden" type="file" multiple onChange={event => void importFiles(event.target.files)} />
         <div className={`page-content ${pageAnim}`} key={page}>
+          {booting ? <Skeleton variant="grid" rows={8} /> : <>
           {page === 'home' && <HomePage documents={filteredDocuments} shelves={shelves} search={search} onSearch={setSearch} onImport={() => setImportMenu(true)} onOpen={document => void openDocument(document)} onToggleStar={document => void toggleDocumentFlag(document, 'starredAt')} onLongPress={(document, x, y) => setTileMenu({ document, x, y })} onNavigate={setPage} />}
           {page === 'shelf' && <section><PageHeading title={selectedShelf ? shelves.find(shelf => shelf.id === selectedShelf)?.name ?? '我的书架' : '我的书架'} subtitle="按主题整理你的阅读资料" actions={<button className="button button-secondary" onClick={() => { setDraftName(''); setModal('shelf') }}><Plus size={16} />新建书架</button>} /><div className="shelf-grid">{shelves.map((shelf, index) => <button key={shelf.id} className={`shelf-card ${selectedShelf === shelf.id ? 'selected' : ''}`} onClick={() => setSelectedShelf(selectedShelf === shelf.id ? null : shelf.id)}><div className={`shelf-cover shelf-art-${index % 6}`}><span>{shelf.name.slice(0, 1)}</span><div className="shelf-books"><i /><i /><i /></div></div><b>{shelf.name}</b><small>{liveDocuments.filter(document => document.shelfIds.includes(shelf.id)).length} 份资料</small><button className="shelf-remove" aria-label={`删除${shelf.name}`} onClick={event => { event.stopPropagation(); if (!window.confirm(`删除书架「${shelf.name}」？书架里的资料不会被删除。`)) return; void deleteShelf(shelf.id).then(reload); if (selectedShelf === shelf.id) setSelectedShelf(null) }}><MoreHorizontal size={17} /></button></button>)}</div>{selectedShelf && <div className="shelf-filter-label"><span>书架内资料</span><button onClick={() => setSelectedShelf(null)}>清除筛选 <X size={14} /></button></div>}<DocumentCollection documents={filteredDocuments} mode={viewMode} onMode={setViewMode} onOpen={document => void openDocument(document)} onToggleStar={document => void toggleDocumentFlag(document, 'starredAt')} onLongPress={(document, x, y) => setTileMenu({ document, x, y })} emptyTitle={selectedShelf ? '这个书架还没有资料' : '还没有资料'} emptyAction={() => pickFiles()} /></section>}
           {page === 'documents' && <DocumentsShelf documents={filteredDocuments} mode={viewMode} onMode={setViewMode} onOpen={document => void openDocument(document)} onToggleStar={document => void toggleDocumentFlag(document, 'starredAt')} onLongPress={(document, x, y) => setTileMenu({ document, x, y })} search={search} onImport={() => pickFiles()} />}
@@ -499,6 +508,7 @@ function App() {
           {page === 'quiz' && <QuizPage />}
           {page === 'discover' && <Community />}
           {page === 'trash' && <TrashPage documents={documents.filter(document => document.deletedAt)} onRestore={document => void restoreDocument(document)} onPurge={document => void purgeDocument(document)} onBack={() => setPage('settings')} />}
+          </>}
           {page === 'settings' && <ProfilePage documents={liveDocuments} noteCount={notes.length} shelfCount={shelves.length} trashCount={documents.filter(document => document.deletedAt).length} onNavigate={setPage} onOpen={document => void openDocument(document)} />}
         </div>
       </main>

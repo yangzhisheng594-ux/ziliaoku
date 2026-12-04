@@ -1,5 +1,9 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
+// MiSans：小米发布、免费商用，字面圆润。必须本地内嵌，
+// 否则 Windows 上会一路回退到微软雅黑，界面质感全丢。
+import 'misans/lib/Normal/MiSans-Regular.min.css'
+import 'misans/lib/Normal/MiSans-Medium.min.css'
 import './theme.css'
 import './index.css'
 import App from './App.tsx'

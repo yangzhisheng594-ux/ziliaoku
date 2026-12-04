@@ -1,0 +1,61 @@
+/* 骨架屏：呼吸式明暗，不闪烁、不硬跳。
+   形态对齐真实内容：list=列表行、grid=封面卡、post=社区长帖、text=段落。 */
+
+.skeleton {
+  display: grid;
+  gap: 10px;
+  padding: 8px 2px;
+  /* 120ms 后才出现：数据快的时候用户看不到闪烁 */
+  animation: skeleton-appear .01s step-end .12s both;
+}
+
+@keyframes skeleton-appear {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.skeleton-row {
+  display: block;
+  height: 14px;
+  border-radius: var(--wr-radius-s);
+  background: #eef0ee;
+  animation: skeleton-breathe 1.5s ease-in-out infinite;
+}
+
+.skeleton-row:nth-child(2n) { width: 74%; }
+.skeleton-row:nth-child(3n) { width: 88%; }
+
+/* 封面卡：和 .document-cover 的 1.38:1 对齐 */
+.skeleton-grid {
+  grid-template-columns: repeat(auto-fill, minmax(152px, 1fr));
+  gap: 18px 16px;
+  padding: 4px 0;
+}
+.skeleton-grid .skeleton-row {
+  height: 108px;
+  width: 100%;
+  border-radius: var(--wr-radius-m);
+}
+.skeleton-grid .skeleton-row:nth-child(2n) { width: 100%; }
+.skeleton-grid .skeleton-row:nth-child(3n) { width: 100%; }
+
+/* 社区长帖：作者行 + 两三行正文 */
+.skeleton-post .skeleton-row { height: 12px; }
+.skeleton-post .skeleton-row:nth-child(3n + 1) {
+  height: 34px;
+  width: 100%;
+  border-radius: var(--wr-radius-m);
+  margin-bottom: 4px;
+}
+
+/* 长文段落 */
+.skeleton-text .skeleton-row { height: 16px; }
+
+@keyframes skeleton-breathe {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .52; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-row { animation: none; }
+}

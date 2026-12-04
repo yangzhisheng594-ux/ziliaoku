@@ -21,16 +21,21 @@
   --wr-danger: #c93939;
 
   /* 形 */
-  --wr-radius-s: 4px;
-  --wr-radius-m: 8px;
-  --wr-radius-l: 12px;
+  --wr-radius-s: 6px;
+  --wr-radius-m: 10px;
+  --wr-radius-l: 16px;
+  --wr-radius-pill: 999px;
+
+  /* 控件 */
+  --btn-h: 44px;
+  --btn-h-sm: 34px;
   --wr-shadow: none;
 
   /* 字 */
-  --wr-font-ui: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Microsoft YaHei', 'Noto Sans SC', sans-serif;
+  --wr-font-ui: 'MiSans', 'HarmonyOS Sans SC', 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei', 'Noto Sans SC', sans-serif;
   --wr-font-reading: 'Noto Serif SC', 'Songti SC', 'SimSun', 'Songti TC', serif;
-  --wr-fs-cap: 11px;
-  --wr-fs-small: 12px;
+  --wr-fs-cap: 12px;
+  --wr-fs-small: 13px;
   --wr-fs-body: 14px;
   --wr-fs-title: 17px;
   --wr-fs-page: 22px;
