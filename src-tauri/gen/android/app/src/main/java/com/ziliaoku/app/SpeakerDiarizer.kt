@@ -85,8 +85,10 @@ class SpeakerDiarizer(private val activity: Activity, private val webViewProvide
     val started = System.currentTimeMillis()
     try {
       val file = File(path)
+      android.util.Log.w("ZiliaokuDiar", "pcm=$path exists=${file.isFile} size=${file.length()} dir=${file.parentFile?.let { p -> p.list()?.joinToString(",") }}")
       if (!file.isFile || file.length() < MIN_SECONDS * SAMPLE_RATE * 2L) {
-        emit("error", "message" to "这段录音太短，分不出说话人"); return
+        // 暂停期间不写 PCM，所以「录了 12 秒」不等于有 12 秒波形
+        emit("error", "message" to "有效人声不足 ${MIN_SECONDS} 秒（暂停时不录），分不出说话人"); return
       }
       emit("state", "stage" to "loading")
       val sd = ensure() ?: run { emit("error", "message" to "分轨引擎启动失败"); return }
@@ -108,16 +110,18 @@ class SpeakerDiarizer(private val activity: Activity, private val webViewProvide
       }
 
       emit("state", "stage" to "processing")
-      var lastReported = -1
-      val segments = sd.processWithCallback(floats, { done, total, _ ->
-        // 每 10% 报一次，别把 WebView 刷爆
-        val percent = if (total <= 0) 100 else done * 100 / total
-        if (percent >= lastReported + 10 || done >= total) {
-          lastReported = percent
-          emit("progress", "percent" to percent)
-        }
-        if (cancelled) 1 else 0
-      })
+      /**
+       * 这里只能用不带回调的 process()。
+       *
+       * 一开始用 processWithCallback 传 Kotlin lambda，真机第一次点就 SIGABRT：
+       *   W sherpa-onnx: Failed to get the callback. Ignore it.
+       *   F art: AssertNoPendingExceptionForNewException
+       * 原因是 so 里的 JNI 只认两种方法名：invoke(IIJ)Ljava/lang/Integer;（老 Kotlin 编译出来的 lambda 类）
+       * 和擦除版 invoke(Object,Object,Object)Object。Kotlin 2.x 的 lambda 走 invokedynamic，
+       * 两个都拿不到，JNI 里 ExceptionClear 没兜干净，异常回到 Java 层就被 ART abort。
+       * 这个 so 是旧版本，改不了 JNI 源码，所以直接放弃回调；进度由前端自己爬。
+       */
+      val segments = sd.process(floats)
 
       if (cancelled) { emit("state", "stage" to "idle"); return }
 
@@ -164,7 +168,7 @@ class SpeakerDiarizer(private val activity: Activity, private val webViewProvide
             model = EMBEDDING,
             numThreads = (cores / 2).coerceIn(2, 4),
           ),
-          clustering = FastClusteringConfig(numClusters = -1, threshold = 0.5f),
+          clustering = FastClusteringConfig(numClusters = -1, threshold = 0.6f),
           minDurationOn = 0.2f,
           minDurationOff = 0.5f,
         )

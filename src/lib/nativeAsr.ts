@@ -114,6 +114,12 @@ export function stopNativeAsr() {
   try { window.NativeAsr?.stop() } catch { /* 桥已卸载 */ }
 }
 
+/** 删掉原生侧留下的文件（录音的 m4a 或分轨用的 pcm）。删不动不影响界面。 */
+export function deleteNativeAudio(path?: string) {
+  if (!path) return
+  try { window.NativeAsr?.audioDelete?.(path) } catch { /* 桥已卸载 */ }
+}
+
 export function cancelNativeAsr() {
   try { window.NativeAsr?.cancel() } catch { /* 桥已卸载 */ }
 }

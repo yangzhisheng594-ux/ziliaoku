@@ -48,6 +48,14 @@ data class OfflineSpeakerDiarizationConfig(
   var minDurationOff: Float = 0.5f,
 )
 
+/**
+ * 一个说话人片段。
+ *
+ * 注意只有 3 个字段：so 里的构造签名是 `(FFI)V`。
+ * 官方 master 上的 Kotlin 源码已经加了第 4 个字段 `confidence`（签名 `(FFIF)V`），
+ * 直接照抄会在 JNI `GetMethodID` 处拿不到构造方法，报 `mid == null` 然后 SIGABRT。
+ * 这个包里的 so 是加 confidence 之前的版本，字段数必须按 so 来。
+ */
 data class OfflineSpeakerDiarizationSegment(
   /** 秒 */
   val start: Float,
@@ -55,8 +63,6 @@ data class OfflineSpeakerDiarizationSegment(
   val end: Float,
   /** 说话人编号，从 0 开始 */
   val speaker: Int,
-  /** [-1,1] 置信度；-2 表示模型没给 */
-  val confidence: Float,
 )
 
 class OfflineSpeakerDiarization(

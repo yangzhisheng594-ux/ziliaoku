@@ -359,7 +359,7 @@ class LocalAsr(private val activity: Activity, private val webViewProvider: () -
 
   private fun finishSession(keepAudio: Boolean) {
     if (!running) {
-      if (!keepAudio) { audioFile?.delete(); pcmFile?.delete() }
+      if (!keepAudio) { audioFile?.delete() }
       emit("state", "listening" to false)
       if (!keepAudio) emit("audio", "path" to "", "size" to 0, "mime" to "audio/mp4", "pcmPath" to "")
       return
@@ -367,12 +367,12 @@ class LocalAsr(private val activity: Activity, private val webViewProvider: () -
     running = false
     if (!keepAudio) {
       val file = audioFile
-      val pcm = pcmFile
       worker?.let { thread ->
         Thread({
           try { thread.join(4000) } catch (_: InterruptedException) { /* 忽略 */ }
           try { file?.delete() } catch (_: Exception) { /* 已删 */ }
-          try { pcm?.delete() } catch (_: Exception) { /* 已删 */ }
+          // pcm 不在这里删：分说话人要拿它跑聚类，删了这条录音就永远分不了。
+          // 它在用户主动删录音时清（DeleteRecording → pcmDelete）。
         }, "ziliaoku-asr-discard").start()
       }
     }

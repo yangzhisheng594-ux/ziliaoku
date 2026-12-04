@@ -71,20 +71,32 @@ export function cancelDiarization() {
 }
 
 /**
- * 把分离结果贴回已有文稿：每条稿子取自己的时间点，落进哪个片段就标哪个说话人。
- * 落在所有片段之外（静音、语气词）的保持原样，不硬塞。
+ * 把分离结果贴回已有文稿。
  *
- * 编号对齐现有体系（spk-1 ~ spk-6），这样说话人改名、颜色、导出全都直接复用。
+ * 注意 offsetMs 的含义：它是「这句话说完」的时刻（识别出结果的时间），
+ * 不是句子起点，所以它天然落在两句之间的静音里。直接拿这个点去找片段，
+ * 大半会落在空档上，表现为「分出了 N 位说话人，但稿子大量没标签」。
+ *
+ * 做法：从 offsetMs 往前退一个句子窗口，和每个片段算重叠长度，取重叠最长的那个。
+ * 编号对齐现有体系（spk-1 ~ spk-6），改名、颜色、导出全部直接复用。
  */
+const LINE_WINDOW_MS = 2500
+
 export function assignSpeakers<T extends { offsetMs: number }>(
   lines: T[],
   segments: DiarizationSegment[],
 ): (T & { speaker: string })[] {
   if (!segments.length) return lines.map(line => ({ ...line, speaker: 'unknown' }))
   return lines.map(line => {
-    const at = line.offsetMs
-    const hit = segments.find(segment => at >= segment.start && at < segment.end)
-    return { ...line, speaker: hit ? speakerIdOf(hit.speaker) : 'unknown' }
+    const end = line.offsetMs
+    const start = Math.max(0, end - LINE_WINDOW_MS)
+    let best: DiarizationSegment | null = null
+    let bestOverlap = 0
+    for (const segment of segments) {
+      const overlap = Math.min(end, segment.end) - Math.max(start, segment.start)
+      if (overlap > bestOverlap) { bestOverlap = overlap; best = segment }
+    }
+    return { ...line, speaker: best ? speakerIdOf(best.speaker) : 'unknown' }
   })
 }
 

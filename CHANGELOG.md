@@ -1,5 +1,85 @@
 # 更新日志
 
+## 0.8.24 — 安卓说话人分离开关真的打开了
+
+0.8.18 打出来点一下就崩，连着修了五版才站住。中间几个坑都是「代码看着对、真机一跑就废」。
+
+### 0.8.20：so 是旧版本，segment 只有三个字段
+
+崩在 `OfflineSpeakerDiarization_process` 里，`GetMethodID(cls, "<init>", "(FFIF)V")` 返回 null。把 so 的 ASCII 串全扫出来才发现，这个预编译包里的签名只有 `(F)V` / `(FFI)V` / `(I)V` / `(IIJ)Ljava/lang/Integer;`——是**加 confidence 之前的老版本**，segment 构造是 3 字段 `(FFI)V`。把 Kotlin 封装里 `confidence` 字段删掉就通了。官方 master 源码是 4 字段，照抄会再崩一次。
+
+### 0.8.21：分出来了，但一半稿子没标签
+
+35 秒男女对话分出 2 位说话人，可只有两句被贴上标签。原因是 `offsetMs` 的语义错了——它是**这句说完的时刻**，不是句子起点，天然落在两句之间的静音里，拿这个点去 `find` 片段，大半落在空档。
+
+改成从 `offsetMs` 往前退 2.5 秒作为一个句子窗口，和每个片段算重叠长度，取重叠最长的那个。真机复测：5 句全部贴上标签。
+
+### 0.8.22：第二次点就报「有效人声不足 3 秒」
+
+第一次分轨成功，切个页面回来再点就没原始波形了。加日志打出路径和目录才看清：
+
+```
+pcm=/data/user/0/com.ziliaoku.app/files/recordings/rec-1796414678346.pcm exists=false
+dir=rec-1796261124677.m4a, rec-1796412497453.pcm, ...
+```
+
+文件确实没了，但代码里没有任何一句删 pcm。真正的凶手是 `finishSession(keepAudio)`：用户在录音中途按过暂停/取消，`keepAudio` 走了 false 分支，把 m4a 和 pcm 一起删了。而 m4a 早就读成 Blob 存进 IndexedDB 了，所以音频还在、pcm 没了，看起来就像「录音好好的，怎么分不了」。
+
+### 0.8.23：pcm 跟着录音活
+
+- `finishSession` 只删 m4a，**不碰 pcm**
+- 新增 `deleteNativeAudio(path)`，删除录音时把对应 pcm 一起清掉（不然一节课 115MB 会堆）
+- 文件太短时的提示改成「有效人声不足 3 秒（暂停时不录）」，不再让人以为录音坏了
+
+真机验证：`pcm=rec-1796416857122.pcm exists=true size=1296000`，连点两次都能跑，不再报「太短」。
+
+### 0.8.24：聚类阈值 0.5 → 0.6
+
+`threshold` 是余弦相似度阈值，越大越难合并成同一类。0.5 在 TTS 素材上判成一个人，调到 0.6。
+
+### 实测结论（诚实版）
+
+- **流程通了**：40 秒录音，5.1～6.3 秒出结果，进程不崩，5 句全部有标签
+- **精度不行**：用 Windows TTS 合成男女对话、从电脑扬声器播放、手机录音，这套素材**阈值 0.5 和 0.6 都只分出 1 位说话人**；0.8.21 那次侥幸分出 2 位，4 句归类正确
+- **原因判断**：TTS 经过「扬声器 → 空气 → 麦克风」这一趟，通道 EQ、混响、距离衰减把两个人原本明显的声纹差异磨平了。真人面对面说话不会有这么严重的退化，但**这条路径没验证过**
+- **要看真实效果**：得拿手机录一段真人对话（两个人来回说十几句），再点分说话人
+
+### 已知边界
+
+- 一次最多处理 15 分钟，超出部分截断并在提示里写明
+- 说话人编号是 spk-1~6，不是真人名，要用户自己改
+- 原始 PCM 16k/16bit 单声道，一小时约 115MB，占空间
+- 只分出 1 位时界面如实写「分出 1 位说话人」，不会硬凑
+
+---
+## 0.8.19 — 修 0.8.18 分说话人的原生崩溃
+
+0.8.18 打出来我自己装了台真机点了一下「分说话人」，进程直接没了。0.8.19 只修这一处。
+
+### 现象
+
+点下去约 2 秒，App 被系统杀掉（不是闪退到桌面，是整个进程没了）。
+
+### 根因
+
+```
+W sherpa-onnx: Failed to get the callback. Ignore it.
+F libc: Fatal signal 6 (SIGABRT) in tid ... name ziliaoku-diariz
+F art: AssertNoPendingExceptionForNewException
+```
+
+`processWithCallback` 的 JNI 实现要按名字找回调方法：先找 `invoke(IIJ)Ljava/lang/Integer;`（老 Kotlin 把 lambda 编成类时的方法），找不到再找擦除版 `invoke(Object,Object,Object)Object`。项目用的是 Kotlin 2.x，lambda 走 invokedynamic，两个名字都拿不到；JNI 里 `ExceptionClear()` 没兜干净，异常回到 Java 层，ART 直接 abort。
+
+so 是预编译的，改不了 JNI 源码。
+
+### 改法
+
+- Kotlin：改用不带回调的 `process()`，一次跑完直接拿结果
+- 前端：进度自己爬（每 400ms +1%，封顶 95%，结果回来跳 100%），用户看到的还是「分轨中 62%」
+
+真机复测：35 秒两人对话，约 2 秒出结果。
+
+---
 ## 0.8.18 — 安卓本机真的能分说话人了（pyannote + CAM++，纯离线）
 
 ### 之前为什么分不了

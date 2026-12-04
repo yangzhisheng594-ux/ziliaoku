@@ -8,7 +8,7 @@ import {
 } from './lib/asrEngine'
 import {
   cancelNativeAsr, hasNativeAsrBridge, nativeAsrAvailable, nativeAsrCanPause, nativeAsrEngineName,
-  pauseNativeAsr, readNativeAudio, resumeNativeAsr, startNativeAsr, stopNativeAsr, subscribeNativeAsr, warmupNativeAsr,
+  pauseNativeAsr, readNativeAudio, resumeNativeAsr, startNativeAsr, stopNativeAsr, subscribeNativeAsr, warmupNativeAsr, deleteNativeAudio,
   type NativeAsrEvent,
 } from './lib/nativeAsr'
 import {
@@ -452,6 +452,15 @@ export function Recorder({ onOpenSettings }: { onOpenSettings?: () => void } = {
     if (!diarizationAvailable()) return
     return subscribeDiarization(handleDiarEvent)
   }, [handleDiarEvent])
+
+  // 原生没有进度回调（JNI 回调签名冲突会让进程 abort），进度由前端自己爬：到 95% 停，结果回来跳 100
+  useEffect(() => {
+    if (!diarBusy) return
+    const timer = window.setInterval(() => {
+      setDiarPercent(prev => (prev < 95 ? prev + 1 : prev))
+    }, 400)
+    return () => window.clearInterval(timer)
+  }, [diarBusy])
 
   // 安卓：接本机语音识别的推送事件；浏览器预览/桌面版没有这个桥
   useEffect(() => {
@@ -969,7 +978,7 @@ export function Recorder({ onOpenSettings }: { onOpenSettings?: () => void } = {
       <div className="recorder-list"><div className="recorder-subhead"><b>录音记录</b><small>{recordings.length} 条</small></div>
         {recordings.length ? recordings.map(record => <article className={`recorder-item${openId === record.id ? ' active' : ''}`} key={record.id}>
           <button className="recorder-item-main" onClick={() => open(record)}><span className="recorder-item-icon"><Mic size={17} /></span><span><b>{record.title}</b><small>{new Date(record.createdAt).toLocaleString('zh-CN')} · {formatDuration(record.durationMs)} · {record.marks.length} 个标记</small></span></button>
-          <button className="icon-button" aria-label="删除录音" onClick={() => { if (window.confirm('删除这条录音？')) void remove('recordings', record.id).then(() => { if (openId === record.id) setOpenId(''); void load() }) }}><Trash2 size={16} /></button>
+          <button className="icon-button" aria-label="删除录音" onClick={() => { if (window.confirm('删除这条录音？')) void remove('recordings', record.id).then(() => { deleteNativeAudio(record.pcmPath); if (openId === record.id) setOpenId(''); void load() }) }}><Trash2 size={16} /></button>
           {openId === record.id && <div className="recorder-detail">
             {record.blob ? <>
               <audio ref={audioRef} src={audioUrl} controls preload="metadata" onLoadedMetadata={() => setAudioDuration(audioRef.current?.duration ?? null)} />
