@@ -1,5 +1,35 @@
 # 更新日志
 
+## 0.8.15 — 补上缺失的 onnxruntime，手机识别引擎第一次真正启动
+
+### 改了什么（安卓）
+- APK 里补进 `lib/arm64-v8a/libonnxruntime.so`（onnxruntime-android 1.17.1，16,035,920 字节）
+- 出包脚本新增闸门：`libapp_lib.so` / `libsherpa-onnx-jni.so` / `libonnxruntime.so` 三个必须都在 APK 里且 STORED，缺一个直接中断出包
+- `build.gradle.kts` 在 sherpa 依赖处写明这个 `.so` 不能省
+
+### 根因
+`sherpa-onnx.aar` 里的 `libsherpa-onnx-jni.so` 是**动态链接** onnxruntime 的（`DT_NEEDED` 里有 `libonnxruntime.so`），
+而这个 AAR 本身不带这个库。出包脚本每次 `Remove-Item jniLibs -Recurse` 后只重建了 `libapp_lib.so`，
+所以 0.8.5 引入本机识别以来，`libonnxruntime.so` 从来没进过 APK。
+
+真机 logcat（一加 13 / Android 17 / arm64-v8a）：
+
+```
+nativeloader: Load .../libsherpa-onnx-jni.so : dlopen failed:
+  library "libonnxruntime.so" not found: needed by .../libsherpa-onnx-jni.so
+Rejecting re-init on previously-failed class com.k2fsa.sherpa.onnx.OnlineRecognizer:
+  java.lang.UnsatisfiedLinkError
+  at System.loadLibrary → OnlineRecognizer.<clinit> → LocalAsr.c()
+AudioRecord: set(): inputSource 6, sampleRate 16000, frameCount 32000
+```
+
+采集正常、引擎必死，界面于是恒为「本机识别没起来，这轮只存录音」。
+0.8.14 修的线程模型和 tokens 压缩是必要但不充分——引擎压根没加载过。
+
+### 真机验证（0.8.15）
+覆盖安装后进录音页，徽标变「本机离线识别」；用电脑 TTS 对着手机念三句，
+文稿出字、断句正确、带说话人推测和时间戳，第三句「这个功能终于可以用了。」一字不差；录音正常落盘（00:33，7 条记录）。
+
 ## 0.8.14 — 手机点开始就录音，不再先干等模型
 
 ### 改了什么（安卓）

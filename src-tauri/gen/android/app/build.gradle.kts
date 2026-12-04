@@ -79,6 +79,9 @@ rust {
 
 dependencies {
     // 本机离线语音识别（sherpa-onnx JNI + Kotlin API），模型在 src/main/assets/asr
+    // 注意：libs/sherpa-onnx.aar 里的 libsherpa-onnx-jni.so 是【动态链接】onnxruntime 的，
+    // 必须同时把 libs/libonnxruntime-arm64.so 放进 jniLibs/arm64-v8a/libonnxruntime.so，
+    // 否则运行期 dlopen 报 "library libonnxruntime.so not found"，引擎永远起不来（0.8.5~0.8.14 的事故）。
     implementation(files("libs/sherpa-onnx.aar"))
     implementation("androidx.webkit:webkit:1.14.0")
     implementation("androidx.appcompat:appcompat:1.7.1")

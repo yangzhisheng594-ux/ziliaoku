@@ -5,6 +5,37 @@
 
 ---
 
+## 2026-12-05 · 0.8.15 引擎从未加载：APK 缺 libonnxruntime.so
+
+**问题**：0.8.14 在真机（一加 13 / PJZ110 / Android 17 / SDK 37 / arm64-v8a）上点开始能录、计时器会走，但界面恒为「本机识别没起来，这轮只存录音」，徽标「只能录音」，一个字不出。前一轮修的线程模型、warmup、tokens 不压缩全部无效。
+
+**查了什么**：
+- WiFi adb 连真机（`192.168.1.100:40207`），`am start` 进录音页，`logcat` 抓现场。
+- 决定性日志：`nativeloader: Load .../libsherpa-onnx-jni.so ... dlopen failed: library "libonnxruntime.so" not found: needed by .../libsherpa-onnx-jni.so`；随后 `Rejecting re-init on previously-failed class com.k2fsa.sherpa.onnx.OnlineRecognizer: UnsatisfiedLinkError`，栈为 `System.loadLibrary → OnlineRecognizer.<clinit> → LocalAsr.c() → fr.run()`（R8 混淆）。
+- 同一时刻 `AudioRecord: set(): inputSource 6, sampleRate 16000, frameCount 32000` —— 采集线程正常，只有引擎死了。
+- 拆 `sherpa-onnx.aar`（6,770,913B）：只有 `jni/*/libsherpa-onnx-jni.so` 四个 ABI，**没有任何 onnxruntime 库**；`llvm-readelf -d` 确认 `DT_NEEDED` 里有 `libonnxruntime.so`。
+- 拆 0.8.14 APK：`lib/arm64-v8a/` 只有 `libapp_lib.so` 和 `libsherpa-onnx-jni.so`。
+- 读 `build-apk-094.ps1` 第 6 步：`Remove-Item $jni -Recurse -Force` 后只重建 `libapp_lib.so`，onnxruntime 从未进包。
+
+**根因**：`com.bihe0832.android:lib-sherpa-onnx` 这个 AAR 的 JNI 库是**动态链接** onnxruntime 的，AAR 不带依赖库。出包脚本每次清空 jniLibs 只放 `libapp_lib.so`。所以 0.8.5 引入 `LocalAsr` 以来，引擎**一次都没成功加载过**——这才是「根本没法用」的第一因。0.8.14 的三个修复是必要但不充分。
+
+**做了什么**：
+- 从 `com.microsoft.onnxruntime:onnxruntime-android:1.17.1`（Maven Central / 阿里云镜像，23,970,257B）取 `jni/arm64-v8a/libonnxruntime.so`（16,035,920B）。版本必须精确 1.17.1：`libsherpa-onnx-jni.so` 内嵌 `1.17.1` 版本串，onnxruntime C API 是版本硬校验，跨版本 `GetApi` 会返回 nullptr。
+- 母本存 `app/libs/libonnxruntime-arm64.so`，出包脚本第 6a 步复制进 `jniLibs/arm64-v8a/libonnxruntime.so`。
+- 出包脚本第 9 步加闸门：三个 `.so` 必须存在且 STORED，缺一个 throw；模型三件套的 STORED 校验保留。
+- `build.gradle.kts` 在 sherpa 依赖处加注释说明该库不可省。
+- 版本升 0.8.15（package.json / Cargo.toml / tauri.conf.json / Cargo.lock）。
+
+**验证（真机 0.8.15，versionCode 8015）**：
+- `adb install -r` over WiFi 27.4s 成功（USB 传 273MB 会崩，TCP 稳）。
+- 进录音页 20 秒后徽标变「本机离线识别」；logcat `libsherpa-onnx-jni.so ... : ok`，`OnlineRecognizerConfig(... paraformer encoder="asr/encoder.int8.onnx" decoder="asr/decoder.int8.onnx" tokens="asr/tokens.txt" ...)` 正常打印。
+- 用电脑 TTS（Huihui）念三句中文，手机收音：文稿出字、断句正确、带说话人推测与时间戳；第三句「这个功能终于可以用了。」一字不差。
+- 点「结束」提示「已保存到录音记录」，新增第 7 条 `语音速记 12/5 02:15 · 00:33`，详情页文稿带 `00:03 / 00:09` 时间戳。
+
+**产物**：`资料哭-0.8.15-android-arm64.apk`，276.44MB，SHA-256 `80214BF5A6334C05464301F58F4479B90EDD4B3F45ABB2300E763D63E0DDAF57`，签名证书同 0.8.7 起（`835b768f…eb97`），可直接覆盖安装。
+
+---
+
 ## 2026-12-04 · 0.8.14 手机端语音识别「根本没法用」
 
 **问题**：用户反馈安卓端语音识别完全不可用。没有 adb 设备，只能从代码和 APK 本身找。
