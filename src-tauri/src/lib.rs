@@ -31,7 +31,7 @@ mod sidecars {
 
     /// 本机回环上连一个没人监听的端口，Windows 要 2 秒多才回「拒绝」，所以只等 250ms：
     /// 有人监听时 1ms 内就连上，等不到就当没人。
-    fn connect(port: u16) -> Option<TcpStream> {
+    pub fn connect(port: u16) -> Option<TcpStream> {
         let address = format!("127.0.0.1:{port}").to_socket_addrs().ok()?.next()?;
         TcpStream::connect_timeout(&address, Duration::from_millis(250)).ok()
     }
@@ -222,6 +222,55 @@ fn rain_import_supported() -> bool {
   cfg!(target_os = "windows")
 }
 
+/// 引擎到底活着没有：探一次端口，别让前端把「平台支持」当成「能连上」。
+#[cfg(target_os = "windows")]
+#[tauri::command]
+fn rain_connector_alive() -> bool {
+  sidecars::connect(YUKETANG_PORT).is_some()
+}
+
+#[cfg(not(target_os = "windows"))]
+#[tauri::command]
+fn rain_connector_alive() -> bool {
+  false
+}
+
+/// 引擎死了就地重拉一份，不要求用户重启整个应用。
+#[cfg(target_os = "windows")]
+#[tauri::command]
+fn rain_connector_restart(app: tauri::AppHandle) -> Result<bool, String> {
+  let state = app.state::<ConnectorChild>();
+  let mut slot = state.0.lock().map_err(|_| "引擎状态锁不可用".to_string())?;
+  if let Some(child) = slot.take() {
+    sidecars::stop(child);
+  }
+  let instance = sidecars::instance_id();
+  match sidecars::spawn(
+    &app,
+    "yuketang-connector",
+    &["serve"],
+    YUKETANG_PORT,
+    "/status",
+    &["yuketang-connector.exe", "yuketang-connector-x86_64-pc-windows-msvc.exe"],
+    &instance,
+  ) {
+    Ok(child) => {
+      *slot = Some(child);
+      Ok(true)
+    }
+    Err(error) => {
+      eprintln!("[yuketang-connector] 重启失败：{error}");
+      Ok(false)
+    }
+  }
+}
+
+#[cfg(not(target_os = "windows"))]
+#[tauri::command]
+fn rain_connector_restart(_app: tauri::AppHandle) -> Result<bool, String> {
+  Ok(false)
+}
+
 /// 把已复制到应用缓存的文件流式移入资料库目录，全程不经过 JS，避免大文件卡死。
 #[tauri::command]
 fn import_cached_file(app: tauri::AppHandle, id: String, source_path: String) -> Result<String, String> {
@@ -267,7 +316,7 @@ pub fn run() {
         )
         .build(),
     )
-    .invoke_handler(tauri::generate_handler![rain_import_supported, import_cached_file])
+    .invoke_handler(tauri::generate_handler![rain_import_supported, rain_connector_alive, rain_connector_restart, import_cached_file])
     .setup(|app| {
       #[cfg(target_os = "windows")]
       {

@@ -4,7 +4,7 @@ import { ErrorBoundary } from './ErrorBoundary'
 import {
   Archive, ArrowDownUp, BookOpen, Check, ChevronLeft, ChevronRight,
   Compass, FileImage, FilePlus2, FileText, Folder, GraduationCap, Grid2X2, MessageCircle,
-  Home, Info, Library, List, ListChecks, Menu, Mic, MoreHorizontal, NotebookPen, Plus, QrCode, Search, Settings2,
+  Home, Info, Library, List, ListChecks, Menu, Mic, MoreHorizontal, NotebookPen, Plus, Power, QrCode, Search, Settings2,
   Upload, X, Trash2, RotateCcw, Star, StarOff, Pin, PinOff,
 } from 'lucide-react'
 import {
@@ -15,6 +15,8 @@ import type { DocumentRecord, NoteRecord, ShelfRecord } from './lib/storage'
 import { nativeBuildInfo, clearWebCache } from './lib/buildInfo'
 import { createCourseDocumentCover, createDocumentCover } from './lib/covers'
 import { isImageFile, isTextFile, resolveMime, PICKER_EXTENSIONS } from './lib/filetypes'
+import { yuketang, describeYuketangError, YuketangError, type RainState } from './services/yuketang'
+import { nextRainState, type RainEvent } from './lib/yuketangState'
 import { RainProgress } from './RainProgress'
 import './RainProgress.css'
 import './App.css'
@@ -669,7 +671,7 @@ function EmptyState({ title, action, label = '导入资料', icon = 'upload', hi
 
 export function CoursesPage({ courses, documents, onBack, onCreate, onSelect, selectedCourse, onImport, onOpen, onRainImport }: { courses: string[]; documents: DocumentRecord[]; onBack: () => void; onCreate: () => void; onSelect: (course: string) => void; selectedCourse: string; onImport: () => void; onOpen: (document: DocumentRecord) => void; onRainImport: (file: File, course: string) => Promise<void> }) {
   const [supported, setSupported] = useState<boolean | null>(null)
-  const [connectionState, setConnectionState] = useState('checking')
+  const [connectionState, setConnectionState] = useState<RainState>('checking')
   const [profileName, setProfileName] = useState('')
   const [rainCourses, setRainCourses] = useState<{ classroom_id: string; course_name: string; classroom_name: string; semester_label?: string; teacher_name?: string; presentation_count?: number; courseware_count?: number; resolution_pending?: boolean }[]>([])
   const [selectedClassroom, setSelectedClassroom] = useState('')
@@ -689,7 +691,8 @@ export function CoursesPage({ courses, documents, onBack, onCreate, onSelect, se
   const [batchDetail, setBatchDetail] = useState('')
   const lastPaint = useRef(0)
   const [connectorError, setConnectorError] = useState('')
-  const api = 'http://127.0.0.1:39742'
+  const [engineAlive, setEngineAlive] = useState<boolean | null>(null)
+  const loginStartedAt = useRef(0)
   const courseDocs = documents.filter(document => document.course)
 
   const loadRainCourses = async (refresh = false) => {
@@ -698,9 +701,8 @@ export function CoursesPage({ courses, documents, onBack, onCreate, onSelect, se
     const startedAt = Date.now()
     const timer = window.setInterval(() => setLoadSeconds(Math.floor((Date.now() - startedAt) / 1000)), 500)
     try {
-      const response = await fetch(`${api}/courses${refresh ? '?refresh=1' : ''}`)
-      const result = await response.json() as { courses?: typeof rainCourses; errors?: { course: string; error: string }[]; error?: string; state?: string }
-      if (response.status === 401 || result.state === 'disconnected') {
+      const result = await yuketang.courses(refresh)
+      if (result.state === 'disconnected') {
         setConnectionState('disconnected')
         setProfileName('')
         setRainCourses([])
@@ -712,7 +714,16 @@ export function CoursesPage({ courses, documents, onBack, onCreate, onSelect, se
         setRainCourses(result.courses ?? [])
         setConnectorError(result.errors?.[0]?.error ?? '')
       }
-    } catch { setConnectorError('课程课件没取到') }
+    } catch (error) {
+      if (error instanceof YuketangError && error.kind === 'unauthorized') {
+        setConnectionState('disconnected')
+        setProfileName('')
+        setRainCourses([])
+        setSelectedClassroom('')
+        setLessons([])
+      }
+      setConnectorError(describeYuketangError(error, '课程课件没取到'))
+    }
     finally { window.clearInterval(timer); setLoadSeconds(Math.floor((Date.now() - startedAt) / 1000)); setLoadingCourses(false) }
   }
 
@@ -721,12 +732,13 @@ export function CoursesPage({ courses, documents, onBack, onCreate, onSelect, se
     if (!supported) return
     let live = true
     let didLoadCourses = false
+    const dispatch = (event: RainEvent) => setConnectionState(current => nextRainState(current, event, loginStartedAt.current))
     const updateStatus = async () => {
       try {
-        const response = await fetch(`${api}/status`)
-        const data = await response.json() as { state: string; name?: string; message?: string }
+        const data = await yuketang.status()
         if (!live) return
-        setConnectionState(data.state)
+        setEngineAlive(true)
+        dispatch({ type: 'probe', state: data.state })
         if (data.name) setProfileName(data.name)
         if (data.message) setConnectorError(data.message)
         if (data.state === 'connected' && !didLoadCourses) {
@@ -734,7 +746,11 @@ export function CoursesPage({ courses, documents, onBack, onCreate, onSelect, se
           await loadRainCourses()
         }
       } catch {
-        if (live) setConnectionState('offline')
+        if (!live) return
+        const alive = await invoke<boolean>('rain_connector_alive').catch(() => false)
+        if (!live) return
+        setEngineAlive(alive)
+        dispatch({ type: 'probe_failed' })
       }
     }
     void updateStatus()
@@ -744,12 +760,33 @@ export function CoursesPage({ courses, documents, onBack, onCreate, onSelect, se
 
   const startLogin = async () => {
     setConnectorError('')
+    loginStartedAt.current = Date.now()
+    setConnectionState('connecting')
     try {
-      await fetch(`${api}/login`, { method: 'POST' })
-      setConnectionState('connecting')
-    } catch {
-      setConnectionState('offline')
-      setConnectorError('雨课堂连不上')
+      await yuketang.login()
+    } catch (error) {
+      setConnectorError(describeYuketangError(error, '雨课堂连不上'))
+      setConnectionState(current => nextRainState(current, { type: 'probe_failed' }))
+    }
+  }
+
+  const restartEngine = async () => {
+    setBusyItem('engine')
+    setConnectorError('')
+    try {
+      const ok = await invoke<boolean>('rain_connector_restart')
+      if (ok) {
+        setEngineAlive(true)
+        loginStartedAt.current = 0
+        setConnectionState('checking')
+      } else {
+        setEngineAlive(false)
+        setConnectorError('引擎没起来，再点一次；还不行就重启应用')
+      }
+    } catch (error) {
+      setConnectorError(describeYuketangError(error, '引擎没起来'))
+    } finally {
+      setBusyItem('')
     }
   }
 
@@ -757,15 +794,14 @@ export function CoursesPage({ courses, documents, onBack, onCreate, onSelect, se
     setBusyItem('account')
     setConnectorError('')
     try {
-      const response = await fetch(`${api}/logout`, { method: 'POST' })
-      const result = await response.json() as { error?: string }
-      if (!response.ok) throw new Error(result.error || '当前扫码还未结束')
+      await yuketang.logout()
+      loginStartedAt.current = 0
       setConnectionState('disconnected')
       setProfileName('')
       setRainCourses([])
       setSelectedClassroom('')
       setLessons([])
-    } catch (error) { setConnectorError(error instanceof Error ? error.message : '切换账号失败') }
+    } catch (error) { setConnectorError(describeYuketangError(error, '切换账号失败')) }
     finally { setBusyItem('') }
   }
 
@@ -778,11 +814,11 @@ export function CoursesPage({ courses, documents, onBack, onCreate, onSelect, se
     setConnectorError('')
     setBusyItem(`course:${classroomId}`)
     try {
-      const result = await fetch(`${api}/lessons?classroom_id=${encodeURIComponent(classroomId)}`).then(item => item.json()) as { lessons?: typeof lessons; error?: string }
+      const result = await yuketang.lessons(classroomId)
       if (requestId !== courseRequest.current) return
       if (result.error) setConnectorError(result.error)
       else setLessons(result.lessons ?? [])
-    } catch { setConnectorError('课堂课件没取到') }
+    } catch (error) { setConnectorError(describeYuketangError(error, '课堂课件没取到')) }
     finally { if (requestId === courseRequest.current) setBusyItem('') }
   }
 
@@ -791,15 +827,13 @@ export function CoursesPage({ courses, documents, onBack, onCreate, onSelect, se
     const requestId = courseRequest.current
     setCheckingVersions(true); setConnectorError('')
     try {
-      const response = await fetch(`${api}/plan?classroom_id=${encodeURIComponent(classroom)}`)
-      const result = await response.json() as { items?: ({ lesson_id: string; presentation_id: string; page_count: number; duplicate_of?: string; reason?: string })[]; error?: string }
-      if (!response.ok) throw new Error(result.error || '版本暂时核对不上，已有课件照常可读')
+      const result = await yuketang.plan(classroom)
       if (requestId !== courseRequest.current) return
       const next = Object.fromEntries((result.items || []).map(item => [`${item.lesson_id}:${item.presentation_id}`, item]))
       setPlan(next)
       setSelectedPpts(ids => ids.filter(id => !next[id]?.duplicate_of))
       return next
-    } catch (error) { if (requestId === courseRequest.current) setConnectorError(error instanceof Error ? error.message : '版本暂时核对不上') }
+    } catch (error) { if (requestId === courseRequest.current) setConnectorError(describeYuketangError(error, '版本暂时核对不上')) }
     finally { setCheckingVersions(false) }
   }
 
@@ -833,11 +867,7 @@ export function CoursesPage({ courses, documents, onBack, onCreate, onSelect, se
         const { lesson, presentationId, id } = jobs[cursor++]
         try {
           update(id, '下载中…')
-      const response = await fetch(`${api}/download`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ classroom_id: classroomId, lesson_id: lesson.lesson_id, presentation_id: presentationId }) })
-      if (!response.ok) {
-        const error = await response.json() as { error?: string }
-        throw new Error(error.error || '课件下载失败')
-      }
+      const response = await yuketang.download({ classroom_id: classroomId, lesson_id: lesson.lesson_id, presentation_id: presentationId })
       setBatchDetail(`已完成 ${completed} / ${jobs.length} 份 · ${lesson.lesson_name}`)
       const blob = await readWithProgress(response, bytes => {
         const nowMs = Date.now()
@@ -897,7 +927,7 @@ export function CoursesPage({ courses, documents, onBack, onCreate, onSelect, se
             })}
           </article>) : connectorError ? <p className="rain-error">{connectorError}</p> : <div className="rain-empty">{selectedClassroom ? '这门课没有课件' : '未选课程'}</div>}
         </div>
-      </div> : <div className="rain-connect-body">{connectionState === 'waiting_scan' ? <div className="rain-qr"><img src={`${api}/qr?t=${connectionState}`} alt="长江雨课堂微信登录二维码" /><span>使用微信扫一扫并确认登录</span></div> : <div className="rain-qr-placeholder"><QrCode size={35} /><span>{connectionState === 'connecting' ? '正在连接雨课堂并获取实时二维码…' : '使用微信扫码登录雨课堂'}</span></div>}<div className="rain-connect-copy"><b>{connectionState === 'waiting_scan' ? '微信扫码以读取你的课堂' : '连接你的雨课堂账号'}</b><p>登录凭据仅保存在本机。课件仅从你有权访问的课堂中读取。</p>{connectorError && <p className="rain-error">{connectorError}</p>}<button className="button button-primary" onClick={() => void startLogin()} disabled={connectionState === 'connecting' || connectionState === 'waiting_scan'}><QrCode size={16} />{connectionState === 'waiting_scan' ? '等待微信确认' : connectionState === 'connecting' ? '正在连接…' : '微信扫码登录'}</button></div></div>}
+      </div> : <div className="rain-connect-body">{connectionState === 'waiting_scan' ? <div className="rain-qr"><img src={yuketang.qrUrl(connectionState)} alt="长江雨课堂微信登录二维码" /><span>使用微信扫一扫并确认登录</span></div> : <div className="rain-qr-placeholder"><QrCode size={35} /><span>{connectionState === 'connecting' ? '正在连接雨课堂并获取实时二维码…' : connectionState === 'offline' ? (engineAlive === false ? '雨课堂引擎没在运行' : '雨课堂引擎没响应') : '使用微信扫码登录雨课堂'}</span></div>}<div className="rain-connect-copy"><b>{connectionState === 'waiting_scan' ? '微信扫码以读取你的课堂' : connectionState === 'offline' ? '雨课堂引擎没连上' : '连接你的雨课堂账号'}</b><p>登录凭据仅保存在本机。课件仅从你有权访问的课堂中读取。</p>{connectorError && <p className="rain-error">{connectorError}</p>}{connectionState === 'offline' && engineAlive !== true ? <button className="button button-primary" onClick={() => void restartEngine()} disabled={busyItem === 'engine'}><Power size={16} />{busyItem === 'engine' ? '正在启动引擎…' : '启动雨课堂引擎'}</button> : <button className="button button-primary" onClick={() => void startLogin()} disabled={connectionState === 'connecting' || connectionState === 'waiting_scan'}><QrCode size={16} />{connectionState === 'waiting_scan' ? '等待微信确认' : connectionState === 'connecting' ? '正在连接…' : '微信扫码登录'}</button>}</div></div>}
       {supported && connectorError && connectionState === 'connected' && <p className="rain-error rain-error-bottom">{connectorError}</p>}
     </div>
     <div className="course-saved-heading"><div><span className="section-eyebrow">本地资料库</span><h2>已保存的课程资料</h2></div><button className="text-button" onClick={onCreate}><Plus size={15} />添加课程</button></div>
