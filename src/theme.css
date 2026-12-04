@@ -20,10 +20,14 @@
   --wr-paper: #fbfaf7;
   --wr-danger: #c93939;
 
-  /* 形 */
-  --wr-radius-s: 6px;
-  --wr-radius-m: 10px;
-  --wr-radius-l: 16px;
+  /* 形 —— iOS 圆角梯度（2026-12-05 重塑）
+     旧值 6/10/16 在手机上接近直角，全量提到 12/14/20。
+     新代码只准引用变量，不要再写死 px。 */
+  --wr-radius-xs: 8px;
+  --wr-radius-s: 12px;
+  --wr-radius-m: 14px;
+  --wr-radius-l: 20px;
+  --wr-radius-xl: 28px;
   --wr-radius-pill: 999px;
 
   /* 控件 */

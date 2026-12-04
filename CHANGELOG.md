@@ -1,5 +1,39 @@
 # 更新日志
 
+## 0.8.17 — 圆角重塑成 iOS 梯度，启动闪屏改纯白
+
+### 圆角：240 处里 227 处重设
+扫描 14 个 CSS 文件，`border-radius` 共 240 处，其中 **6px 占 116 处（48%）**——6px 在 400px 宽的手机上视觉接近直角，这是"不够圆润"的量化原因。
+
+| 旧 | 新 | 处数 | 用在哪 |
+| --- | --- | --- | --- |
+| 6px | 12px | 116 | 按钮、输入框、小卡片、图标底 |
+| 10px | 14px | 23 | 列表卡片、面板 |
+| 16px | 20px | 14 | 大卡片、搜索框、底部 sheet 顶角 |
+| 22px | 24px | 14 | 弹层 |
+
+`theme.css` 同步改成 iOS 梯度并新增 `--wr-radius-xs/xl`：8 / 12 / 14 / 20 / 28 / 999。后续新代码只准引用变量。
+
+保留 `border-radius: 0` 的位置都是**刻意的列表行设计**（`.recorder-item` / `.exam-card` / `.quiz-set-card` 用 `border-bottom` 分隔，注释里写明了"是列表行不是输入框"），加圆角反而会变成"卡片里夹分隔线"。
+
+### 启动闪屏：从淡橙改回纯白
+
+**根因**：Android 主题是 `Theme.Material3.DayNight.NoActionBar`，**没有设 `windowBackground`**。Material3 在 Android 12+ 走动态取色（Material You），窗口底色从壁纸里取，壁纸偏暖时启动那一瞬就是淡橙；进 WebView 后才变白，所以只有"启动时"看得见。
+
+| 文件 | 改动 |
+| --- | --- |
+| `res/values/themes.xml` | parent 改 `Theme.Material3.Light.NoActionBar`；`windowBackground` / `colorBackground` / 状态栏 / 导航栏 = `zlk_white`；状态栏图标改深色 |
+| `res/values-night/themes.xml` | 同上，深色模式下也保持白（App 本身是浅色设计） |
+| `res/values/colors.xml` | 新增 `zlk_white = #FFFFFFFF` |
+| `index.html` | `theme-color` 从 `#f5f6f8` → `#ffffff` |
+| `tauri.conf.json` | window 新增 `backgroundColor: "#ffffff"`，消除 WebView 首帧前的空窗 |
+
+资源改动已通过 `aapt2 compile --dir res` 校验（exit 0）。
+
+### 门禁
+`npm run build` 通过（1.19s）；`vitest run` 9 文件 54 测试全过。
+
+---
 ## 0.8.16 — 五项真机反馈收口：不装作会分说话人、配置收进设置、Word 能看了、手机能用了
 
 ### 说话人：从"瞎猜"改成"不猜"

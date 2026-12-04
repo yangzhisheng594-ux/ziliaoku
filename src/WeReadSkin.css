@@ -41,7 +41,7 @@ body, button, input, textarea, select { font-family: var(--wr-font-ui); }
 /* ---------- 1. 首页「书架」：搜索胶囊 + 标题 + 文字 tab + 3 列 3:4 ---------- */
 .mobile-home-search {
   height: 36px;
-  border-radius: 16px;
+  border-radius: 20px;
   background: var(--wr-surface);
   padding: 0 12px;
   gap: 8px;
@@ -97,7 +97,7 @@ body, button, input, textarea, select { font-family: var(--wr-font-ui); }
 .document-info { padding-top: 8px !important; gap: 3px !important; }
 .document-info b { font-size: 12px !important; line-height: 1.4; font-weight: 500; color: var(--wr-text); }
 .document-info span { font-size: 12px; color: var(--wr-text-3); }
-.book-add-tile, .reference-add-book { aspect-ratio: 3 / 4; border: 1px dashed var(--wr-line-strong) !important; border-radius: 6px; background: #fff; color: var(--wr-text-3); }
+.book-add-tile, .reference-add-book { aspect-ratio: 3 / 4; border: 1px dashed var(--wr-line-strong) !important; border-radius: 12px; background: #fff; color: var(--wr-text-3); }
 .book-add-tile:hover, .reference-add-book:hover { background: var(--wr-accent-weak); color: var(--wr-accent); border-color: var(--wr-accent) !important; }
 
 /* 空态：不要糖果色图标、不要蓝色胶囊 */
@@ -122,7 +122,7 @@ body, button, input, textarea, select { font-family: var(--wr-font-ui); }
 .reference-category-tabs { display: flex; gap: 24px; border-bottom: 1px solid var(--wr-line); padding: 0 0 0; overflow-x: auto; overflow-y: hidden; }
 .reference-category-tabs button { background: none; border: 0; border-radius: 0; padding: 8px 0 10px; font-size: 13px; color: var(--wr-text-2); position: relative; white-space: nowrap; }
 .reference-category-tabs button.active { color: var(--wr-accent); font-weight: 600; }
-.reference-category-tabs button.active::after { content: ''; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--wr-accent); border-radius: 6px; }
+.reference-category-tabs button.active::after { content: ''; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--wr-accent); border-radius: 12px; }
 .reference-library-tools { display: flex; justify-content: space-between; align-items: center; padding: 10px 0 0; font-size: var(--wr-fs-cap); color: var(--wr-text-3); }
 .view-switch { background: transparent; border: 0; border-radius: 0; gap: 2px; }
 .view-switch button { width: 40px; height: 40px; border-radius: var(--wr-radius-m); color: var(--wr-text-2); }
@@ -149,8 +149,8 @@ body, button, input, textarea, select { font-family: var(--wr-font-ui); }
 .exam-tabs { border-bottom: 1px solid var(--wr-line); gap: 26px; }
 .exam-tabs button { font-size: 14px; color: var(--wr-text-2); padding: 6px 0 10px; }
 .exam-tabs button.active { color: var(--wr-text); font-weight: 600; }
-.exam-tabs button.active::after { background: var(--wr-accent); height: 2px; border-radius: 6px; }
-.exam-toolbar .search-box { height: 36px; border-radius: 16px; background: var(--wr-surface); border: 0; }
+.exam-tabs button.active::after { background: var(--wr-accent); height: 2px; border-radius: 12px; }
+.exam-toolbar .search-box { height: 36px; border-radius: 20px; background: var(--wr-surface); border: 0; }
 .exam-list { gap: 0; }
 .exam-card { border: 0; border-bottom: 1px solid var(--wr-line); border-radius: 0; padding: 14px 0; }
 .exam-card-main b { font-size: 14px; font-weight: 600; color: var(--wr-text); }
@@ -212,7 +212,7 @@ body, button, input, textarea, select { font-family: var(--wr-font-ui); }
 .topbar { height: 52px; background: #fff; border-bottom: 1px solid var(--wr-line); padding: 0 14px; }
 .breadcrumbs { font-size: 12px; color: var(--wr-text-3); gap: 4px; }
 .breadcrumbs b { color: var(--wr-text); font-weight: 600; }
-.search-box { height: 36px; border-radius: 16px; background: var(--wr-surface); border: 0; }
+.search-box { height: 36px; border-radius: 20px; background: var(--wr-surface); border: 0; }
 .search-box input { font-size: 12px; }
 .top-import { height: 36px; border-radius: var(--wr-radius-m); font-size: 12px; padding: 0 12px; }
 .icon-button { width: 40px; height: 40px; color: var(--wr-text-2); }
@@ -245,7 +245,7 @@ body, button, input, textarea, select { font-family: var(--wr-font-ui); }
 @media (max-width: 760px) {
   .topbar { height: 44px; padding: 0 10px; background: #fff; }
   .topbar .search-box, .topbar .breadcrumbs { display: none; }
-  .topbar .top-import { height: 32px; border-radius: 6px; font-size: 12px; padding: 0 10px; }
+  .topbar .top-import { height: 32px; border-radius: 12px; font-size: 12px; padding: 0 10px; }
   .topbar-actions { flex: 1; justify-content: flex-end; }
   .page-content { padding: 14px 18px calc(88px + env(safe-area-inset-bottom)); }
 
@@ -265,7 +265,7 @@ body, button, input, textarea, select { font-family: var(--wr-font-ui); }
   /* 录音页：头部不重复，卡片贴紧，转写空态不占屏 */
   .page-record .topbar { display: none; }
   .recorder-page .recorder-head { padding-top: 0; }
-  .recorder-panel { margin-bottom: 10px; padding: 14px; border-radius: 10px; }
+  .recorder-panel { margin-bottom: 10px; padding: 14px; border-radius: 14px; }
   .recorder-panel + .recorder-panel { margin-top: 0; }
   .transcript-list, .recorder-transcript { border: 0 !important; background: transparent !important; }
   .transcript-list.is-empty { min-height: 0 !important; padding: 18px 8px !important; }
@@ -322,8 +322,8 @@ body, button, input, textarea, select { font-family: var(--wr-font-ui); }
 @media (min-width: 761px) {
   .recorder-page { max-width: 760px; }
   .exam-page, .quiz-page { max-width: 980px; }
-  .recorder-panel { padding: 22px; border-radius: 10px; }
-  .recorder-main { height: 48px; min-width: 200px; border-radius: 6px; }
+  .recorder-panel { padding: 22px; border-radius: 14px; }
+  .recorder-main { height: 48px; min-width: 200px; border-radius: 12px; }
   .recorder-actions { justify-content: flex-start; }
   .transcript-list.is-empty { min-height: 0; }
 }
@@ -332,7 +332,7 @@ body, button, input, textarea, select { font-family: var(--wr-font-ui); }
 .shelf-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 16px !important; margin-bottom: 18px; }
 .shelf-card { border: 0 !important; background: transparent !important; border-radius: 0; padding: 0 !important; box-shadow: none !important; gap: 0; }
 .shelf-cover, .shelf-art-1, .shelf-art-2, .shelf-art-3, .shelf-art-4, .shelf-art-5 {
-  width: 100%; aspect-ratio: 3 / 4; border-radius: 6px;
+  width: 100%; aspect-ratio: 3 / 4; border-radius: 12px;
   background: var(--wr-paper) !important; color: var(--wr-text) !important;
   border: 1px solid var(--wr-line);
   box-shadow: 5px 5px 0 -1px #fff, 5px 5px 0 0 var(--wr-line-strong);
@@ -343,7 +343,7 @@ body, button, input, textarea, select { font-family: var(--wr-font-ui); }
 .shelf-card > b { font-size: 13px; font-weight: 500; margin: 0 0 2px; color: var(--wr-text); }
 .shelf-card > small { font-size: 12px; color: var(--wr-text-3); }
 .shelf-card.selected .shelf-cover { border-color: var(--wr-accent); box-shadow: 5px 5px 0 -1px #fff, 5px 5px 0 0 var(--wr-accent-weak); }
-.shelf-remove { position: absolute; right: 0; bottom: 26px; width: 28px; height: 28px; border-radius: 6px; color: var(--wr-text-3); background: transparent; opacity: .75; }
+.shelf-remove { position: absolute; right: 0; bottom: 26px; width: 28px; height: 28px; border-radius: 12px; color: var(--wr-text-3); background: transparent; opacity: .75; }
 .shelf-card { position: relative; }
 
 /* ---------- 15. v3.5 收口 ---------- */
@@ -444,7 +444,7 @@ body, button, input, textarea, select { font-family: var(--wr-font-ui); }
 /* 说话人标签是可点的：点一下改名（老师/学生），名字记在本机 */
 .live-spk { display: block; margin-bottom: 3px; padding: 0; border: 0; background: none; font: inherit; font-size: 12px; font-weight: 500; color: var(--wr-text-3); letter-spacing: .02em; cursor: pointer; text-align: left; }
 .live-spk:hover { color: var(--wr-accent); text-decoration: underline dotted; }
-.spk-rename { width: 140px; height: 22px; margin-bottom: 3px; border: 1px solid var(--wr-accent); border-radius: 6px; font-size: 11px; padding: 0 6px; color: var(--wr-text); outline: 0; background: #fff; }
+.spk-rename { width: 140px; height: 22px; margin-bottom: 3px; border: 1px solid var(--wr-accent); border-radius: 12px; font-size: 11px; padding: 0 6px; color: var(--wr-text); outline: 0; background: #fff; }
 .live-line span { display: block; font-size: 15px; line-height: 1.75; color: var(--wr-text); word-break: break-word; }
 /* 三个说话人只在左侧细线色相上区分（同一蓝的深浅，不引入第二个强调色） */
 .live-line.spk-1 { border-left-color: var(--wr-accent); }
@@ -477,7 +477,7 @@ body, button, input, textarea, select { font-family: var(--wr-font-ui); }
 .live-main:disabled { opacity: .6; cursor: default; }
 
 /* 崩溃后留下的录音草稿：黄条提示，可恢复/丢弃 */
-.recorder-draft { display: flex; align-items: center; gap: 10px; margin: 12px 0; padding: 12px 14px; border: 1px solid #f0d9a8; background: #fff8e6; border-radius: 6px; }
+.recorder-draft { display: flex; align-items: center; gap: 10px; margin: 12px 0; padding: 12px 14px; border: 1px solid #f0d9a8; background: #fff8e6; border-radius: 12px; }
 .recorder-draft > div { flex: 1; display: grid; gap: 3px; }
 .recorder-draft b { font-size: 13px; color: #6b5320; }
 .recorder-draft small { font-size: 12px; color: #8c7a52; }
@@ -485,9 +485,9 @@ body, button, input, textarea, select { font-family: var(--wr-font-ui); }
 /* 录音详情：结构化文稿，时间戳可点跳转 */
 .recorder-lines { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; max-height: 260px; overflow-y: auto; }
 .recorder-lines li { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; line-height: 1.7; color: var(--wr-text); }
-.recorder-stamp { flex: 0 0 auto; height: 22px; padding: 0 7px; border: 1px solid var(--wr-line); border-radius: 6px; background: var(--wr-surface); color: var(--wr-accent); font-size: 11px; font-variant-numeric: tabular-nums; cursor: pointer; }
+.recorder-stamp { flex: 0 0 auto; height: 22px; padding: 0 7px; border: 1px solid var(--wr-line); border-radius: 12px; background: var(--wr-surface); color: var(--wr-accent); font-size: 11px; font-variant-numeric: tabular-nums; cursor: pointer; }
 .recorder-stamp:disabled { color: var(--wr-text-3); cursor: default; }
 .recorder-edit summary { font-size: 12px; color: var(--wr-text-3); cursor: pointer; margin: 6px 0; }
-.recorder-edit textarea { width: 100%; box-sizing: border-box; border: 1px solid var(--wr-line); border-radius: 6px; padding: 10px; font-size: 13px; line-height: 1.7; color: var(--wr-text); }
+.recorder-edit textarea { width: 100%; box-sizing: border-box; border: 1px solid var(--wr-line); border-radius: 12px; padding: 10px; font-size: 13px; line-height: 1.7; color: var(--wr-text); }
 /* 徽标就绪态：压回单一蓝（Learning.css 的绿是旧主题残留） */
 .recorder-privacy.ready { color: var(--wr-accent); border-color: var(--wr-accent); }

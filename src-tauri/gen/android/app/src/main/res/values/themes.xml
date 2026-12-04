@@ -1,6 +1,14 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <!-- Base application theme. -->
-    <style name="Theme.ziliaoku" parent="Theme.Material3.DayNight.NoActionBar">
-        <!-- Customize your theme here. -->
+    <!-- 启动与窗口底色：强制纯白，不跟随 Material3 动态取色（Material You）。
+         之前的 DayNight 主题没有设 windowBackground，Android 12+ 会从壁纸取色，
+         壁纸偏暖时启动那一瞬就是淡橙。这里用 Light 变体 + 写死白色兜住。 -->
+    <style name="Theme.ziliaoku" parent="Theme.Material3.Light.NoActionBar">
+        <item name="android:windowBackground">@color/zlk_white</item>
+        <item name="android:colorBackground">@color/zlk_white</item>
+        <item name="android:statusBarColor">@color/zlk_white</item>
+        <item name="android:navigationBarColor">@color/zlk_white</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar" tools:targetApi="o">true</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
     </style>
 </resources>

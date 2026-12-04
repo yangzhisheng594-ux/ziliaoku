@@ -1,6 +1,12 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <!-- Base application theme. -->
-    <style name="Theme.ziliaoku" parent="Theme.Material3.DayNight.NoActionBar">
-        <!-- Customize your theme here. -->
+    <!-- 深色模式下同样保持纯白：App 本身是浅色设计，跟着系统变黑只会更割裂。 -->
+    <style name="Theme.ziliaoku" parent="Theme.Material3.Light.NoActionBar">
+        <item name="android:windowBackground">@color/zlk_white</item>
+        <item name="android:colorBackground">@color/zlk_white</item>
+        <item name="android:statusBarColor">@color/zlk_white</item>
+        <item name="android:navigationBarColor">@color/zlk_white</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar" tools:targetApi="o">true</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
     </style>
 </resources>

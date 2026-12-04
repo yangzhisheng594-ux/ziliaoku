@@ -7,4 +7,6 @@
     <color name="teal_700">#FF018786</color>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
+    <!-- 启动页与窗口底色：纯白。别改成 #FFFBFE 这类 Material 默认色，会发暖。 -->
+    <color name="zlk_white">#FFFFFFFF</color>
 </resources>

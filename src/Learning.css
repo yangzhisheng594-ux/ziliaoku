@@ -15,9 +15,9 @@
 .recorder-head, .exam-head, .quiz-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; margin-bottom: 18px; }
 .recorder-head h1, .exam-head h1, .quiz-head h1 { margin: 0 0 4px; font-size: 22px; font-weight: 700; color: var(--ink); }
 .recorder-head p, .exam-head p, .quiz-head p { margin: 0; font-size: 12px; color: var(--ink-2); }
-.recorder-privacy, .quiz-privacy { display: flex; align-items: center; gap: 5px; flex-shrink: 0; padding: 5px 9px; border: 1px solid var(--line); border-radius: 6px; font-size: 12px; color: var(--ink-2); background: #fff; }
+.recorder-privacy, .quiz-privacy { display: flex; align-items: center; gap: 5px; flex-shrink: 0; padding: 5px 9px; border: 1px solid var(--line); border-radius: 12px; font-size: 12px; color: var(--ink-2); background: #fff; }
 
-.recorder-panel, .exam-form, .exam-card, .quiz-question, .quiz-set-card, .exam-announce article, .exam-feedback, .recorder-item { border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+.recorder-panel, .exam-form, .exam-card, .quiz-question, .quiz-set-card, .exam-announce article, .exam-feedback, .recorder-item { border: 1px solid var(--line); border-radius: 12px; background: #fff; }
 .recorder-panel { padding: 20px; }
 .recorder-panel.is-recording { border-color: #d9e7fb; }
 .recorder-status { display: flex; align-items: center; gap: 8px; font-size: 13px; }
@@ -27,22 +27,22 @@
 .recorder-dot.live { background: var(--danger); animation: rec-pulse 1.4s ease-in-out infinite; }
 @keyframes rec-pulse { 50% { opacity: .3; } }
 .recorder-wave { display: flex; align-items: flex-end; justify-content: center; gap: 3px; height: 44px; margin: 18px 0; }
-.recorder-wave i { width: 3px; min-height: 6px; border-radius: 6px; background: #dbe7f7; transition: height .2s ease; }
+.recorder-wave i { width: 3px; min-height: 6px; border-radius: 12px; background: #dbe7f7; transition: height .2s ease; }
 .recorder-panel.is-recording .recorder-wave i { background: #9dc0ef; }
 .recorder-actions { display: flex; justify-content: center; gap: 10px; flex-wrap: wrap; }
 .recorder-main { min-width: 148px; }
 .recorder-mark-input { display: flex; align-items: center; gap: 10px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
-.recorder-mark-input input { flex: 1; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; font-size: 12px; outline: none; }
+.recorder-mark-input input { flex: 1; padding: 8px 10px; border: 1px solid var(--line); border-radius: 12px; font-size: 12px; outline: none; }
 .recorder-mark-input input:focus { border-color: var(--accent); }
 .recorder-mark-input small { flex-shrink: 0; color: var(--ink-3); font-size: 11px; }
 .recorder-subhead { display: flex; align-items: baseline; gap: 8px; margin: 24px 0 10px; }
 .recorder-subhead b { font-size: 14px; }
 .recorder-subhead small { font-size: 12px; color: var(--ink-3); }
-.recorder-marks { border: 1px solid var(--line); border-radius: 6px; padding: 0 14px 12px; background: #fff; }
+.recorder-marks { border: 1px solid var(--line); border-radius: 12px; padding: 0 14px 12px; background: #fff; }
 .recorder-marks .recorder-subhead { margin-top: 14px; }
 .recorder-mark-row { display: flex; align-items: center; gap: 12px; padding: 7px 0; border-top: 1px solid var(--line); font-size: 12px; }
 .recorder-mark-row > span { width: 18px; color: var(--ink-3); }
-.recorder-mark-row button { padding: 2px 7px; border: 1px solid var(--line); border-radius: 6px; background: #f7f9fc; color: var(--accent); font-variant-numeric: tabular-nums; }
+.recorder-mark-row button { padding: 2px 7px; border: 1px solid var(--line); border-radius: 12px; background: #f7f9fc; color: var(--accent); font-variant-numeric: tabular-nums; }
 .recorder-mark-row b { font-weight: 500; color: var(--ink-2); }
 /* B01：录音记录是列表行，不是输入框。去掉卡片描边，改成分隔线，避免看着像可编辑区域 */
 .recorder-item { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 0; padding: 12px 14px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; }
@@ -50,7 +50,7 @@
 .recorder-item:hover { background: #fafbfa; }
 .recorder-item.active { border-color: #cfe0f8; }
 .recorder-item-main { display: flex; align-items: center; gap: 11px; flex: 1; text-align: left; min-width: 0; }
-.recorder-item-icon, .exam-card-icon, .quiz-set-icon { display: grid; place-items: center; flex-shrink: 0; width: 34px; height: 34px; border-radius: 6px; background: var(--bg); color: var(--accent); font-size: 12px; font-weight: 700; }
+.recorder-item-icon, .exam-card-icon, .quiz-set-icon { display: grid; place-items: center; flex-shrink: 0; width: 34px; height: 34px; border-radius: 12px; background: var(--bg); color: var(--accent); font-size: 12px; font-weight: 700; }
 .recorder-item-main > span:last-child { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .recorder-item-main b { font-size: 13px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .recorder-item-main small { font-size: 12px; color: var(--ink-3); }
@@ -58,7 +58,7 @@
 .recorder-detail { flex: 1 0 100%; margin-top: 8px; padding-top: 14px; border-top: 1px solid var(--line); }
 .recorder-detail audio { width: 100%; height: 36px; margin-bottom: 12px; }
 .recorder-detail-marks { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0; }
-.recorder-detail-marks button { padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; font-size: 11px; color: var(--accent); }
+.recorder-detail-marks button { padding: 4px 8px; border: 1px solid var(--line); border-radius: 12px; background: #fff; font-size: 11px; color: var(--accent); }
 
 /* 批注层 */
 .annotation-host { position: relative; display: block; width: 100%; height: 100%; }
@@ -66,12 +66,12 @@
 .annotation-overlay.is-idle { pointer-events: none; }
 .annotation-overlay.is-erase { cursor: cell; }
 .annotation-controls { display: flex; gap: 3px; }
-.annotation-controls button { padding: 3px 7px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: #566679; font-size: 12px; white-space: nowrap; }
+.annotation-controls button { padding: 3px 7px; border: 1px solid var(--line); border-radius: 12px; background: #fff; color: #566679; font-size: 12px; white-space: nowrap; }
 .pdf-bottom-controls .pdf-stroke-width { display: flex; align-items: center; gap: 3px; font-size: 12px; color: #566679; white-space: nowrap; flex-shrink: 0; }
 .pdf-bottom-controls .pdf-stroke-width input { width: 52px; flex: 0 0 52px; }
 .pdf-bottom-controls .pdf-stroke-width span { min-width: 10px; }
-.ppt-annotation-toolbar { position: sticky; top: 0; z-index: 8; display: flex; align-items: center; gap: 5px; flex-wrap: wrap; padding: 7px 10px; margin-bottom: 10px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
-.ppt-annotation-toolbar button { display: grid; place-items: center; width: 27px; height: 27px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--ink-2); }
+.ppt-annotation-toolbar { position: sticky; top: 0; z-index: 8; display: flex; align-items: center; gap: 5px; flex-wrap: wrap; padding: 7px 10px; margin-bottom: 10px; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
+.ppt-annotation-toolbar button { display: grid; place-items: center; width: 27px; height: 27px; border: 1px solid transparent; border-radius: 12px; background: transparent; color: var(--ink-2); }
 .ppt-annotation-toolbar button.active { color: var(--accent); background: #edf5ff; border-color: #d8e8fb; }
 .annotation-toolbar-divider { width: 1px; height: 18px; background: var(--line); margin: 0 3px; }
 .ppt-color-swatch { border-radius: 50% !important; width: 15px !important; height: 15px !important; }
@@ -79,11 +79,11 @@
 .ppt-annotation-toolbar input[type='range'] { width: 68px; accent-color: var(--accent); }
 
 /* 真题社区 */
-.exam-message { margin: 0 0 12px; padding: 9px 12px; border: 1px solid #e5e9ed; border-radius: 6px; background: #fbfcfd; font-size: 12px; color: var(--ink-2); }
+.exam-message { margin: 0 0 12px; padding: 9px 12px; border: 1px solid #e5e9ed; border-radius: 12px; background: #fbfcfd; font-size: 12px; color: var(--ink-2); }
 .exam-form { padding: 16px; margin-bottom: 18px; }
 .exam-form-title { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; font-size: 14px; }
 .exam-form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; }
-.exam-form-grid select { padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: #fff; font-size: 12px; }
+.exam-form-grid select { padding: 8px 10px; border: 1px solid var(--line); border-radius: 12px; background: #fff; font-size: 12px; }
 .exam-file-row { display: flex; align-items: center; gap: 10px; margin-top: 14px; }
 .exam-file-row span { font-size: 12px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .exam-form-footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
@@ -115,9 +115,9 @@
 .exam-feedback { padding: 16px; }
 .exam-feedback > p { margin: 0 0 12px; font-size: 12px; color: var(--ink-2); }
 .exam-feedback-types { display: flex; gap: 8px; margin-bottom: 10px; }
-.exam-feedback-types button { padding: 5px 12px; border: 1px solid var(--line); border-radius: 6px; background: #fff; font-size: 12px; color: var(--ink-2); }
+.exam-feedback-types button { padding: 5px 12px; border: 1px solid var(--line); border-radius: 12px; background: #fff; font-size: 12px; color: var(--ink-2); }
 .exam-feedback-types button.active { color: var(--accent); border-color: #cfe0f8; background: #f4f9ff; }
-.exam-feedback textarea { width: 100%; padding: 10px; border: 1px solid var(--line); border-radius: 6px; resize: vertical; font-size: 12px; outline: none; }
+.exam-feedback textarea { width: 100%; padding: 10px; border: 1px solid var(--line); border-radius: 12px; resize: vertical; font-size: 12px; outline: none; }
 .exam-feedback textarea:focus { border-color: var(--accent); }
 .exam-feedback > .button { margin-top: 10px; }
 .exam-privacy { display: flex; align-items: center; gap: 7px; margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 12px; color: var(--ink-3); }
@@ -145,15 +145,15 @@
 .quiz-question-head b { flex: 1; font-size: 13px; font-weight: 600; line-height: 1.6; }
 .quiz-question-head button { border: 0; background: transparent; color: var(--ink-3); }
 .quiz-options { display: flex; flex-direction: column; gap: 6px; }
-.quiz-options button { display: flex; align-items: center; gap: 9px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 6px; background: #fff; text-align: left; font-size: 12px; color: var(--ink-2); }
-.quiz-options button em { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 6px; background: var(--bg); font-style: normal; font-size: 12px; color: var(--ink-2); }
+.quiz-options button { display: flex; align-items: center; gap: 9px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 12px; background: #fff; text-align: left; font-size: 12px; color: var(--ink-2); }
+.quiz-options button em { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 12px; background: var(--bg); font-style: normal; font-size: 12px; color: var(--ink-2); }
 .quiz-options button.selected { border-color: #bcd6f7; background: #f5faff; color: var(--ink); }
 .quiz-options button.right { border-color: #bfe0cf; background: #f3fbf6; color: #276c49; }
 .quiz-analysis { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
 .quiz-analysis b { display: flex; align-items: center; gap: 5px; font-size: 12px; }
 .quiz-analysis p { margin: 7px 0; font-size: 12px; color: var(--ink-2); line-height: 1.6; }
 .quiz-analysis small { font-size: 12px; color: var(--ink-3); }
-.quiz-submit, .quiz-result { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 16px; padding: 14px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+.quiz-submit, .quiz-result { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 16px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
 .quiz-submit span, .quiz-result span { font-size: 12px; color: var(--ink-2); }
 .quiz-result b { font-size: 16px; }
 .quiz-comments { margin-top: 24px; padding-top: 4px; }
@@ -161,7 +161,7 @@
 .quiz-comments p time { margin-left: auto; font-size: 12px; color: var(--ink-3); }
 .quiz-hidden-note, .quiz-no-dm { display: block; margin-top: 8px; font-size: 12px; color: var(--ink-3); }
 .quiz-comment-input { display: flex; gap: 8px; margin-top: 12px; }
-.quiz-comment-input input { flex: 1; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; font-size: 12px; outline: none; }
+.quiz-comment-input input { flex: 1; padding: 8px 10px; border: 1px solid var(--line); border-radius: 12px; font-size: 12px; outline: none; }
 
 .update-modal { max-width: 460px; }
 .update-notes { margin: 0; padding: 0 0 0 18px; }
@@ -182,19 +182,19 @@
 
 /* 本地语音引擎：说话人 / 实时转写 / 重点 / OCR */
 .recorder-privacy.ready { color: #2f8a5b; border-color: #cfe5d9; }
-.speaker-panel, .transcript-panel, .keypoint-panel, .ocr-panel { border: 1px solid var(--line); border-radius: 6px; background: #fff; padding: 0 14px 14px; margin-bottom: 12px; }
+.speaker-panel, .transcript-panel, .keypoint-panel, .ocr-panel { border: 1px solid var(--line); border-radius: 12px; background: #fff; padding: 0 14px 14px; margin-bottom: 12px; }
 .speaker-panel .recorder-subhead b, .keypoint-panel .recorder-subhead b, .ocr-panel .recorder-subhead b { display: flex; align-items: center; gap: 6px; }
 .speaker-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.speaker-item { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--line); border-radius: 6px; }
+.speaker-item { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--line); border-radius: 12px; }
 .speaker-name { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; border: 0; background: transparent; padding: 0; font-size: 13px; color: var(--ink); text-align: left; }
 .speaker-name span { font-size: 10px; color: var(--ink-3); }
-.speaker-calibrate { padding: 4px 0; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--accent); font-size: 11px; }
+.speaker-calibrate { padding: 4px 0; border: 1px solid var(--line); border-radius: 12px; background: #fff; color: var(--accent); font-size: 11px; }
 .speaker-calibrate:disabled { color: var(--ink-3); }
 .speaker-edit { display: flex; align-items: center; gap: 4px; }
-.speaker-edit input { min-width: 0; width: 100%; padding: 4px 5px; border: 1px solid var(--accent); border-radius: 6px; font-size: 12px; }
+.speaker-edit input { min-width: 0; width: 100%; padding: 4px 5px; border: 1px solid var(--accent); border-radius: 12px; font-size: 12px; }
 .speaker-edit button { flex-shrink: 0; border: 0; background: transparent; color: var(--accent); }
 .speaker-hint { margin: 10px 0 0; font-size: 12px; color: var(--ink-3); }
-.transcript-list { max-height: 320px; overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; }
+.transcript-list { max-height: 320px; overflow-y: auto; border: 1px solid var(--line); border-radius: 12px; }
 .transcript-list.is-empty { min-height: 0; display: grid; place-items: center; padding: 18px 10px; }
 .transcript-list.is-empty .community-empty { margin: 0; }
 .transcript-line { display: flex; align-items: baseline; gap: 9px; padding: 8px 10px; border-bottom: 1px solid var(--line); font-size: 12px; line-height: 1.6; }
@@ -209,14 +209,14 @@
 .keypoint-row span { flex-shrink: 0; color: var(--accent); font-size: 12px; }
 .ocr-result { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
 .ocr-result label { display: flex; align-items: center; gap: 8px; }
-.ocr-result input { flex: 1; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; font-size: 12px; }
+.ocr-result input { flex: 1; padding: 6px 8px; border: 1px solid var(--line); border-radius: 12px; font-size: 12px; }
 .ocr-result small { color: var(--ink-3); font-size: 12px; }
 @media (max-width: 760px) { .speaker-grid { grid-template-columns: 1fr 1fr; } }
 
 /* ---------------- 手机形态：录音页（安卓重点适配） ----------------
    390 / 360 / 412 三档像素宽度下：主按钮 ≥46px 高、工具栏不挤成两行、
    转写区用可视高度而不是固定 320px，避免长课看不到最新一句。 */
-.recorder-hint { margin: 0 0 10px; padding: 9px 11px; border-radius: 6px; background: #fff8e8; color: #87610f; font-size: 12px; line-height: 1.55; }
+.recorder-hint { margin: 0 0 10px; padding: 9px 11px; border-radius: 12px; background: #fff8e8; color: #87610f; font-size: 12px; line-height: 1.55; }
 .recorder-audio-note { margin: 0 0 12px; color: var(--ink-3); font-size: 12px; line-height: 1.6; }
 .transcript-stamp { flex-shrink: 0; color: var(--ink-3); font-size: 12px; font-variant-numeric: tabular-nums; }
 
@@ -227,7 +227,7 @@
   .recorder-head p { font-size: 12px; line-height: 1.55; }
   .recorder-privacy { padding: 6px 10px; font-size: 12px; }
 
-  .recorder-panel { padding: 14px 14px 16px; border-radius: 10px; }
+  .recorder-panel { padding: 14px 14px 16px; border-radius: 14px; }
   .recorder-panel.is-recording { border-color: #bfd8f7; }
   .recorder-status { font-size: 12px; }
   .recorder-status strong { font-size: 18px; }
@@ -247,12 +247,12 @@
   .recorder-subhead b { font-size: 13px; }
   .recorder-subhead small { font-size: 12px; }
 
-  .speaker-panel, .transcript-panel, .keypoint-panel, .ocr-panel { padding: 0 12px 12px; border-radius: 10px; }
+  .speaker-panel, .transcript-panel, .keypoint-panel, .ocr-panel { padding: 0 12px 12px; border-radius: 14px; }
   .speaker-grid { grid-template-columns: 1fr 1fr; gap: 7px; }
   .speaker-item { padding: 9px; }
   .speaker-calibrate { min-height: 36px; font-size: 12px; }
 
-  .transcript-list { max-height: 46vh; border-radius: 6px; }
+  .transcript-list { max-height: 46vh; border-radius: 12px; }
   .transcript-line { gap: 8px; padding: 10px; font-size: 13px; line-height: 1.65; }
   .transcript-line b { font-size: 12px; }
 
@@ -275,7 +275,7 @@
 /* 手机端最小可点区域：>=44px，避免食指误触（实测 26×38 的子 tab、49×18 的点赞都太小） */
 @media (max-width: 760px) {
   .exam-tabs button { min-height: 44px; padding: 12px 6px; }
-  .exam-card-actions > button:not(.button) { min-width: 44px; min-height: 44px; justify-content: center; border-radius: 6px; }
+  .exam-card-actions > button:not(.button) { min-width: 44px; min-height: 44px; justify-content: center; border-radius: 12px; }
   .quiz-question-head button { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; margin: -8px -8px -8px 0; }
   .quiz-list-row { gap: 8px; }
   .quiz-list-row > .icon-button { width: 44px; height: 44px; }
