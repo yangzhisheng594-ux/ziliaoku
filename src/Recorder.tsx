@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, Flag, Mic, Pause, Play, RefreshCw, Square, Trash2, Users, X } from 'lucide-react'
+import { Check, Flag, Mic, Pause, Play, RefreshCw, Square, Trash2, X } from 'lucide-react'
 import {
   acceptAudio, DEFAULT_SPEAKER_NAMES, flushAsr, getEngineStatus, isSpeakerId, newSessionId, newTranscriptLine,
   resampleTo16k, resetAsr, SPEAKER_IDS, toPcm16,
@@ -15,12 +15,7 @@ import {
   formatDuration, getAll, newId, put, remove,
   type Mark, type Recording, type RecordingDraft, type TranscriptEntry,
 } from './lib/localStore'
-import {
-  assignSpeakers, diarizationAvailable, runDiarization, subscribeDiarization,
-  type DiarizationEvent,
-} from './lib/nativeDiarization'
-import { parseTranscriptLines } from './lib/aiNotes'
-import { AiOutline } from './AiOutline'
+import { parseTranscriptLines } from './lib/transcript'
 
 /** 跑在哪种壳里：安卓原生包 / Windows 桌面包 / 浏览器预览。决定走本机引擎还是系统语音服务。 */
 type Platform = 'android' | 'desktop' | 'web'
@@ -112,7 +107,7 @@ function loadMode(): RecordMode {
   return RECORD_MODES.some(mode => mode.id === saved) ? (saved as RecordMode) : 'class'
 }
 
-export function Recorder({ onOpenSettings }: { onOpenSettings?: () => void } = {}) {
+export function Recorder() {
   const [recordings, setRecordings] = useState<Recording[]>([])
   const [recording, setRecording] = useState(false)
   const [paused, setPaused] = useState(false)
@@ -153,13 +148,17 @@ export function Recorder({ onOpenSettings }: { onOpenSettings?: () => void } = {
   // 落库失败时把这条录音留在内存里，重试保存用（A03）
   const pendingSaveRef = useRef<Recording | null>(null)
   const [saveFailed, setSaveFailed] = useState(false)
-  /** 正在分轨的录音 id；空串表示没有任务 */
-  const [diarBusy, setDiarBusy] = useState('')
-  const [diarPercent, setDiarPercent] = useState(0)
-  /** 分轨的一句结果提示，放在详情页按钮下面 */
-  const [diarNote, setDiarNote] = useState('')
-  const diarTargetRef = useRef('')
   const recordingsRef = useRef<Recording[]>([])
+  /** 左滑删除：哪一行滑开了、滑了多远；拖动中要关掉过渡才跟手 */
+  const [swipeId, setSwipeId] = useState('')
+  const [swipeDx, setSwipeDx] = useState(0)
+  const [swipeDragging, setSwipeDragging] = useState(false)
+  /** 刚删掉的那条，底部撤销条用 */
+  const [undoRecord, setUndoRecord] = useState<Recording | null>(null)
+  const swipeStart = useRef<{ id: string; x: number; y: number; base: number; dragging: boolean } | null>(null)
+  const swipeDxRef = useRef(0)
+  const undoTimer = useRef(0)
+  useEffect(() => () => window.clearTimeout(undoTimer.current), [])
   recordingsRef.current = recordings
   const saveRecordingRef = useRef<(blob?: Blob, pcmPath?: string) => void>(() => undefined)
 
@@ -412,55 +411,6 @@ export function Recorder({ onOpenSettings }: { onOpenSettings?: () => void } = {
     }
     setError(event.message)
   }, [appendTranscript, setPartialText])
-
-  /** 分轨结果回来：按时间把每条稿子贴到片段的说话人上，存库并刷新。 */
-  const handleDiarEvent = useCallback((event: DiarizationEvent) => {
-    if (event.type === 'state') {
-      if (event.stage !== 'idle') setDiarPercent(0)
-      return
-    }
-    if (event.type === 'progress') { setDiarPercent(event.percent); return }
-    if (event.type === 'error') {
-      setDiarBusy('')
-      setDiarNote(event.message)
-      return
-    }
-    const targetId = diarTargetRef.current
-    const current = recordingsRef.current.find(item => item.id === targetId)
-    if (!current) { setDiarBusy(''); return }
-    const applied = assignSpeakers(current.lines ?? [], event.segments)
-    const next: Recording = {
-      ...current,
-      lines: applied,
-      transcript: renderTranscript(applied, speakerNamesRef.current),
-    }
-    void put('recordings', next)
-      .then(() => load())
-      .then(() => setDraftTranscript(next.transcript))
-      .catch(() => setDiarNote('分轨结果没存进去，再点一次'))
-      .finally(() => {
-        setDiarBusy('')
-        setDiarPercent(100)
-        setDiarNote(event.truncated
-          ? `分出 ${event.speakers} 位，只处理了前 ${Math.max(1, Math.round(event.coveredSeconds / 60))} 分钟`
-          : `分出 ${event.speakers} 位说话人，用时 ${(event.elapsedMs / 1000).toFixed(1)} 秒`)
-      })
-  }, [load])
-
-  // 分轨是异步的（几十秒），结果通过事件回来，不阻塞界面
-  useEffect(() => {
-    if (!diarizationAvailable()) return
-    return subscribeDiarization(handleDiarEvent)
-  }, [handleDiarEvent])
-
-  // 原生没有进度回调（JNI 回调签名冲突会让进程 abort），进度由前端自己爬：到 95% 停，结果回来跳 100
-  useEffect(() => {
-    if (!diarBusy) return
-    const timer = window.setInterval(() => {
-      setDiarPercent(prev => (prev < 95 ? prev + 1 : prev))
-    }, 400)
-    return () => window.clearInterval(timer)
-  }, [diarBusy])
 
   // 安卓：接本机语音识别的推送事件；浏览器预览/桌面版没有这个桥
   useEffect(() => {
@@ -836,6 +786,67 @@ export function Recorder({ onOpenSettings }: { onOpenSettings?: () => void } = {
     setToastless('文稿已保存')
   }
 
+  /* ───── 左滑删除 + 撤销 ─────
+     点垃圾桶不再弹系统框：左滑露出一块红色删除区，松手即删，底部给 5 秒撤销。 */
+  const resetSwipe = () => { setSwipeId(''); setSwipeDx(0); setSwipeDragging(false); swipeDxRef.current = 0 }
+
+  const deleteRecording = (record: Recording) => {
+    resetSwipe()
+    if (openId === record.id) setOpenId('')
+    void remove('recordings', record.id).then(() => {
+      deleteNativeAudio(record.pcmPath)
+      void load()
+      setUndoRecord(record)
+      window.clearTimeout(undoTimer.current)
+      undoTimer.current = window.setTimeout(() => setUndoRecord(null), 5000)
+    })
+  }
+
+  const undoDelete = () => {
+    const record = undoRecord
+    if (!record) return
+    window.clearTimeout(undoTimer.current)
+    setUndoRecord(null)
+    void put('recordings', record).then(() => load())
+  }
+
+  const onSwipeDown = (event: ReactPointerEvent<HTMLDivElement>, id: string) => {
+    if (event.pointerType === 'mouse' && event.button !== 0) return
+    if (swipeId && swipeId !== id) resetSwipe()
+    swipeStart.current = { id, x: event.clientX, y: event.clientY, base: swipeId === id ? -92 : 0, dragging: false }
+  }
+
+  const onSwipeMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const start = swipeStart.current
+    if (!start) return
+    const dx = event.clientX - start.x
+    const dy = event.clientY - start.y
+    if (!start.dragging) {
+      if (Math.abs(dx) < 8) return
+      // 竖向意图更明显就交还给列表滚动，别抢手势
+      if (Math.abs(dy) > Math.abs(dx)) { swipeStart.current = null; return }
+      start.dragging = true
+      setSwipeDragging(true)
+      setSwipeId(start.id)
+      event.currentTarget.setPointerCapture(event.pointerId)
+    }
+    const next = Math.max(-130, Math.min(0, start.base + dx))
+    swipeDxRef.current = next
+    setSwipeDx(next)
+    setSwipeId(start.id)
+  }
+
+  const onSwipeUp = () => {
+    const start = swipeStart.current
+    swipeStart.current = null
+    if (!start || !start.dragging) { setSwipeDragging(false); return }
+    const open = swipeDxRef.current < -46
+    setSwipeDragging(false)
+    setSwipeDx(open ? -92 : 0)
+    swipeDxRef.current = open ? -92 : 0
+    if (!open) setSwipeId('')
+  }
+
   const jump = (offsetMs: number) => {
     const audio = audioRef.current
     if (!audio) return
@@ -880,24 +891,6 @@ export function Recorder({ onOpenSettings }: { onOpenSettings?: () => void } = {
   }
 
   const speakerLabel = (speaker: SpeakerId | 'unknown') => (speaker === 'unknown' ? '' : speakerNames[speaker] ?? speaker)
-
-  /** 对一条已保存的录音跑说话人分离：拿采集时落盘的 PCM，原生侧聚类，结果贴回文稿。 */
-  const startDiarization = (record: Recording) => {
-    if (diarBusy) return
-    if (!record.pcmPath) {
-      setDiarNote('这条录音没留原始波形，分不了（0.8.18 之后录的才有）')
-      diarTargetRef.current = record.id
-      return
-    }
-    diarTargetRef.current = record.id
-    setDiarBusy(record.id)
-    setDiarPercent(0)
-    setDiarNote('')
-    if (!runDiarization(record.pcmPath, record.durationMs / 1000)) {
-      setDiarBusy('')
-      setDiarNote('分轨引擎没起来')
-    }
-  }
 
   /* ───── 录音中：整屏就是转写（挂到 body 上，不受资料库布局约束，盖住侧栏和顶栏） ───── */
   // 安卓右上角的引擎徽标：没引擎写「只能录音」，模型还在读就如实写加载中
@@ -976,9 +969,11 @@ export function Recorder({ onOpenSettings }: { onOpenSettings?: () => void } = {
       <button className="live-start" onClick={() => void start()}><Mic size={24} /><span>开始录音</span></button>
 
       <div className="recorder-list"><div className="recorder-subhead"><b>录音记录</b><small>{recordings.length} 条</small></div>
-        {recordings.length ? recordings.map(record => <article className={`recorder-item${openId === record.id ? ' active' : ''}`} key={record.id}>
-          <button className="recorder-item-main" onClick={() => open(record)}><span className="recorder-item-icon"><Mic size={17} /></span><span><b>{record.title}</b><small>{new Date(record.createdAt).toLocaleString('zh-CN')} · {formatDuration(record.durationMs)} · {record.marks.length} 个标记</small></span></button>
-          <button className="icon-button" aria-label="删除录音" onClick={() => { if (window.confirm('删除这条录音？')) void remove('recordings', record.id).then(() => { deleteNativeAudio(record.pcmPath); if (openId === record.id) setOpenId(''); void load() }) }}><Trash2 size={16} /></button>
+        {recordings.length ? recordings.map(record => <div className={`recorder-swipe${swipeId === record.id && swipeDragging ? ' is-dragging' : ''}`} key={record.id} onPointerDown={event => onSwipeDown(event, record.id)} onPointerMove={onSwipeMove} onPointerUp={onSwipeUp} onPointerCancel={onSwipeUp}>
+          <div className="recorder-swipe-actions"><button className="recorder-swipe-delete" onClick={() => deleteRecording(record)}><Trash2 size={18} /><span>删除</span></button></div>
+          <article className={`recorder-item${openId === record.id ? ' active' : ''}`} style={{ transform: swipeId === record.id ? `translateX(${swipeDx}px)` : 'translateX(0)' }}>
+          <button className="recorder-item-main" onClick={() => { if (swipeId === record.id) { resetSwipe(); return } open(record) }}><span className="recorder-item-icon"><Mic size={17} /></span><span><b>{record.title}</b><small>{new Date(record.createdAt).toLocaleString('zh-CN')} · {formatDuration(record.durationMs)} · {record.marks.length} 个标记</small></span></button>
+          <button className="icon-button" aria-label="删除录音" onClick={() => deleteRecording(record)}><Trash2 size={16} /></button>
           {openId === record.id && <div className="recorder-detail">
             {record.blob ? <>
               <audio ref={audioRef} src={audioUrl} controls preload="metadata" onLoadedMetadata={() => setAudioDuration(audioRef.current?.duration ?? null)} />
@@ -987,15 +982,7 @@ export function Recorder({ onOpenSettings }: { onOpenSettings?: () => void } = {
             <label className="field-label">标题<input value={draftTitle} onChange={e => setDraftTitle(e.target.value)} /></label>
             {record.lines?.length ? <>
               <div className="field-label">文稿（点时间戳跳到音频对应位置）
-                {isAndroid && <small className="recorder-note">{diarizationAvailable() ? '先按停顿分段；点「分说话人」再按声纹分轨' : ANDROID_SPEAKER_NOTE}</small>}
-                {isAndroid && diarizationAvailable() && <button
-                  className="button button-secondary recorder-diar"
-                  disabled={Boolean(diarBusy)}
-                  onClick={() => startDiarization(record)}
-                >
-                  <Users size={15} />{diarBusy === record.id ? `分轨中 ${diarPercent}%` : '分说话人'}
-                </button>}
-                {diarNote && diarTargetRef.current === record.id && <small className="recorder-note">{diarNote}</small>}
+                {isAndroid && <small className="recorder-note">{ANDROID_SPEAKER_NOTE}</small>}
                 <ol className="recorder-lines">{record.lines.map((line, index) => <li key={index}>
                   <button className="recorder-stamp" onClick={() => jump(line.offsetMs)} disabled={!record.blob}>{formatDuration(line.offsetMs)}</button>
                   <span>{line.speaker !== 'unknown' ? `${record.speakerNames?.[line.speaker] ?? speakerNames[line.speaker] ?? line.speaker}：` : ''}{line.text}</span>
@@ -1004,13 +991,13 @@ export function Recorder({ onOpenSettings }: { onOpenSettings?: () => void } = {
               <details className="recorder-edit"><summary>编辑文稿文字</summary>
                 <textarea value={draftTranscript} onChange={e => setDraftTranscript(e.target.value)} rows={6} />
               </details>
-              <AiOutline lines={parseTranscriptLines(draftTranscript).length ? parseTranscriptLines(draftTranscript) : record.lines.map(line => ({ offsetMs: line.offsetMs, text: line.text, speaker: line.speaker }))} jump={jump} onOpenSettings={onOpenSettings} />
             </> : <label className="field-label">转写文稿（可修改）<textarea value={draftTranscript} onChange={e => setDraftTranscript(e.target.value)} rows={5} /></label>}
             {record.marks.length > 0 && <div className="recorder-detail-marks">{record.marks.map(mark => <button key={mark.id} onClick={() => jump(mark.offsetMs)}>{formatDuration(mark.offsetMs)} · {mark.label}</button>)}</div>}
             <div className="modal-footer"><span>音频与文稿仅存本机</span><button className="button button-primary" onClick={() => void saveMeta()}><Check size={15} />保存</button><button className="button button-secondary" onClick={() => setOpenId('')}><X size={15} />收起</button></div>
           </div>}
-        </article>) : <div className="community-empty">还没有录音</div>}
+        </article></div>) : <div className="community-empty">还没有录音</div>}
       </div>
+      {undoRecord && <div className="recorder-undo"><div role="status"><span>已删除「{undoRecord.title}」</span><button onClick={undoDelete}>撤销</button></div></div>}
     </section>
   </>
 }

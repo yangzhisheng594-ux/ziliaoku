@@ -38,6 +38,10 @@
 .format-container { width:100%; min-width:0; display:flex; flex-direction:column; align-items:center; gap:12px; }
 /* Word 走 mammoth 抽内容后的排版：不还原 A4 纸，按屏幕宽度流式排 */
 .format-reader .docx-html { width:100%; max-width:52rem; margin:0 auto; color:#222; font-size:15px; line-height:1.75; word-break:break-word; }
+/* 解析失败时给一块看得见的说明，绝不留白屏 */
+.format-reader .format-error { width:100%; max-width:52rem; margin:0 auto 14px; padding:13px 15px; border-radius:12px; background:#fff4f2; border:1px solid #f6d9d3; color:#a63f34; font-size:13px; line-height:1.65; }
+/* docx / pptx 的纯文字兜底层 */
+.format-reader .docx-plain { white-space:pre-wrap; word-break:break-word; color:#2c3430; }
 .format-reader .docx-html h1 { font-size:22px; line-height:1.4; margin:20px 0 10px; }
 .format-reader .docx-html h2 { font-size:19px; line-height:1.4; margin:18px 0 8px; }
 .format-reader .docx-html h3,.format-reader .docx-html h4 { font-size:16px; line-height:1.45; margin:14px 0 6px; }

@@ -292,3 +292,18 @@
   .transcript-list { max-height: 42vh; }
 }
 
+
+/* ───── 录音列表：左滑删除 + 撤销条（0.8.25） ───── */
+.recorder-swipe { position: relative; overflow: hidden; }
+.recorder-swipe-actions { position: absolute; top: 0; right: 0; bottom: 0; width: 92px; display: flex; }
+.recorder-swipe-delete { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; border: 0; background: #ff3b30; color: #fff; font-size: 12px; font-weight: 500; }
+.recorder-swipe-delete:active { background: #e03127; }
+.recorder-swipe > .recorder-item { position: relative; z-index: 1; background: var(--wr-page, #fff); transition: transform .22s cubic-bezier(.4, 0, .2, 1); touch-action: pan-y; will-change: transform; }
+.recorder-swipe.is-dragging > .recorder-item { transition: none; }
+.recorder-undo { position: fixed; left: 0; right: 0; bottom: calc(76px + env(safe-area-inset-bottom)); z-index: 40; display: flex; justify-content: center; padding: 0 16px; pointer-events: none; }
+.recorder-undo > div { display: flex; align-items: center; gap: 14px; max-width: min(430px, 100%); padding: 11px 13px 11px 16px; border-radius: 14px; background: rgba(28, 34, 30, .95); color: #fff; font-size: 13px; box-shadow: 0 12px 30px rgba(18, 26, 21, .3); animation: recorder-undo-in .2s cubic-bezier(.4, 0, .2, 1); pointer-events: auto; }
+.recorder-undo span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recorder-undo button { flex-shrink: 0; border: 0; background: transparent; color: #7fd6a4; font-size: 13px; font-weight: 650; padding: 3px 2px; }
+@keyframes recorder-undo-in { from { opacity: 0; transform: translateY(10px) scale(.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@media (min-width: 761px) { .recorder-undo { bottom: 26px; } }
+@media (prefers-reduced-motion: reduce) { .recorder-swipe > .recorder-item { transition: none; } .recorder-undo > div { animation: none; } }

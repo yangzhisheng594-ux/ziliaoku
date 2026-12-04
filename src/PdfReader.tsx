@@ -62,8 +62,11 @@ function contentBox(source: HTMLCanvasElement): Box | null {
   }
   bgR /= samples; bgG /= samples; bgB /= samples
   let minX = width, minY = height, maxX = -1, maxY = -1
-  for (let y = 0; y < height; y += 1) {
-    for (let x = 0; x < width; x += 1) {
+  // 手机上的 canvas 动辄几百万像素，逐像素扫会把主线程卡住几百毫秒；
+  // 按长边约 700 采样，定位内容框足够准，速度却快一个量级。
+  const step = Math.max(1, Math.round(Math.min(width, height) / 700))
+  for (let y = 0; y < height; y += step) {
+    for (let x = 0; x < width; x += step) {
       const i = (y * width + x) * 4
       if (pixels[i + 3] < 8) continue
       const diff = Math.max(Math.abs(pixels[i] - bgR), Math.abs(pixels[i + 1] - bgG), Math.abs(pixels[i + 2] - bgB))
