@@ -157,6 +157,11 @@ export function PdfReader({ blob, documentId }: { blob: Blob; documentId: string
   const [contentFit, setContentFit] = useState(() => {
     try { return localStorage.getItem(FILL_KEY) !== 'page' } catch { return true }
   })
+  // 加密 PDF：pdfjs 用 onPassword 回调要密码。不接住这个回调，用户只会看到一句英文 PasswordException。
+  const [needPassword, setNeedPassword] = useState(false)
+  const [passwordWrong, setPasswordWrong] = useState(false)
+  const [passwordInput, setPasswordInput] = useState('')
+  const passwordCallback = useRef<((password: string) => void) | null>(null)
   const boxCache = useRef(new Map<number, Box | null>())
   // 舞台可用尺寸（已扣除 padding）。窗口缩放、全屏切换、侧栏收放都会触发重算。
   const [box, setBox] = useState({ w: 0, h: 0 })
@@ -174,6 +179,14 @@ export function PdfReader({ blob, documentId }: { blob: Blob; documentId: string
     if (mode === 'scroll') scrollToPage(target)
     setPage(mode === 'double' ? target - ((target - 1) % 2) : target)
   }, [total, mode])
+
+  /** 提交 PDF 密码：对了 pdfjs 继续解析；错了它会再回调 onPassword 并把错误提示打开 */
+  const submitPassword = () => {
+    if (!passwordInput) return
+    passwordCallback.current?.(passwordInput)
+    setPasswordInput('')
+    setNeedPassword(false)
+  }
 
   /** 连续滚动：把某页滚到舞台顶部（随后 600ms 内不反向用滚动位置更新页码） */
   function scrollToPage(target: number) {
@@ -209,11 +222,19 @@ export function PdfReader({ blob, documentId }: { blob: Blob; documentId: string
     let live = true
     let task: pdfjs.PDFDocumentLoadingTask | undefined
     setError(''); setPage(1); setPdf(null); setLoading(true); setRatios([])
+    setNeedPassword(false); setPasswordWrong(false); setPasswordInput('')
     boxCache.current.clear()
     const saved = loadProgress(documentId)
     void blob.arrayBuffer().then(data => {
       if (!live) return
       task = pdfjs.getDocument({ data })
+      // 加密 PDF 在这里被 pdfjs 要密码；reason 2 = 上次密码输错
+      task.onPassword = (callback: (password: string) => void, reason: number) => {
+        if (!live) return
+        passwordCallback.current = callback
+        setNeedPassword(true)
+        if (reason === 2) setPasswordWrong(true)
+      }
       return task.promise.then(result => {
         if (!live) return
         setPdf(result); setLoading(false)
@@ -408,7 +429,16 @@ export function PdfReader({ blob, documentId }: { blob: Blob; documentId: string
   const doubleWidth = Math.round(((box.w - 4) / 2 - 6) * zoom / 100)
   const scrollWidth = Math.round((box.w - 4) * zoom / 100)
   return <div className={`pdf-reader mode-${mode}${showThumbs ? '' : ' thumbs-hidden'}${contentFit && zoom === 100 && mode === 'single' ? ' is-fillfit' : ''}`}>
-    {loading && <div className="pdf-loading"><Loading variant="book" size="lg" label="正在打开课件" /><b>正在打开课件</b><small>正在准备页面</small></div>}
+    {needPassword && <div className="pdf-password-gate" role="dialog" aria-modal="true" aria-label="输入 PDF 密码">
+      <div className="pdf-password-card">
+        <b>这份 PDF 设了打开密码</b>
+        <p>输入密码后才能查看内容</p>
+        <input type="password" value={passwordInput} placeholder="输入密码" autoFocus onChange={event => setPasswordInput(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') submitPassword() }} />
+        {passwordWrong && <small role="alert">密码不对，再试一次</small>}
+        <button className="button" disabled={!passwordInput} onClick={submitPassword}>打开</button>
+      </div>
+    </div>}
+    {loading && !needPassword && <div className="pdf-loading"><Loading variant="book" size="lg" label="正在打开课件" /><b>正在打开课件</b><small>正在准备页面</small></div>}
     <aside className="pdf-thumbnails" ref={thumbs} aria-label="页面预览" />
     <div className="pdf-workspace">
       <header className="pdf-toolbar">
