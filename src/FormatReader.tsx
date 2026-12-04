@@ -3,6 +3,7 @@ import DOMPurify from 'dompurify'
 import JSZip from 'jszip'
 import { Eraser, Highlighter, MousePointer2, Pen } from 'lucide-react'
 import { AnnotationLayer, AnnotationControls, type AnnotationTool } from './AnnotationLayer'
+import { Loading } from './Loading'
 
 /**
  * 非 PDF 格式预览。PPTX 以列表模式纵向铺开，并在内容之上叠加批注层；
@@ -74,7 +75,7 @@ export function FormatReader({ file, extension, url, documentId }: { file: Blob;
   const content = <div ref={container} />
   return <div className="format-reader">
     {error && <p role="alert">{error}</p>}
-    {busy && <p className="format-busy" role="status">正在渲染幻灯片，文件较大时需要几秒…</p>}
+    {busy && <p className="format-busy" role="status"><Loading size="sm" variant="dots" />正在渲染幻灯片，文件较大时需要几秒…</p>}
     {['mp3','wav','ogg','m4a','aac'].includes(extension) && <audio controls src={url} />}
     {['mp4','webm','mov','m4v'].includes(extension) && <video controls src={url} style={{maxWidth:'100%'}} />}
     {annotatable && <div className="ppt-annotation-toolbar" role="toolbar" aria-label="幻灯片批注">

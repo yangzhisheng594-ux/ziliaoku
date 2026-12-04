@@ -4,6 +4,7 @@ import { Heart, MessageCircle, Plus, LogOut } from 'lucide-react'
 import { Booklists } from './Booklists'
 import { AdminPanel } from './AdminPanel'
 import { Skeleton } from './Skeleton'
+import { Loading } from './Loading'
 
 const url = import.meta.env.VITE_COMMUNITY_URL
 const key = import.meta.env.VITE_COMMUNITY_ANON_KEY
@@ -83,7 +84,7 @@ export function Community() {
       {message && <p role="status" className="rain-error">{message}</p>}
       {feedLoading && <Skeleton variant="post" rows={6} />}
       {!feedLoading && posts.map(post => <article className="community-post" key={post.id}><div className="community-author"><span>{post.profiles?.display_name?.slice(0, 1) || '读'}</span><b>{post.profiles?.display_name || '读者'}</b><time>{new Date(post.created_at).toLocaleDateString()}</time></div><p>{post.body}</p><footer><button disabled={busy} onClick={() => void run(() => showComments(post.id))}><MessageCircle size={20} />评论</button><button disabled={busy} className={likes.some(l => l.post_id === post.id && l.user_id === user?.id) ? 'liked' : ''} onClick={() => { if (!user) { setAuth(true); return } void run(async () => { const liked = likes.some(l => l.post_id === post.id && l.user_id === user.id); const r = liked ? await communityClient.from('likes').delete().eq('post_id', post.id).eq('user_id', user.id) : await communityClient.from('likes').insert({ post_id: post.id, user_id: user.id }); if (r.error) throw r.error; await load() }) }}><Heart size={20} />{likes.filter(l => l.post_id === post.id).length}</button>{post.author_id === user?.id && <button disabled={busy} onClick={() => { if (window.confirm('删除这条帖子？')) void run(async () => { const r = await communityClient.from('posts').delete().eq('id', post.id); if (r.error) throw r.error; await load() }) }}>删除</button>}</footer></article>)}
-      {!feedLoading && !posts.length && <div className="community-empty"><b>还没有动态</b></div>}{more && <button className="button" disabled={busy} onClick={() => void run(() => load(true))}>加载更多</button>}
+      {!feedLoading && !posts.length && <div className="community-empty"><b>还没有动态</b></div>}{more && <button className="button" disabled={busy} onClick={() => void run(() => load(true))}>{busy ? <Loading size="sm" variant="dots" /> : null}加载更多</button>}
       {(auth || compose || selected) && <div className="import-menu-backdrop"><form className="community-form" onSubmit={event => { event.preventDefault(); void run(async () => {
         if (auth) { const r = register ? await communityClient.auth.signUp({ email, password, options: { data: { display_name: name.trim() } } }) : await communityClient.auth.signInWithPassword({ email, password }); if (r.error) throw r.error; if (register && !r.data.session) setMessage('确认邮件已发出'); setAuth(false); setPassword('') }
         else if (compose && user) { const r = await communityClient.from('posts').insert({ author_id: user.id, body: body.trim() }); if (r.error) throw r.error; setCompose(false); setBody(''); await load() }

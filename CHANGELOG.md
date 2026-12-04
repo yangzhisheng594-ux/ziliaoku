@@ -1,5 +1,20 @@
 # 更新日志
 
+## 0.8.10 — 加载动画
+
+### 新增
+- 统一加载组件 `Loading`：ring（双环错相缩放，呼吸感）/ dots（三点波浪）/ book（书页翻动），纯 CSS、零依赖、跟随 currentColor
+- 三档尺寸 sm / md / lg，带 `prefers-reduced-motion` 降级
+
+### 接入
+- PDF 打开：字符 `⌁` 硬旋转 → 书页翻动
+- 导入进度、扫码筛选课件、AI 提纲生成、幻灯片渲染：统一成 ring / dots
+- 社区「加载更多」：按钮内三点
+- 书单页：补骨架屏
+
+### 清理
+- 删掉 4 处重复的 `rotate(360deg)` 关键帧（page-turn / ai-spin / import-spin / spin）
+
 ## 0.8.9 — 前端体验收口
 
 ### 字体

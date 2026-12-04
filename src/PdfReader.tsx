@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, Highlighter, List, Maximize, Minus, MousePoi
 import * as pdfjs from 'pdfjs-dist'
 import worker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { AnnotationLayer, AnnotationControls, type AnnotationTool } from './AnnotationLayer'
+import { Loading } from './Loading'
 pdfjs.GlobalWorkerOptions.workerSrc = worker
 
 type ReaderMode = 'single' | 'double' | 'scroll'
@@ -403,7 +404,7 @@ export function PdfReader({ blob, documentId }: { blob: Blob; documentId: string
   const doubleWidth = Math.round(((box.w - 4) / 2 - 6) * zoom / 100)
   const scrollWidth = Math.round((box.w - 4) * zoom / 100)
   return <div className={`pdf-reader mode-${mode}${showThumbs ? '' : ' thumbs-hidden'}${contentFit && zoom === 100 && mode === 'single' ? ' is-fillfit' : ''}`}>
-    {loading && <div className="pdf-loading"><span className="book-loader">⌁</span><b>正在打开课件</b><small>正在准备页面</small></div>}
+    {loading && <div className="pdf-loading"><Loading variant="book" size="lg" label="正在打开课件" /><b>正在打开课件</b><small>正在准备页面</small></div>}
     <aside className="pdf-thumbnails" ref={thumbs} aria-label="页面预览" />
     <div className="pdf-workspace">
       <header className="pdf-toolbar">

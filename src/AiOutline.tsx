@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { Loader2, Sparkles } from 'lucide-react'
+import { Sparkles } from 'lucide-react'
+import { Loading } from './Loading'
 import {
   type AiConfig,
   type NoteLine,
@@ -53,7 +54,7 @@ export function AiOutline({ lines, jump }: Props) {
         {configured && !editing && (
           <span className="ai-outline-actions">
             <button className="button button-secondary" onClick={() => void generate()} disabled={busy}>
-              {busy ? <Loader2 size={14} className="ai-spin" /> : <Sparkles size={14} />}
+              {busy ? <Loading size="sm" /> : <Sparkles size={14} />}
               {busy ? '正在生成' : outline ? '重新生成' : '生成提纲'}
             </button>
             <button className="ai-link" onClick={() => setEditing(true)}>换模型</button>

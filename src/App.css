@@ -40,10 +40,7 @@ button:disabled { cursor: wait; opacity: .64; }
 .pdf-side-button.left { left: 72px; }.pdf-side-button.right { right: 280px; }.pdf-side-button:disabled { opacity: .25; cursor: default; }
 .pdf-bottom-controls { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; padding: 8px 13px; border: 1px solid #e3eae4; border-radius: 10px; background: #fff; box-shadow: 0 5px 18px #25302618; color: #607066; font-size: 12px; }
 .pdf-bottom-controls button { border: 0; background: transparent; color: #527b5c; cursor: pointer; }.pdf-bottom-controls button:disabled { color: #b5beb7; }.pdf-bottom-controls input { width: min(230px, 25vw); accent-color: #5e9a6a; }
-.pdf-loading { position: absolute; z-index: 2; top: 32%; left: 50%; transform: translate(-50%, -50%); display: grid; justify-items: center; gap: 7px; color: #5b7462; }.pdf-loading small { color: #9aa69d; }.book-loader { display: grid; place-items: center; width: 52px; height: 40px; border: 2px solid #73a77e; border-radius: 6px 10px 10px 6px; font-size: 32px; animation: page-turn 1.15s ease-in-out infinite; transform-origin: right center; }
-@keyframes page-turn { 0%, 100% { transform: perspective(120px) rotateY(0); } 50% { transform: perspective(120px) rotateY(-32deg); } }
-
-/* 课堂提纲：转写文稿下面的 AI 提炼区 */
+.pdf-loading { position: absolute; z-index: 2; top: 32%; left: 50%; transform: translate(-50%, -50%); display: grid; justify-items: center; gap: 7px; color: #5b7462; }.pdf-loading small { color: #9aa69d; }/* 课堂提纲：转写文稿下面的 AI 提炼区 */
 .ai-outline { display: grid; gap: 10px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--wr-line); }
 .ai-outline-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 14px; }
 .ai-outline-actions { display: inline-flex; align-items: center; gap: 8px; }
@@ -58,5 +55,3 @@ button:disabled { cursor: wait; opacity: .64; }
 .ai-outline-section ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .ai-outline-section li { display: flex; align-items: flex-start; gap: 8px; font-size: 14px; line-height: 1.55; color: var(--wr-text); }
 .ai-outline-refs { display: inline-flex; flex: none; gap: 4px; padding-top: 1px; }
-.ai-spin { animation: ai-spin 1s linear infinite; }
-@keyframes ai-spin { to { transform: rotate(360deg); } }

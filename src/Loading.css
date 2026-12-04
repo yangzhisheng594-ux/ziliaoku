@@ -1,0 +1,136 @@
+/* 统一加载指示器。三种形态，共用一套尺寸与降级规则。
+   原则：动的是「透明度 / 缩放」，不整体旋转 360°，看上去像在呼吸，不像死转圈。 */
+
+.loading {
+  --loading-size: 18px;
+  display: inline-block;
+  width: var(--loading-size);
+  height: var(--loading-size);
+  flex: 0 0 auto;
+  vertical-align: -0.16em;
+  color: currentColor;
+}
+
+.loading-sm { --loading-size: 14px; }
+.loading-md { --loading-size: 18px; }
+.loading-lg { --loading-size: 30px; }
+
+/* ---------- ring：双环错相 ---------- */
+.loading-ring {
+  position: relative;
+}
+
+.loading-ring::before,
+.loading-ring::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+  animation: loading-ring 1.7s cubic-bezier(0, .2, .8, 1) infinite;
+}
+
+.loading-ring::after {
+  animation-delay: -.85s;
+  opacity: .55;
+}
+
+.loading-lg.loading-ring::before,
+.loading-lg.loading-ring::after { border-width: 2.5px; }
+
+@keyframes loading-ring {
+  0% { transform: rotate(0deg) scale(1); opacity: .9; }
+  50% { transform: rotate(180deg) scale(.52); opacity: .35; }
+  100% { transform: rotate(360deg) scale(1); opacity: .9; }
+}
+
+/* ---------- dots：三点波浪 ---------- */
+.loading-dots {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: calc(var(--loading-size) * .22);
+  width: auto;
+}
+
+.loading-dots i {
+  width: calc(var(--loading-size) * .3);
+  height: calc(var(--loading-size) * .3);
+  border-radius: 50%;
+  background: currentColor;
+  animation: loading-dot 1.25s ease-in-out infinite;
+}
+
+.loading-dots i:nth-child(2) { animation-delay: .14s; }
+.loading-dots i:nth-child(3) { animation-delay: .28s; }
+
+@keyframes loading-dot {
+  0%, 100% { opacity: .38; transform: translateY(0); }
+  45% { opacity: 1; transform: translateY(-24%); }
+}
+
+/* ---------- book：书页翻动（大文件等待） ---------- */
+.loading-book {
+  position: relative;
+  width: calc(var(--loading-size) * .92);
+  height: calc(var(--loading-size) * .72);
+  perspective: 70px;
+}
+
+.loading-book i {
+  position: absolute;
+  inset: 0;
+  border: 2px solid currentColor;
+  border-radius: var(--wr-radius-s) var(--wr-radius-m) var(--wr-radius-m) var(--wr-radius-s);
+}
+
+.loading-book i::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 1.5px;
+  background: currentColor;
+  opacity: .22;
+}
+
+.loading-book i:nth-child(2) {
+  transform-origin: left center;
+  animation: loading-page 1.6s ease-in-out infinite;
+}
+
+@keyframes loading-page {
+  0%, 100% { transform: rotateY(0deg); opacity: 1; }
+  52% { transform: rotateY(-58deg); opacity: .78; }
+}
+
+/* 统一的等待块：指示器 + 一句状态 */
+.loading-block {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 9px;
+  color: var(--wr-text-2, #5c5c5c);
+  font-size: 13px;
+}
+
+.loading-block small {
+  color: var(--wr-text-3, #9a9a9a);
+  font-size: 12px;
+}
+
+.loading-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loading-ring::before,
+  .loading-ring::after,
+  .loading-dots i,
+  .loading-book i:nth-child(2) { animation: none; }
+  .loading-ring::after { opacity: .35; }
+  .loading-book i:nth-child(2) { transform: rotateY(-32deg); }
+}
