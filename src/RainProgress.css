@@ -1,0 +1,130 @@
+.rain-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px 18px 22px;
+  border-radius: var(--wr-radius-m);
+  background: #f8fafd;
+}
+
+.rain-progress-track {
+  position: relative;
+  height: 6px;
+  overflow: hidden;
+  border-radius: var(--wr-radius-pill);
+  background: #e6ebf2;
+}
+
+.rain-progress-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  display: block;
+  border-radius: var(--wr-radius-pill);
+  background: linear-gradient(90deg, #278bea, #5cb0ff);
+  /* 快起、迅速变慢、收尾再加速：GitHub 那条线的观感 */
+  transition: width 0.6s cubic-bezier(0.16, 0.84, 0.28, 1);
+}
+
+.rain-progress-fill::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(100deg, transparent 20%, rgba(255, 255, 255, 0.75) 50%, transparent 80%);
+  background-size: 220% 100%;
+  animation: rain-progress-flow 1.6s linear infinite;
+}
+
+@keyframes rain-progress-flow {
+  from { background-position: 160% 0; }
+  to { background-position: -60% 0; }
+}
+
+.rain-progress-steps {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 18px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rain-progress-step {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 12px;
+  color: #9aa5b1;
+}
+
+.rain-progress-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  border-radius: var(--wr-radius-pill);
+  background: #eef1f6;
+  color: #a8b2bd;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.rain-progress-step.active {
+  color: #1f2c3a;
+}
+
+.rain-progress-step.active .rain-progress-dot {
+  background: transparent;
+  color: #278bea;
+}
+
+.rain-progress-step.done {
+  color: #5d6b7a;
+}
+
+.rain-progress-step.done .rain-progress-dot {
+  background: #e4f4ea;
+  color: #2f9e5e;
+}
+
+.rain-progress-step.error {
+  color: #c0392b;
+}
+
+.rain-progress-step.error .rain-progress-dot {
+  background: #fdecea;
+  color: #c0392b;
+}
+
+.rain-progress-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rain-progress-detail {
+  margin: 0;
+  font-size: 12px;
+  color: #55697d;
+}
+
+.rain-progress-clock {
+  color: #8c99a6;
+}
+
+.rain-progress-hint {
+  margin: 0;
+  font-size: 12px;
+  color: #8c99a6;
+}
+
+@media (max-width: 560px) {
+  .rain-progress-steps { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rain-progress-fill { transition: none; }
+  .rain-progress-fill::after { animation: none; }
+}

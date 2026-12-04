@@ -15,6 +15,8 @@ import type { DocumentRecord, NoteRecord, ShelfRecord } from './lib/storage'
 import { nativeBuildInfo, clearWebCache } from './lib/buildInfo'
 import { createCourseDocumentCover, createDocumentCover } from './lib/covers'
 import { isImageFile, isTextFile, resolveMime, PICKER_EXTENSIONS } from './lib/filetypes'
+import { RainProgress } from './RainProgress'
+import './RainProgress.css'
 import './App.css'
 import './Reader.css'
 import './ResponsiveFixes.css'
@@ -683,6 +685,9 @@ export function CoursesPage({ courses, documents, onBack, onCreate, onSelect, se
   const courseRequest = useRef(0)
   const [loadingCourses, setLoadingCourses] = useState(false)
   const [loadSeconds, setLoadSeconds] = useState(0)
+  const [jobSeconds, setJobSeconds] = useState(0)
+  const [batchDetail, setBatchDetail] = useState('')
+  const lastPaint = useRef(0)
   const [connectorError, setConnectorError] = useState('')
   const api = 'http://127.0.0.1:39742'
   const courseDocs = documents.filter(document => document.course)
@@ -803,10 +808,12 @@ export function CoursesPage({ courses, documents, onBack, onCreate, onSelect, se
   const selectableItems = pptItems.filter(item => !plan[item.id]?.duplicate_of && pptStates[item.id] !== '已保存' && !alreadySaved(item.lesson, item.presentationId))
   const runDownloads = async (ids: string[]) => {
     if (batchLock.current || !ids.length) return
-    batchLock.current = true; setBatchRunning(true); setConnectorError(''); setBatchSummary('')
+    batchLock.current = true; setBatchRunning(true); setConnectorError(''); setBatchSummary(''); setBatchDetail('')
+    const jobStartedAt = Date.now()
+    const jobTimer = window.setInterval(() => setJobSeconds(Math.floor((Date.now() - jobStartedAt) / 1000)), 500)
     const classroomId = selectedClassroom
     const latestPlan = ids.length > 1 ? await checkVersions() : plan
-    if (ids.length > 1 && !latestPlan) { batchLock.current = false; setBatchRunning(false); return }
+    if (ids.length > 1 && !latestPlan) { window.clearInterval(jobTimer); batchLock.current = false; setBatchRunning(false); return }
     const requested = new Set(ids)
     for (const id of ids) {
       let replacement = latestPlan?.[id]?.duplicate_of
@@ -831,7 +838,13 @@ export function CoursesPage({ courses, documents, onBack, onCreate, onSelect, se
         const error = await response.json() as { error?: string }
         throw new Error(error.error || '课件下载失败')
       }
-      const blob = await response.blob()
+      setBatchDetail(`已完成 ${completed} / ${jobs.length} 份 · ${lesson.lesson_name}`)
+      const blob = await readWithProgress(response, bytes => {
+        const nowMs = Date.now()
+        if (nowMs - lastPaint.current < 160) return
+        lastPaint.current = nowMs
+        setBatchDetail(`已完成 ${completed} / ${jobs.length} 份 · ${lesson.lesson_name} ${(bytes / 1048576).toFixed(1)} MB`)
+      })
       const disposition = response.headers.get('Content-Disposition') ?? ''
       const encodedName = disposition.match(/filename\*=UTF-8''([^;]+)/i)?.[1]
       const filename = encodedName ? decodeURIComponent(encodedName) : `${lesson.lesson_name}.pdf`
@@ -847,15 +860,15 @@ export function CoursesPage({ courses, documents, onBack, onCreate, onSelect, se
       }
     }
     try { await Promise.all([worker(), worker()]) }
-    finally { batchLock.current = false; setBatchRunning(false) }
+    finally { window.clearInterval(jobTimer); setBatchRunning(false); setJobSeconds(Math.floor((Date.now() - jobStartedAt) / 1000)); batchLock.current = false }
   }
 
   const semesterGroups = rainCourses.reduce<Record<string, typeof rainCourses>>((groups, course) => { const key = course.semester_label || '未注明学期'; (groups[key] ??= []).push(course); return groups }, {})
   return <section><button className="back-link" onClick={onBack}><ChevronLeft size={17} />返回导入</button><PageHeading title="课程中心" subtitle="已按最新学期、主修优先筛选有课件课程" actions={<button className="button button-secondary" onClick={onImport}><Upload size={16} />导入本地课件</button>} />
     <div className="rain-panel">
       <div className="rain-panel-head"><div className="rain-brand"><span className="rain-brand-icon"><GraduationCap size={19} /></span><span><b>长江雨课堂</b><small>微信确认即完成电脑端授权</small></span></div>{supported === false ? <span className="rain-status">Windows 桌面端</span> : connectionState === 'connected' ? <span className="rain-account-actions"><span className="rain-status online">已连接{profileName ? ` · ${profileName}` : ''}</span><button className="text-button" onClick={() => void switchAccount()} disabled={busyItem === 'account' || batchRunning || checkingVersions}>{busyItem === 'account' ? '切换中…' : '切换账号'}</button></span> : <span className={`rain-status ${connectionState === 'offline' ? 'offline' : ''}`}>{connectionState === 'waiting_scan' ? '等待微信确认' : connectionState === 'connecting' ? '正在获取二维码' : connectionState === 'error' ? '连接失败' : connectionState === 'offline' ? '雨课堂未连接' : connectionState === 'disconnected' ? '未登录' : '检查连接中'}</span>}</div>
-      {supported === false ? <div className="rain-unavailable"><QrCode size={22} /><span><b>扫码导入在电脑版可用</b><small>电脑上存好的课件，手机也能接着读。</small></span></div> : supported === null ? <div className="rain-loading"><Loading size="md" />正在连接雨课堂…</div> : connectionState === 'connected' ? <div className="rain-picker">
-        <div className="rain-course-list"><div className="rain-list-title">有课件的课程 {rainCourses.length > 0 && <span>{rainCourses.length}</span>}{loadingCourses && <small> · 已用时 {loadSeconds} 秒</small>}<button className="text-button" onClick={() => void loadRainCourses(true)} disabled={loadingCourses}>刷新</button></div>{loadingCourses ? <div className="rain-loading"><Loading size="md" />正在读取各学期课堂和可保存课件…</div> : rainCourses.length ? Object.entries(semesterGroups).map(([semester, group]) => <div className="rain-semester-group" key={semester}><div className="rain-semester-label">{semester}</div>{group.map(course => <button key={course.classroom_id} className={`rain-course ${selectedClassroom === course.classroom_id ? 'active' : ''}`} disabled={batchRunning || checkingVersions} onClick={() => void selectCourse(course.classroom_id)}><span><b>{course.course_name || course.classroom_name}</b><small>{course.presentation_count ?? 0} 份课件 · {course.classroom_name}{course.teacher_name ? ` · ${course.teacher_name}` : ''}</small></span>{busyItem === `course:${course.classroom_id}` ? <Loading size="sm" /> : <ChevronRight size={16} />}</button>)}</div>) : connectorError ? <p className="rain-error">{connectorError}</p> : <div className="rain-empty">这门课没有课件</div>}</div>
+      {supported === false ? <div className="rain-unavailable"><QrCode size={22} /><span><b>扫码导入在电脑版可用</b><small>电脑上存好的课件，手机也能接着读。</small></span></div> : supported === null ? <RainProgress stage={0} detail="正在唤醒雨课堂连接" /> : connectionState === 'connected' ? <div className="rain-picker">
+        <div className="rain-course-list"><div className="rain-list-title">有课件的课程 {rainCourses.length > 0 && <span>{rainCourses.length}</span>}{loadingCourses && <small> · 已用时 {loadSeconds} 秒</small>}<button className="text-button" onClick={() => void loadRainCourses(true)} disabled={loadingCourses}>刷新</button></div>{loadingCourses ? <RainProgress stage={1} seconds={loadSeconds} detail={rainCourses.length ? `已读到 ${rainCourses.length} 门课，还在往后翻` : '正在按学期拉取课堂和课件'} /> : rainCourses.length ? Object.entries(semesterGroups).map(([semester, group]) => <div className="rain-semester-group" key={semester}><div className="rain-semester-label">{semester}</div>{group.map(course => <button key={course.classroom_id} className={`rain-course ${selectedClassroom === course.classroom_id ? 'active' : ''}`} disabled={batchRunning || checkingVersions} onClick={() => void selectCourse(course.classroom_id)}><span><b>{course.course_name || course.classroom_name}</b><small>{course.presentation_count ?? 0} 份课件 · {course.classroom_name}{course.teacher_name ? ` · ${course.teacher_name}` : ''}</small></span>{busyItem === `course:${course.classroom_id}` ? <Loading size="sm" /> : <ChevronRight size={16} />}</button>)}</div>) : connectorError ? <p className="rain-error">{connectorError}</p> : <div className="rain-empty">这门课没有课件</div>}</div>
         <div className="rain-lesson-list">
           <div className="rain-list-title">{selectedClassroom ? '本课程课件' : '课程课件'}</div>
           {lessons.length > 0 && <div className="rain-batch-toolbar">
@@ -865,8 +878,9 @@ export function CoursesPage({ courses, documents, onBack, onCreate, onSelect, se
             <button className="button button-primary" disabled={batchRunning || checkingVersions || !selectedPpts.length} onClick={() => void runDownloads(selectedPpts)}>{batchRunning ? '批量保存中…' : `保存所选（${selectedPpts.length}）`}</button>
             <small>一次同时存 2 份，内容重复的版本自动跳过，同名但内容不同的都会留下。</small>
           </div>}
+          {batchRunning && <RainProgress stage={3} detail={batchDetail || '正在准备下载'} seconds={jobSeconds} />}
           {batchSummary && <p role="status" className="rain-batch-summary">{batchSummary}{!batchRunning && '没存上的可以再存一次，已存好的不受影响。'}</p>}
-          {busyItem.startsWith('course:') ? <div className="rain-loading"><Loading size="md" />正在筛选本课程中可保存的 PPT 课件…</div> : lessons.length ? lessons.map(lesson => <article key={lesson.lesson_id} className="rain-lesson">
+          {busyItem.startsWith('course:') ? <RainProgress stage={2} detail={lessons.length ? `已找到 ${lessons.length} 节课的课件` : '正在读取这节课的课件'} /> : lessons.length ? lessons.map(lesson => <article key={lesson.lesson_id} className="rain-lesson">
             <div className="rain-lesson-title"><b>{lesson.lesson_name}</b><small>{lesson.presentation_ids.length} 个 PPT 课件</small></div>
             {lesson.presentation_ids.map((presentationId, index) => {
               const itemId = `${lesson.lesson_id}:${presentationId}`
@@ -950,6 +964,23 @@ function Reader({ document, shelves, notes, url, onClose, onTrash, onToggleShelf
 export default App
 
 
-
-
-
+async function readWithProgress(response: Response, onBytes: (bytes: number) => void) {
+  if (!response.body) {
+    const whole = await response.blob()
+    onBytes(whole.size)
+    return whole
+  }
+  const reader = response.body.getReader()
+  const chunks: Uint8Array[] = []
+  let received = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    if (value) {
+      chunks.push(value)
+      received += value.byteLength
+      onBytes(received)
+    }
+  }
+  return new Blob(chunks as unknown as BlobPart[], { type: 'application/pdf' })
+}
