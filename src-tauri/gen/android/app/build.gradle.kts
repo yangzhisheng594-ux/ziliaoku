@@ -60,9 +60,10 @@ android {
     buildFeatures {
         buildConfig = true
     }
-    // 模型走 AssetManager 直接读原始字节，压缩过的 asset 拿不到缓冲区
+    // 模型走 AssetManager 直接读原始字节（sherpa 用 AASSET_MODE_BUFFER + getBuffer），压缩过的 asset 拿不到缓冲区。
+    // 0.8.13 及之前只禁了 onnx，tokens.txt 在包里是 DEFLATE 的，一并禁掉。
     androidResources {
-        noCompress += listOf("onnx")
+        noCompress += listOf("onnx", "txt")
     }
 }
 

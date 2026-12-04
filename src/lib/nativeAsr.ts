@@ -29,6 +29,9 @@ type NativeAsrBridge = {
   resume?: () => void
   audioChunk?: (path: string, offset: number, length: number) => string
   audioDelete?: (path: string) => void
+  /** 0.8.14 起：进录音页就预加载模型，别等点开始再干等 */
+  warmup?: () => void
+  isEngineReady?: () => boolean
 }
 
 declare global {
@@ -95,6 +98,16 @@ export function subscribeNativeAsr(handler: (event: NativeAsrEvent) => void): ()
 export function startNativeAsr(): boolean {
   if (!window.NativeAsr) return false
   try { window.NativeAsr.start(); return true } catch { return false }
+}
+
+/** 进录音页就调用：模型有两百多 MB，手机上加载要好几秒，先读进内存，点开始时才不用等。 */
+export function warmupNativeAsr() {
+  try { window.NativeAsr?.warmup?.() } catch { /* 桥已卸载 */ }
+}
+
+/** 模型是否已经读进内存（加载中算没就绪）。 */
+export function nativeAsrEngineReady(): boolean {
+  try { return Boolean(window.NativeAsr?.isEngineReady?.()) } catch { return false }
 }
 
 export function stopNativeAsr() {

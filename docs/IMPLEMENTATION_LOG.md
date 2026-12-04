@@ -5,6 +5,33 @@
 
 ---
 
+## 2026-12-04 · 0.8.14 手机端语音识别「根本没法用」
+
+**问题**：用户反馈安卓端语音识别完全不可用。没有 adb 设备，只能从代码和 APK 本身找。
+
+**查了什么**：
+- 拆开 `资料哭-0.8.13-android-arm64.apk`：`assets/asr/tokens.txt` 是 DEFLATE（75KB→39KB），两个 onnx 是 STORED。
+- 读 sherpa-onnx 源码 `csrc/file-utils.cc`：`ReadFile(AAssetManager*)` 用 `AASSET_MODE_BUFFER` 打开后直接 `AAsset_getBuffer()`，打不开就 `exit(-1)`（Kotlin catch 不到）。
+- 读 `LocalAsr.kt`：`runSession()` 先 `ensureRecognizer()` 再 `AudioRecord`；解码与采集在同一条线程，采集缓冲 `max(minBuffer, 12800B)` ≈ 400ms。
+
+**根因**（代码层面确认）：
+1. 模型 237MB，首次点开始要先加载 → 这段时间**麦克风根本没开**，前几秒到十几秒没音频也没转写。用户感知就是「点了没反应、没法用」。
+2. 解码在采集线程里同步做，手机慢一点 `AudioRecord` 缓冲就溢出，m4a 缺音频、识别乱。
+3. `tokens.txt` 压缩 + `AASSET_MODE_BUFFER` 是隐患（现代 Android 解压后能读，老机器不保证）。
+
+**做了什么**：
+- `LocalAsr.kt` 重写线程模型：采集线程（`THREAD_PRIORITY_URGENT_AUDIO`，开麦 → AAC → 队列）；解码线程（加载模型 → 队列取 PCM → 识别）。队列上限 30 秒，满了丢最旧的，采集永不被阻塞。
+- 停止时采集线程 `join` 解码线程（上限 20s）再发 `audio`，保证文稿尾句和 m4a 是同一段。
+- 新增 `warmup()` / `isEngineReady()`：进录音页就预加载；`ensureRecognizer` 用 CAS 保证只加载一次。
+- `numThreads` 按核数（八核 4 线程）；`release()` 在解码线程还活着时不释放引擎，避免 use-after-free。
+- `build.gradle.kts`：`noCompress` 加 `"txt"`。
+- `nativeAsr.ts` 加 `warmupNativeAsr`；`Recorder.tsx` 订阅后预热，徽标与实况头如实显示「本机识别加载中 · 正在录音」，删掉写死的「系统识别」。
+- 出包脚本 `D:\temp\build-apk-094.ps1`：先单独编 Kotlin 快速失败；出包后校验三个模型文件都是 STORED。
+
+**验证**：`tsc -b` 0 错、`oxlint` 0 error（57 warning 基线不变）、`vitest` 9 文件 54 条全过、`ux-audit` 100/100。Kotlin 编译、APK 校验见 `D:\资料哭\测试问题记录.md` 0.8.14 段。**未做的**：本机没有安卓设备，真机录音流程未跑——待人工按测试手册 C 组验收。
+
+---
+
 ## 2026-12-02 · 0.8.6 课堂提纲（AI 学习第一块）
 
 **问题**：录完课只有逐字稿，复习还得自己从头读。产品主线里的「AI 提炼」一直是空的。

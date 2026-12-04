@@ -12,6 +12,7 @@ import android.media.MediaMuxer
 import android.media.MediaRecorder
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.util.Base64
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
@@ -30,6 +31,9 @@ import java.io.File
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.sqrt
 
 /**
@@ -40,10 +44,17 @@ import kotlin.math.sqrt
  * 这里把桌面版同一套 sherpa-onnx 流式 paraformer 模型打进 APK assets，
  * 自己开 AudioRecord 采音：一路喂识别，一路编码成 m4a，麦克风只有一个占用者。
  *
+ * 线程模型（0.8.14 起分开，之前挤在一条线程上）：
+ *   - 采集线程：开麦 → 写 AAC → 把 PCM 丢进队列。只做轻活，永远不被模型拖住。
+ *   - 解码线程：加载模型（200 多 MB，手机上要好几秒）→ 从队列取 PCM 喂识别。
+ *   以前是「先加载模型，再开麦」，首次点开始后的前十几秒既没录音也没转写，
+ *   用户对着手机说话一个字都不出——这就是「根本没法用」的直接原因。
+ *
  * 与 WebView 的约定（见 src/lib/nativeAsr.ts）：
- *   JS → 原生：isAvailable() / engineName() / start() / pause() / resume() / stop() / cancel()
+ *   JS → 原生：isAvailable() / engineName() / isEngineReady() / warmup()
+ *              start() / pause() / resume() / stop() / cancel()
  *              audioChunk(path, offset, length) / audioDelete(path)
- *   原生 → JS：window.__nativeAsrEvent({ type: partial|final|rms|state|audio|error|permission })
+ *   原生 → JS：window.__nativeAsrEvent({ type: partial|final|rms|state|audio|error|permission|engine })
  */
 class LocalAsr(private val activity: Activity, private val webViewProvider: () -> WebView?) {
   companion object {
@@ -51,6 +62,13 @@ class LocalAsr(private val activity: Activity, private val webViewProvider: () -
     private const val SAMPLE_RATE = 16000
     private const val ASSET_DIR = "asr"
     private const val CHUNK_FRAMES = 1600 // 100ms
+    /** 采集缓冲 2 秒：系统调度抖一下，不会把还没读走的音频冲掉（以前只有 400ms） */
+    private const val CAPTURE_BUFFER_SECONDS = 2
+    /** 等解码的音频最多攒 30 秒；手机慢到积压超过这个数就丢最旧的，不然延迟只会越滚越大 */
+    private const val MAX_QUEUE_SECONDS = 30
+    private const val QUEUE_CHUNKS = MAX_QUEUE_SECONDS * 10
+    /** 停止后等解码线程把积压和最后半句处理完的上限 */
+    private const val DECODE_JOIN_MS = 20_000L
   }
 
   private val main = Handler(Looper.getMainLooper())
@@ -59,8 +77,11 @@ class LocalAsr(private val activity: Activity, private val webViewProvider: () -
   @Volatile private var stream: OnlineStream? = null
   @Volatile private var running = false
   @Volatile private var paused = false
-  @Volatile private var engineLoading = false
+  private val engineLoading = AtomicBoolean(false)
   private var worker: Thread? = null
+  private var decoder: Thread? = null
+  /** 采集 → 解码 之间的 PCM 队列，每块 100ms */
+  private val pending = LinkedBlockingQueue<ByteArray>(QUEUE_CHUNKS)
   private var audioFile: File? = null
   private var lastRmsAt = 0L
 
@@ -80,6 +101,16 @@ class LocalAsr(private val activity: Activity, private val webViewProvider: () -
   inner class Bridge {
     @JavascriptInterface fun isAvailable(): Boolean = this@LocalAsr.isAvailable()
     @JavascriptInterface fun engineName(): String = "本机离线识别"
+    @JavascriptInterface fun isEngineReady(): Boolean = recognizer != null
+
+    /**
+     * 进录音页就先把模型读进内存，别等用户点了「开始」再让他干等。
+     * 已经加载过或在加载中就什么都不做。
+     */
+    @JavascriptInterface fun warmup() {
+      if (recognizer != null || engineLoading.get()) return
+      Thread({ ensureRecognizer() }, "ziliaoku-asr-warmup").start()
+    }
 
     @JavascriptInterface fun requestPermission(): Boolean {
       if (hasPermission()) return true
@@ -100,7 +131,6 @@ class LocalAsr(private val activity: Activity, private val webViewProvider: () -
 
     @JavascriptInterface fun pause() { paused = true; emit("state", "listening" to false) }
     @JavascriptInterface fun resume() { paused = false; emit("state", "listening" to true) }
-
     @JavascriptInterface fun stop() { main.post { finishSession(true) } }
     @JavascriptInterface fun cancel() { main.post { finishSession(false) } }
 
@@ -128,6 +158,7 @@ class LocalAsr(private val activity: Activity, private val webViewProvider: () -
   private fun hasPermission(): Boolean =
     ContextCompat.checkSelfPermission(activity, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
+  /** 点了开始：麦克风和编码立刻起来，模型加载交给解码线程，开头一个字都不会丢。 */
   private fun beginSession() {
     if (running) return
     if (!isAvailable()) { emit("error", "code" to 20, "message" to "本机识别模型缺失"); return }
@@ -135,18 +166,31 @@ class LocalAsr(private val activity: Activity, private val webViewProvider: () -
     audioFile = File(directory, "rec-${System.currentTimeMillis()}.m4a")
     paused = false
     running = true
+    pending.clear()
     emit("state", "listening" to true)
-    val thread = Thread({ runSession() }, "ziliaoku-local-asr")
-    worker = thread
-    thread.start()
+    val decode = Thread({ runDecode() }, "ziliaoku-local-asr-decode")
+    decoder = decode
+    decode.start()
+    val capture = Thread({ runCapture() }, "ziliaoku-local-asr-capture")
+    worker = capture
+    capture.start()
   }
 
+  /**
+   * 加载模型。预热线程和解码线程都可能进来，用 CAS 保证只加载一次；
+   * 后来者等先来的加载完，不会各自再读一份 200 多 MB。
+   */
   private fun ensureRecognizer(): Boolean {
-    if (recognizer != null) return true
-    if (engineLoading) return false
-    engineLoading = true
+    recognizer?.let { return true }
+    if (!engineLoading.compareAndSet(false, true)) {
+      while (engineLoading.get()) {
+        try { Thread.sleep(50) } catch (_: InterruptedException) { return recognizer != null }
+      }
+      return recognizer != null
+    }
     emit("engine", "state" to "loading")
     return try {
+      val cores = Runtime.getRuntime().availableProcessors()
       val config = OnlineRecognizerConfig(
         featConfig = FeatureConfig(sampleRate = SAMPLE_RATE, featureDim = 80),
         modelConfig = OnlineModelConfig(
@@ -155,7 +199,8 @@ class LocalAsr(private val activity: Activity, private val webViewProvider: () -
             decoder = "$ASSET_DIR/decoder.int8.onnx",
           ),
           tokens = "$ASSET_DIR/tokens.txt",
-          numThreads = 2,
+          // 八核给四线程，四核给两线程：解码追得上实时，又不和界面抢成一团
+          numThreads = (cores / 2).coerceIn(2, 4),
           provider = "cpu",
         ),
         endpointConfig = EndpointConfig(
@@ -173,25 +218,20 @@ class LocalAsr(private val activity: Activity, private val webViewProvider: () -
       emit("engine", "state" to "failed")
       false
     } finally {
-      engineLoading = false
+      engineLoading.set(false)
     }
   }
 
-  private fun runSession() {
+  /** 采集线程：开麦 → AAC → 队列。这里不做识别，解码再慢也不会把音频冲掉。 */
+  private fun runCapture() {
+    Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
     var record: AudioRecord? = null
     var encoder: AacEncoder? = null
-    var localStream: OnlineStream? = null
     try {
-      val ok = ensureRecognizer()
-      val engine = recognizer
-      if (ok && engine != null) {
-        localStream = engine.createStream()
-        stream = localStream
-      }
       val minBuffer = AudioRecord.getMinBufferSize(
         SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
       )
-      val bufferSize = maxOf(minBuffer, CHUNK_FRAMES * 2 * 4)
+      val bufferSize = maxOf(minBuffer, SAMPLE_RATE * 2 * CAPTURE_BUFFER_SECONDS)
       record = AudioRecord(
         MediaRecorder.AudioSource.VOICE_RECOGNITION, SAMPLE_RATE,
         AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufferSize,
@@ -207,24 +247,56 @@ class LocalAsr(private val activity: Activity, private val webViewProvider: () -
       var fedSamples = 0L
       while (running) {
         val read = record.read(bytes, 0, bytes.size)
-        if (read <= 0) continue
+        if (read <= 0) {
+          if (read < 0) { try { Thread.sleep(10) } catch (_: InterruptedException) { break } }
+          continue
+        }
         if (paused) continue
         encoder?.write(bytes, read, fedSamples)
         fedSamples += read / 2
         pushRms(bytes, read)
-        if (engine != null && localStream != null) {
-          val floats = FloatArray(read / 2)
-          val pcm = ByteBuffer.wrap(bytes, 0, read).order(ByteOrder.LITTLE_ENDIAN)
-          for (index in floats.indices) floats[index] = pcm.short.toFloat() / 32768f
-          localStream.acceptWaveform(floats, SAMPLE_RATE)
-          while (engine.isReady(localStream)) engine.decode(localStream)
-          val endpoint = engine.isEndpoint(localStream)
-          val text = engine.getResult(localStream).text.trim()
-          if (text.isNotEmpty()) emit(if (endpoint) "final" else "partial", "text" to text)
-          if (endpoint) engine.reset(localStream)
-        }
+        val chunk = bytes.copyOf(read)
+        // 解码追不上就丢最旧的一段：宁可少识别几秒，也不能让采集停下来（停下来 = m4a 缺音频）
+        while (!pending.offer(chunk)) { if (pending.poll() == null) break }
       }
-      // 收尾：把嘴里最后半句定稿，再封音频文件
+    } catch (error: Throwable) {
+      emit("error", "code" to 23, "message" to "录音中断")
+    } finally {
+      try { record?.stop() } catch (_: Exception) { /* 已停 */ }
+      try { record?.release() } catch (_: Exception) { /* 已释放 */ }
+      val file = encoder?.finish()
+      // 先等解码线程把积压和最后半句吐完再交音频：文稿和 m4a 才是同一段
+      try { decoder?.join(DECODE_JOIN_MS) } catch (_: InterruptedException) { /* 收尾不等了 */ }
+      emit("state", "listening" to false)
+      if (file != null && file.isFile && file.length() > 0) {
+        emit("audio", "path" to file.absolutePath, "size" to file.length(), "mime" to "audio/mp4")
+      } else {
+        emit("audio", "path" to "", "size" to 0, "mime" to "audio/mp4")
+      }
+    }
+  }
+
+  /** 解码线程：加载模型 → 从队列取 PCM 喂识别。录音结束后把队列清空、把最后半句定稿再退。 */
+  private fun runDecode() {
+    Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
+    var localStream: OnlineStream? = null
+    try {
+      val ok = ensureRecognizer()
+      val engine = recognizer
+      if (ok && engine != null) {
+        localStream = engine.createStream()
+        stream = localStream
+      }
+      while (true) {
+        // 录音进行中：最多等 200ms 再看一眼 running；录音已结束：把剩下的全部消化掉再退
+        val chunk = if (running) pending.poll(200, TimeUnit.MILLISECONDS) else pending.poll()
+        if (chunk == null) {
+          if (!running) break
+          continue
+        }
+        if (engine != null && localStream != null) feed(engine, localStream, chunk, chunk.size)
+      }
+      // 收尾：把嘴里最后半句定稿
       if (engine != null && localStream != null) {
         try {
           localStream.inputFinished()
@@ -233,22 +305,26 @@ class LocalAsr(private val activity: Activity, private val webViewProvider: () -
           if (tail.isNotEmpty()) emit("final", "text" to tail)
         } catch (_: Exception) { /* 引擎已释放 */ }
       }
-    } catch (error: Throwable) {
-      emit("error", "code" to 23, "message" to "录音中断")
+    } catch (_: InterruptedException) {
+      Thread.currentThread().interrupt()
+    } catch (_: Throwable) {
+      emit("error", "code" to 23, "message" to "识别中断")
     } finally {
-      try { record?.stop() } catch (_: Exception) { /* 已停 */ }
-      try { record?.release() } catch (_: Exception) { /* 已释放 */ }
-      val file = encoder?.finish()
       try { localStream?.release() } catch (_: Exception) { /* 已释放 */ }
       stream = null
-      running = false
-      emit("state", "listening" to false)
-      if (file != null && file.isFile && file.length() > 0) {
-        emit("audio", "path" to file.absolutePath, "size" to file.length(), "mime" to "audio/mp4")
-      } else {
-        emit("audio", "path" to "", "size" to 0, "mime" to "audio/mp4")
-      }
     }
+  }
+
+  private fun feed(engine: OnlineRecognizer, localStream: OnlineStream, bytes: ByteArray, length: Int) {
+    val floats = FloatArray(length / 2)
+    val pcm = ByteBuffer.wrap(bytes, 0, length).order(ByteOrder.LITTLE_ENDIAN)
+    for (index in floats.indices) floats[index] = pcm.short.toFloat() / 32768f
+    localStream.acceptWaveform(floats, SAMPLE_RATE)
+    while (engine.isReady(localStream)) engine.decode(localStream)
+    val endpoint = engine.isEndpoint(localStream)
+    val text = engine.getResult(localStream).text.trim()
+    if (text.isNotEmpty()) emit(if (endpoint) "final" else "partial", "text" to text)
+    if (endpoint) engine.reset(localStream)
   }
 
   private fun pushRms(bytes: ByteArray, read: Int) {
@@ -285,11 +361,16 @@ class LocalAsr(private val activity: Activity, private val webViewProvider: () -
   fun release() {
     running = false
     try { worker?.join(1500) } catch (_: InterruptedException) { /* 忽略 */ }
-    worker = null
-    try { stream?.release() } catch (_: Exception) { /* 已释放 */ }
+    try { decoder?.interrupt(); decoder?.join(3000) } catch (_: InterruptedException) { /* 忽略 */ }
+    // 解码线程还活着就不碰引擎：宁可漏掉这几个对象，也不能释放它正在用的内存
+    if (decoder?.isAlive != true) {
+      try { stream?.release() } catch (_: Exception) { /* 已释放 */ }
+      try { recognizer?.release() } catch (_: Exception) { /* 已释放 */ }
+      recognizer = null
+    }
     stream = null
-    try { recognizer?.release() } catch (_: Exception) { /* 已释放 */ }
-    recognizer = null
+    worker = null
+    decoder = null
   }
 
   /** PCM → AAC/m4a。录音一小时也只有十几 MB，比 WAV 省得多。 */

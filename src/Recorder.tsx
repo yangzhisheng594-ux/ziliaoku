@@ -8,7 +8,7 @@ import {
 } from './lib/asrEngine'
 import {
   cancelNativeAsr, hasNativeAsrBridge, nativeAsrAvailable, nativeAsrCanPause, nativeAsrEngineName,
-  pauseNativeAsr, readNativeAudio, resumeNativeAsr, startNativeAsr, stopNativeAsr, subscribeNativeAsr,
+  pauseNativeAsr, readNativeAudio, resumeNativeAsr, startNativeAsr, stopNativeAsr, subscribeNativeAsr, warmupNativeAsr,
   type NativeAsrEvent,
 } from './lib/nativeAsr'
 import {
@@ -140,6 +140,9 @@ export function Recorder() {
   const audioOnlyRef = useRef(false)
   // 本机离线引擎自己录 m4a：停止后要等原生把文件封好再落库
   const [engineLabel, setEngineLabel] = useState('系统语音识别')
+  // 本机模型加载状态：两百多 MB，手机上要好几秒；加载中录音已经在录，只是字还没出
+  const [engineState, setEngineState] = useState<'idle' | 'loading' | 'ready' | 'failed'>('idle')
+  const engineHintRef = useRef(false)
   const awaitNativeAudio = useRef(false)
   const nativeAudioTimer = useRef(0)
   // 落库失败时把这条录音留在内存里，重试保存用（A03）
@@ -349,8 +352,13 @@ export function Recorder() {
   const handleNativeEvent = useCallback((event: NativeAsrEvent) => {
     if (event.type === 'partial') { setPartialText(event.text); return }
     if (event.type === 'engine') {
-      if (event.state === 'loading') setHint('本机识别模型加载中')
-      if (event.state === 'ready') setHint('')
+      setEngineState(event.state)
+      if (event.state === 'loading') {
+        engineHintRef.current = true
+        if (recordingRef.current) setHint('本机识别模型加载中，声音已经在录')
+      }
+      // 只清自己放上去的那句，别把「已保存」之类的提示顺手擦掉
+      if (event.state === 'ready' && engineHintRef.current) { engineHintRef.current = false; setHint('') }
       return
     }
     if (event.type === 'audio') {
@@ -404,6 +412,8 @@ export function Recorder() {
     setEngineLabel(nativeAsrEngineName())
     setNativeState('ready')
     const unsubscribe = subscribeNativeAsr(handleNativeEvent)
+    // 进页面就把模型读进内存：之前要等点「开始」才加载，开头十几秒一个字都不出
+    warmupNativeAsr()
     return () => { unsubscribe(); cancelNativeAsr() }
   }, [isAndroid, handleNativeEvent])
 
@@ -814,13 +824,17 @@ export function Recorder() {
   const speakerLabel = (speaker: SpeakerId | 'unknown') => (speaker === 'unknown' ? '' : speakerNames[speaker] ?? speaker)
 
   /* ───── 录音中：整屏就是转写（挂到 body 上，不受资料库布局约束，盖住侧栏和顶栏） ───── */
+  // 安卓右上角的引擎徽标：没引擎写「只能录音」，模型还在读就如实写加载中
+  const androidEngineText = nativeState === 'missing' || nativeState === 'unavailable'
+    ? '只能录音'
+    : engineState === 'loading' ? '本机识别加载中' : engineLabel
   const liveView = recording ? createPortal(<section className="recorder-page is-live" data-mime={mimeRef.current}>
     <header className="live-head">
       <div className="live-head-main">
         <span className={`recorder-dot live${paused ? ' paused' : ''}`} />
         <div>
           <h1>{stopping ? '正在保存' : paused ? '已暂停' : '正在转写'}</h1>
-          <p><span className="live-mode">{MODE_LABEL[mode]}</span>{new Date(startedAt.current).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })} 开始 · {isAndroid ? '系统识别' : engineReadyRef.current ? '本地引擎 · 离线可用' : '本地引擎未就绪 · 仅录音'}</p>
+          <p><span className="live-mode">{MODE_LABEL[mode]}</span>{new Date(startedAt.current).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })} 开始 · {isAndroid ? (engineState === 'loading' ? '本机识别加载中 · 正在录音' : androidEngineText) : engineReadyRef.current ? '本地引擎 · 离线可用' : '本地引擎未就绪 · 仅录音'}</p>
         </div>
       </div>
       <strong className="live-timer">{formatDuration(elapsed)}</strong>
@@ -840,7 +854,7 @@ export function Recorder() {
           <span>{line.text}</span>
         </div> })}
         {partial && <div className="live-line is-partial"><span>{partial}…</span></div>}
-        {!lines.length && !partial && <div className="live-empty"><b>{engineReadyRef.current || isAndroid ? '等待说话' : '引擎启动中'}</b></div>}
+        {!lines.length && !partial && <div className="live-empty"><b>{isAndroid ? (engineState === 'loading' ? '模型加载中，声音已经在录' : '等待说话') : engineReadyRef.current ? '等待说话' : '引擎启动中'}</b></div>}
       </div>
     </div>
 
@@ -861,7 +875,7 @@ export function Recorder() {
       <header className="recorder-head">
         <div><h1>录音</h1><p>{isAndroid ? '课堂、会议、访谈都能录，只存在这台手机' : '课堂、会议、访谈都能录，音频只在本机处理，不上传'}</p></div>
         {isAndroid ? <span className={`recorder-privacy${nativeState === 'ready' || nativeState === 'listening' ? ' ready' : ''}`}>
-          <Mic size={14} />{nativeState === 'missing' || nativeState === 'unavailable' ? '只能录音' : engineLabel}
+          <Mic size={14} />{androidEngineText}
         </span> : <button className={`recorder-privacy${engineReady ? ' ready' : ''}`} onClick={() => void refreshEngine()} disabled={statusLoading} title={engine?.instance ? '本地引擎已连接' : '重新检测本地引擎'}>
           <RefreshCw size={14} />{statusLoading ? '检测中' : engineReady ? '本地引擎就绪' : engine?.asr ? '引擎部分就绪' : '引擎未就绪'}
         </button>}
