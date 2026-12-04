@@ -484,7 +484,7 @@ function App() {
     <div className={`app-shell page-${page}`} onDragOver={event => { event.preventDefault() }} onDrop={event => { event.preventDefault(); void importFiles(event.dataTransfer.files) }}>
       <aside className={`sidebar ${mobileNav ? 'sidebar-open' : ''}`}>
         <div className="brand-row"><img src="/app-icon.png" alt="" className="brand-icon" /><span>资料哭</span><button className="icon-button mobile-close" aria-label="关闭导航" onClick={() => setMobileNav(false)}><X size={18} /></button></div>
-        <div className="nav-caption">工作空间</div>
+        
         <nav className="primary-nav">{navItems.map(item => {
           const Icon = item.icon
           return <button key={item.id} className={`nav-item ${page === item.id ? 'active' : ''}`} onClick={() => { setPage(item.id); setMobileNav(false) }}><Icon size={18} strokeWidth={1.8} /><span>{item.label}</span>{item.id === 'documents' && liveDocuments.length > 0 && <small>{liveDocuments.length}</small>}</button>

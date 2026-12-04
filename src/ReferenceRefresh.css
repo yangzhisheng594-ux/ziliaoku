@@ -113,11 +113,6 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline-colo
 
 /* Reference: library shelf */
 /* B06：资料库页侧边栏不再单独改窄，宽度/内边距跟其他页保持一致，避免切换页面时整页左移 */
-.page-documents .sidebar { background: #fff; }
-.page-documents .brand-row { margin: 0 6px 20px; font-size: 19px; }
-.page-documents .nav-caption, .page-documents .shelf-caption, .page-documents .shelf-nav { display: none; }
-.page-documents .primary-nav { gap: 4px; }
-.page-documents .nav-item { min-height: 44px; padding: 0 12px; }
 .page-documents .main-area { background: #f5f7f9; }
 .page-documents .topbar { height: 78px; padding: 0 34px; background: #f5f7f9; }
 .page-documents .breadcrumbs { display: none; }
