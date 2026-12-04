@@ -489,5 +489,8 @@ body, button, input, textarea, select { font-family: var(--wr-font-ui); }
 .recorder-stamp:disabled { color: var(--wr-text-3); cursor: default; }
 .recorder-edit summary { font-size: 12px; color: var(--wr-text-3); cursor: pointer; margin: 6px 0; }
 .recorder-edit textarea { width: 100%; box-sizing: border-box; border: 1px solid var(--wr-line); border-radius: 12px; padding: 10px; font-size: 13px; line-height: 1.7; color: var(--wr-text); }
+/* 分说话人：一按钮一行，点下去几十秒出结果，进度直接写在按钮上 */
+.recorder-diar { display: inline-flex; align-items: center; gap: 6px; margin: 8px 0 4px; min-height: 34px; padding: 0 14px; border-radius: 999px; font-size: 13px; }
+.recorder-diar:disabled { opacity: .62; cursor: default; }
 /* 徽标就绪态：压回单一蓝（Learning.css 的绿是旧主题残留） */
 .recorder-privacy.ready { color: var(--wr-accent); border-color: var(--wr-accent); }

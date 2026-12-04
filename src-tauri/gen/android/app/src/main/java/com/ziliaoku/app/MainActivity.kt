@@ -30,6 +30,7 @@ class MainActivity : TauriActivity() {
   private var webViewRef: WebView? = null
   private var nativeAsr: NativeAsr? = null
   private var localAsr: LocalAsr? = null
+  private var speakerDiarizer: SpeakerDiarizer? = null
   private val incoming = mutableMapOf<String, PendingImport>()
   private val exports = mutableMapOf<String, File>()
   data class PendingImport(val file: File, val mime: String, val hash: String)
@@ -194,6 +195,12 @@ class MainActivity : TauriActivity() {
       nativeAsr = asr
       webView.addJavascriptInterface(asr.Bridge(), "NativeAsr")
     }
+    // 说话人分离：录音结束后单独跑，不参与实时识别。模型在包里才挂这个桥。
+    val diarizer = SpeakerDiarizer(this) { webViewRef }
+    if (diarizer.isAvailable()) {
+      speakerDiarizer = diarizer
+      webView.addJavascriptInterface(diarizer.Bridge(), "NativeDiarization")
+    }
     // 系统栏高度交给前端做布局（CSS 变量 --safe-top），避免 WebView padding 与 fixed 元素互相打架
     val rootView = findViewById<android.view.View>(android.R.id.content)
     ViewCompat.setOnApplyWindowInsetsListener(rootView) { _, insets ->
@@ -233,6 +240,8 @@ class MainActivity : TauriActivity() {
     nativeAsr = null
     localAsr?.release()
     localAsr = null
+    speakerDiarizer?.release()
+    speakerDiarizer = null
     webViewRef = null
     super.onDestroy()
   }

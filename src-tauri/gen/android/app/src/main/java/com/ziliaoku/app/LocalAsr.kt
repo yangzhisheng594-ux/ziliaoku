@@ -83,6 +83,12 @@ class LocalAsr(private val activity: Activity, private val webViewProvider: () -
   /** 采集 → 解码 之间的 PCM 队列，每块 100ms */
   private val pending = LinkedBlockingQueue<ByteArray>(QUEUE_CHUNKS)
   private var audioFile: File? = null
+  /**
+   * 采集时顺手落一份裸 PCM（16k / 16bit / mono）。
+   * 说话人分离要拿整段波形做聚类，而 m4a 是 AAC 有损压缩、还得再开一个解码器，
+   * 不如录的时候多写一份。30 分钟约 57MB，分完轨就删。
+   */
+  private var pcmFile: File? = null
   private var lastRmsAt = 0L
 
   /** 模型在包里就算可用；有没有系统语音服务与此无关。 */
@@ -163,7 +169,9 @@ class LocalAsr(private val activity: Activity, private val webViewProvider: () -
     if (running) return
     if (!isAvailable()) { emit("error", "code" to 20, "message" to "本机识别模型缺失"); return }
     val directory = File(activity.filesDir, "recordings").apply { mkdirs() }
-    audioFile = File(directory, "rec-${System.currentTimeMillis()}.m4a")
+    val stamp = System.currentTimeMillis()
+    audioFile = File(directory, "rec-$stamp.m4a")
+    pcmFile = File(directory, "rec-$stamp.pcm")
     paused = false
     running = true
     pending.clear()
@@ -227,6 +235,7 @@ class LocalAsr(private val activity: Activity, private val webViewProvider: () -
     Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
     var record: AudioRecord? = null
     var encoder: AacEncoder? = null
+    var pcmOut: java.io.OutputStream? = null
     try {
       val minBuffer = AudioRecord.getMinBufferSize(
         SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
@@ -242,6 +251,7 @@ class LocalAsr(private val activity: Activity, private val webViewProvider: () -
         return
       }
       encoder = audioFile?.let { AacEncoder(it) }
+      pcmOut = try { pcmFile?.outputStream()?.buffered(64 * 1024) } catch (_: Exception) { null }
       record.startRecording()
       val bytes = ByteArray(CHUNK_FRAMES * 2)
       var fedSamples = 0L
@@ -253,6 +263,7 @@ class LocalAsr(private val activity: Activity, private val webViewProvider: () -
         }
         if (paused) continue
         encoder?.write(bytes, read, fedSamples)
+        try { pcmOut?.write(bytes, 0, read) } catch (_: Exception) { pcmOut = null }
         fedSamples += read / 2
         pushRms(bytes, read)
         val chunk = bytes.copyOf(read)
@@ -264,14 +275,21 @@ class LocalAsr(private val activity: Activity, private val webViewProvider: () -
     } finally {
       try { record?.stop() } catch (_: Exception) { /* 已停 */ }
       try { record?.release() } catch (_: Exception) { /* 已释放 */ }
+      try { pcmOut?.flush(); pcmOut?.close() } catch (_: Exception) { /* 写盘失败就放弃这份 PCM */ }
       val file = encoder?.finish()
       // 先等解码线程把积压和最后半句吐完再交音频：文稿和 m4a 才是同一段
       try { decoder?.join(DECODE_JOIN_MS) } catch (_: InterruptedException) { /* 收尾不等了 */ }
       emit("state", "listening" to false)
       if (file != null && file.isFile && file.length() > 0) {
-        emit("audio", "path" to file.absolutePath, "size" to file.length(), "mime" to "audio/mp4")
+        emit(
+          "audio",
+          "path" to file.absolutePath,
+          "size" to file.length(),
+          "mime" to "audio/mp4",
+          "pcmPath" to (pcmFile?.takeIf { it.isFile }?.absolutePath ?: ""),
+        )
       } else {
-        emit("audio", "path" to "", "size" to 0, "mime" to "audio/mp4")
+        emit("audio", "path" to "", "size" to 0, "mime" to "audio/mp4", "pcmPath" to "")
       }
     }
   }
@@ -341,18 +359,20 @@ class LocalAsr(private val activity: Activity, private val webViewProvider: () -
 
   private fun finishSession(keepAudio: Boolean) {
     if (!running) {
-      if (!keepAudio) audioFile?.delete()
+      if (!keepAudio) { audioFile?.delete(); pcmFile?.delete() }
       emit("state", "listening" to false)
-      if (!keepAudio) emit("audio", "path" to "", "size" to 0, "mime" to "audio/mp4")
+      if (!keepAudio) emit("audio", "path" to "", "size" to 0, "mime" to "audio/mp4", "pcmPath" to "")
       return
     }
     running = false
     if (!keepAudio) {
       val file = audioFile
+      val pcm = pcmFile
       worker?.let { thread ->
         Thread({
           try { thread.join(4000) } catch (_: InterruptedException) { /* 忽略 */ }
           try { file?.delete() } catch (_: Exception) { /* 已删 */ }
+          try { pcm?.delete() } catch (_: Exception) { /* 已删 */ }
         }, "ziliaoku-asr-discard").start()
       }
     }

@@ -24,6 +24,11 @@ export type Recording = {
   lines?: TranscriptEntry[]
   /** 这条录音里说话人显示名（spk-1 → 老师），旧记录没有 */
   speakerNames?: Record<string, string>
+  /**
+   * 采集时顺手落盘的裸 PCM 路径（16k/16bit/mono）。
+   * 只有安卓本机录音才有；分说话人时拿它跑聚类，跑完由原生侧删掉。
+   */
+  pcmPath?: string
 }
 
 /** 录音中定期落盘的草稿：正常结束会删掉，只有崩溃/断电时它才会留下来。 */

@@ -5,6 +5,54 @@
 
 ---
 
+## 2026-12-05 · 0.8.18 安卓本机真的能分说话人（pyannote + CAM++）
+
+**问题**：0.8.16 把假标签删了，但用户要的是"真的能分"，不是"诚实地不分"。场景是多人会议/课堂，不知道谁说话，文稿价值掉一半。
+
+**先查能力，再谈方案**
+
+`sherpa-onnx.aar` 的 `classes.jar` 里没有 `OfflineSpeakerDiarization` 类，直觉是"这版不支持"。但扒 `jni/arm64-v8a/libsherpa-onnx-jni.so` 的导出表：
+
+```
+T Java_com_k2fsa_sherpa_onnx_OfflineSpeakerDiarization_newFromAsset
+T Java_com_k2fsa_sherpa_onnx_OfflineSpeakerDiarization_process
+T Java_com_k2fsa_sherpa_onnx_OfflineSpeakerDiarization_processWithCallback
+T Java_com_k2fsa_sherpa_onnx_SpeakerEmbeddingExtractor_compute
+T Java_com_k2fsa_sherpa_onnx_SpeakerEmbeddingManager_verify
+```
+
+**JNI 符号全在**。缺的只是 Kotlin 封装类和模型。这推翻了 0.8.16"包不具备能力"的判断——是"没接"，不是"不能"。
+
+**候选对比**
+
+| 方案 | 结论 |
+| --- | --- |
+| 换官方最新 aar | JNI so 与 onnxruntime 1.17.1 硬绑（`GetApi` 版本校验），换包要重配 onnxruntime，回归面大 |
+| 自写 C++ JNI | 得重编 NDK 工程，为一个已存在的符号写包装，纯浪费 |
+| **补 Kotlin 封装 + 用现有 so** | 官方 `kotlin-api/OfflineSpeakerDiarization.kt` 原样搬，字段名对齐 `GetFieldID`，零 native 改动 → **选它** |
+
+**实施**
+
+1. `com/k2fsa/sherpa/onnx/SherpaDiarization.kt`（新增）：6 个 data class + 1 个 class，字段名逐字对齐 `jni/offline-speaker-diarization.cc` 的 `GetFieldID`；构造签名按 so 的 `(FFIF)V` 写 4 字段（start/end/speaker/confidence）。
+2. `SpeakerDiarizer.kt`（新增）：读 PCM → FloatArray → `processWithCallback`（每 10% 报进度）→ 毫秒级区间；`MAX_SECONDS = 15*60` 防 OOM；独立线程 + `Handler` 回主线程 emit。
+3. `LocalAsr.kt`：`runCapture` 多写一份 raw PCM（`rec-<stamp>.pcm`），`audio` 事件带 `pcmPath`；取消录音时一并删。
+4. `nativeDiarization.ts`（新增）：桥封装 + `assignSpeakers()`（按 `offsetMs` 落片段）+ `speakerIdOf()`（聚类编号 0 起 → `spk-1..6`）。
+5. `Recorder.tsx`：详情页「分说话人」按钮，进度写在按钮上；结果 `put` 回库并刷新文稿。
+6. 出包脚本 `build-apk-098.ps1`：新增 6c（拷 diar 模型进 assets）与 9c（校验 STORED）。
+
+**验证**
+
+- `npx tsc --noEmit` exit 0
+- `gradlew :app:compileArm64ReleaseKotlin` BUILD SUCCESSFUL，产物确认含 `SpeakerDiarizer.class` 与 `OfflineSpeakerDiarization*.class`
+- APK：见下条出包记录
+
+**边界**
+
+- 15 分钟上限（16k float 每秒 64KB，45 分钟 170MB 会被系统杀）
+- 最多 6 个说话人（界面只备了 6 个）
+- 只有 0.8.18 后录的才有 PCM
+
+---
 ## 2026-12-05 · 0.8.16 五项真机反馈：说人话、别装、别白屏、别当电脑用
 
 **问题**：用户拿 0.8.15 真机逐项点，提五件事——说话人一~六乱跳、录音页暴露服务器地址/模型名/密钥、真题社区没验过、DOCX 打开纯白、手机端就是电脑版缩小。

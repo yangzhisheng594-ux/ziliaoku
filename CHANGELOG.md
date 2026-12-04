@@ -1,5 +1,43 @@
 # 更新日志
 
+## 0.8.18 — 安卓本机真的能分说话人了（pyannote + CAM++，纯离线）
+
+### 之前为什么分不了
+
+0.8.16 把「按静音间隔轮换说话人一~六」的假标签删掉了——那是编的。但**引擎本身是支持的**：扒开 `sherpa-onnx.aar` 里的 `libsherpa-onnx-jni.so`，`Java_com_k2fsa_sherpa_onnx_OfflineSpeakerDiarization_newFromAsset / process / processWithCallback` 这些符号全都在。缺的只是**模型**和**调用代码**，不是能力。
+
+### 这一版补上的三件事
+
+| 补的东西 | 说明 |
+| --- | --- |
+| `diar/segmentation.onnx` 5.7MB | pyannote segmentation 3.0，找「什么时候换人」 |
+| `diar/embedding.onnx` 27.0MB | 3D-Speaker CAM++ 中文声纹，算「这个声音是谁」 |
+| `SherpaDiarization.kt` | aar 的 `classes.jar` 里没带 Kotlin 封装类，按官方 `kotlin-api/OfflineSpeakerDiarization.kt` 补齐。字段名必须与 JNI 的 `GetFieldID` 完全一致，改一个字母就崩 |
+
+用法是**录音结束后点一下**，不是实时：说话人分离要拿整段波形做全局聚类，才能保证同一个人从头到尾一个编号；流式做不到这件事。
+
+### 实现链
+
+1. `LocalAsr.kt` 采集时顺手多写一份裸 PCM（16k / 16bit / mono，30 分钟约 57MB），跟着 `audio` 事件把路径交给前端
+2. `SpeakerDiarizer.kt` 新模块：读 PCM → float → `OfflineSpeakerDiarization.processWithCallback()` → 返回毫秒级 `{start,end,speaker}` + 每 10% 一次进度
+3. `nativeDiarization.ts` 新桥：`assignSpeakers()` 把每条稿子按自己的 `offsetMs` 落进对应片段，编号对齐现有 `spk-1..spk-6`，改名/配色/导出全部复用
+4. `Recorder.tsx` 详情页新增「分说话人」按钮，进度直接写在按钮上（`分轨中 62%`），结果写库并刷新文稿
+
+### 边界（如实说）
+
+- 一次最多处理 **15 分钟**（`MAX_SECONDS`）。16k float 每秒 64KB，45 分钟整段要塞 170MB，中端机会被系统杀掉。超出只处理前 15 分钟并在界面注明。
+- 说话人上限 6 个（界面本来就只准备了 6 个），超出的并到第 6 个。
+- 只有 0.8.18 之后录的才有 PCM；旧录音点按钮会提示「没留原始波形」。
+- 15 分钟音频在 8 核机上预计 20–40 秒，跑在独立线程，不卡界面。
+
+### 包体
+
+276.55MB → **约 310MB**（+33.6MB 模型）。三个模型都走 `noCompress("onnx","txt")`，APK 里必须是 STORED，否则 sherpa 拿不到缓冲区。
+
+### 门禁
+`tsc --noEmit` exit 0；Kotlin `compileArm64ReleaseKotlin` BUILD SUCCESSFUL；出包脚本第 9c 步校验两个 diar 模型 STORED。
+
+---
 ## 0.8.17 — 圆角重塑成 iOS 梯度，启动闪屏改纯白
 
 ### 圆角：240 处里 227 处重设

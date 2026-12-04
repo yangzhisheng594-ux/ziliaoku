@@ -1,0 +1,102 @@
+/**
+ * 说话人分离桥的 JS 端（对应 SpeakerDiarizer.kt）。
+ *
+ * 和 NativeAsr 是两套东西：
+ *   - NativeAsr 负责「把话变成字」，录音时逐句吐出来；
+ *   - NativeDiarization 负责「这句是谁说的」，录音结束后拿整段 PCM 跑一次。
+ *
+ * 之所以分开：说话人分离要全局聚类，必须看到整段音频才能保证同一个人
+ * 从头到尾是同一个编号。流式场景下谁也做不到这件事。
+ */
+export type DiarizationSegment = {
+  /** 起点，毫秒 */
+  start: number
+  /** 终点，毫秒 */
+  end: number
+  /** 说话人编号，从 0 开始 */
+  speaker: number
+}
+
+export type DiarizationEvent =
+  | { type: 'state'; stage: 'loading' | 'processing' | 'idle' }
+  | { type: 'progress'; percent: number }
+  | {
+      type: 'result'
+      segments: DiarizationSegment[]
+      speakers: number
+      /** 音频超过 15 分钟，只处理了前面一段 */
+      truncated: boolean
+      elapsedMs: number
+      coveredSeconds: number
+      reportedSeconds: number
+    }
+  | { type: 'error'; message: string }
+
+type DiarizationBridge = {
+  isAvailable: () => boolean
+  isRunning: () => boolean
+  run: (pcmPath: string, seconds: number) => void
+  cancel: () => void
+}
+
+declare global {
+  interface Window {
+    NativeDiarization?: DiarizationBridge
+    __nativeDiarEvent?: (event: DiarizationEvent) => void
+  }
+}
+
+/** 包里有分轨模型才挂了这个桥。 */
+export function diarizationAvailable(): boolean {
+  try { return Boolean(window.NativeDiarization?.isAvailable()) } catch { return false }
+}
+
+export function diarizationRunning(): boolean {
+  try { return Boolean(window.NativeDiarization?.isRunning()) } catch { return false }
+}
+
+export function subscribeDiarization(handler: (event: DiarizationEvent) => void): () => void {
+  window.__nativeDiarEvent = handler
+  return () => { if (window.__nativeDiarEvent === handler) delete window.__nativeDiarEvent }
+}
+
+export function runDiarization(pcmPath: string, seconds: number): boolean {
+  const bridge = window.NativeDiarization
+  if (!bridge || !pcmPath) return false
+  try { bridge.run(pcmPath, Math.round(seconds)); return true } catch { return false }
+}
+
+export function cancelDiarization() {
+  try { window.NativeDiarization?.cancel() } catch { /* 桥已卸载 */ }
+}
+
+/**
+ * 把分离结果贴回已有文稿：每条稿子取自己的时间点，落进哪个片段就标哪个说话人。
+ * 落在所有片段之外（静音、语气词）的保持原样，不硬塞。
+ *
+ * 编号对齐现有体系（spk-1 ~ spk-6），这样说话人改名、颜色、导出全都直接复用。
+ */
+export function assignSpeakers<T extends { offsetMs: number }>(
+  lines: T[],
+  segments: DiarizationSegment[],
+): (T & { speaker: string })[] {
+  if (!segments.length) return lines.map(line => ({ ...line, speaker: 'unknown' }))
+  return lines.map(line => {
+    const at = line.offsetMs
+    const hit = segments.find(segment => at >= segment.start && at < segment.end)
+    return { ...line, speaker: hit ? speakerIdOf(hit.speaker) : 'unknown' }
+  })
+}
+
+/** 聚类编号 0 起 → spk-1 起；超过 6 人并到最后一个（界面只准备了 6 个）。 */
+export function speakerIdOf(index: number): string {
+  const safe = Number.isFinite(index) ? Math.max(0, Math.round(index)) : 0
+  return `spk-${Math.min(safe, 5) + 1}`
+}
+
+/** 界面显示用：spk-1 → 说话人一 */
+export function speakerText(speaker: string | undefined): string {
+  if (!speaker || speaker === 'unknown') return ''
+  const match = /^spk-([1-6])$/.exec(speaker)
+  return match ? `说话人${'一二三四五六'[Number(match[1]) - 1]}` : ''
+}

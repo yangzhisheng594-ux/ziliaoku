@@ -16,7 +16,7 @@ export type NativeAsrEvent =
   | { type: 'permission-needed'; granted?: boolean }
   | { type: 'permission'; granted: boolean }
   | { type: 'engine'; state: 'loading' | 'ready' | 'failed' }
-  | { type: 'audio'; path: string; size: number; mime: string }
+  | { type: 'audio'; path: string; size: number; mime: string; pcmPath?: string }
 
 type NativeAsrBridge = {
   isAvailable: () => boolean

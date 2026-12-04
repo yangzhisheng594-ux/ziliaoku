@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, Flag, Mic, Pause, Play, RefreshCw, Square, Trash2, X } from 'lucide-react'
+import { Check, Flag, Mic, Pause, Play, RefreshCw, Square, Trash2, Users, X } from 'lucide-react'
 import {
   acceptAudio, DEFAULT_SPEAKER_NAMES, flushAsr, getEngineStatus, isSpeakerId, newSessionId, newTranscriptLine,
   resampleTo16k, resetAsr, SPEAKER_IDS, toPcm16,
@@ -15,6 +15,10 @@ import {
   formatDuration, getAll, newId, put, remove,
   type Mark, type Recording, type RecordingDraft, type TranscriptEntry,
 } from './lib/localStore'
+import {
+  assignSpeakers, diarizationAvailable, runDiarization, subscribeDiarization,
+  type DiarizationEvent,
+} from './lib/nativeDiarization'
 import { parseTranscriptLines } from './lib/aiNotes'
 import { AiOutline } from './AiOutline'
 
@@ -149,7 +153,15 @@ export function Recorder({ onOpenSettings }: { onOpenSettings?: () => void } = {
   // 落库失败时把这条录音留在内存里，重试保存用（A03）
   const pendingSaveRef = useRef<Recording | null>(null)
   const [saveFailed, setSaveFailed] = useState(false)
-  const saveRecordingRef = useRef<(blob?: Blob) => void>(() => undefined)
+  /** 正在分轨的录音 id；空串表示没有任务 */
+  const [diarBusy, setDiarBusy] = useState('')
+  const [diarPercent, setDiarPercent] = useState(0)
+  /** 分轨的一句结果提示，放在详情页按钮下面 */
+  const [diarNote, setDiarNote] = useState('')
+  const diarTargetRef = useRef('')
+  const recordingsRef = useRef<Recording[]>([])
+  recordingsRef.current = recordings
+  const saveRecordingRef = useRef<(blob?: Blob, pcmPath?: string) => void>(() => undefined)
 
   const recorderRef = useRef<MediaRecorder | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
@@ -362,8 +374,8 @@ export function Recorder({ onOpenSettings }: { onOpenSettings?: () => void } = {
       awaitNativeAudio.current = false
       window.clearTimeout(nativeAudioTimer.current)
       void readNativeAudio(event.path, event.size, event.mime)
-        .then(blob => saveRecordingRef.current(blob))
-        .catch(() => saveRecordingRef.current(undefined))
+        .then(blob => saveRecordingRef.current(blob, event.pcmPath))
+        .catch(() => saveRecordingRef.current(undefined, event.pcmPath))
       return
     }
     if (event.type === 'final') {
@@ -400,6 +412,46 @@ export function Recorder({ onOpenSettings }: { onOpenSettings?: () => void } = {
     }
     setError(event.message)
   }, [appendTranscript, setPartialText])
+
+  /** 分轨结果回来：按时间把每条稿子贴到片段的说话人上，存库并刷新。 */
+  const handleDiarEvent = useCallback((event: DiarizationEvent) => {
+    if (event.type === 'state') {
+      if (event.stage !== 'idle') setDiarPercent(0)
+      return
+    }
+    if (event.type === 'progress') { setDiarPercent(event.percent); return }
+    if (event.type === 'error') {
+      setDiarBusy('')
+      setDiarNote(event.message)
+      return
+    }
+    const targetId = diarTargetRef.current
+    const current = recordingsRef.current.find(item => item.id === targetId)
+    if (!current) { setDiarBusy(''); return }
+    const applied = assignSpeakers(current.lines ?? [], event.segments)
+    const next: Recording = {
+      ...current,
+      lines: applied,
+      transcript: renderTranscript(applied, speakerNamesRef.current),
+    }
+    void put('recordings', next)
+      .then(() => load())
+      .then(() => setDraftTranscript(next.transcript))
+      .catch(() => setDiarNote('分轨结果没存进去，再点一次'))
+      .finally(() => {
+        setDiarBusy('')
+        setDiarPercent(100)
+        setDiarNote(event.truncated
+          ? `分出 ${event.speakers} 位，只处理了前 ${Math.max(1, Math.round(event.coveredSeconds / 60))} 分钟`
+          : `分出 ${event.speakers} 位说话人，用时 ${(event.elapsedMs / 1000).toFixed(1)} 秒`)
+      })
+  }, [load])
+
+  // 分轨是异步的（几十秒），结果通过事件回来，不阻塞界面
+  useEffect(() => {
+    if (!diarizationAvailable()) return
+    return subscribeDiarization(handleDiarEvent)
+  }, [handleDiarEvent])
 
   // 安卓：接本机语音识别的推送事件；浏览器预览/桌面版没有这个桥
   useEffect(() => {
@@ -494,7 +546,7 @@ export function Recorder({ onOpenSettings }: { onOpenSettings?: () => void } = {
     }
   }, [load, resetAfterSave])
 
-  const saveRecording = useCallback((blob: Blob | undefined) => {
+  const saveRecording = useCallback((blob: Blob | undefined, pcmPath?: string) => {
     const now = Date.now()
     const lines = linesRef.current
     const names = speakerNamesRef.current
@@ -506,6 +558,7 @@ export function Recorder({ onOpenSettings }: { onOpenSettings?: () => void } = {
       blob: blob && blob.size ? blob : undefined, marks: marksRef.current, transcript,
       lines: lines.map(line => ({ speaker: line.speaker, text: line.text, offsetMs: line.offsetMs, endMs: line.endMs })),
       speakerNames: Object.fromEntries(Object.entries(names).filter(([key]) => (SPEAKER_IDS as string[]).includes(key))),
+      pcmPath: pcmPath || undefined,
     }
     void commitRecording(record)
   }, [commitRecording])
@@ -819,6 +872,24 @@ export function Recorder({ onOpenSettings }: { onOpenSettings?: () => void } = {
 
   const speakerLabel = (speaker: SpeakerId | 'unknown') => (speaker === 'unknown' ? '' : speakerNames[speaker] ?? speaker)
 
+  /** 对一条已保存的录音跑说话人分离：拿采集时落盘的 PCM，原生侧聚类，结果贴回文稿。 */
+  const startDiarization = (record: Recording) => {
+    if (diarBusy) return
+    if (!record.pcmPath) {
+      setDiarNote('这条录音没留原始波形，分不了（0.8.18 之后录的才有）')
+      diarTargetRef.current = record.id
+      return
+    }
+    diarTargetRef.current = record.id
+    setDiarBusy(record.id)
+    setDiarPercent(0)
+    setDiarNote('')
+    if (!runDiarization(record.pcmPath, record.durationMs / 1000)) {
+      setDiarBusy('')
+      setDiarNote('分轨引擎没起来')
+    }
+  }
+
   /* ───── 录音中：整屏就是转写（挂到 body 上，不受资料库布局约束，盖住侧栏和顶栏） ───── */
   // 安卓右上角的引擎徽标：没引擎写「只能录音」，模型还在读就如实写加载中
   const androidEngineText = nativeState === 'missing' || nativeState === 'unavailable'
@@ -907,7 +978,15 @@ export function Recorder({ onOpenSettings }: { onOpenSettings?: () => void } = {
             <label className="field-label">标题<input value={draftTitle} onChange={e => setDraftTitle(e.target.value)} /></label>
             {record.lines?.length ? <>
               <div className="field-label">文稿（点时间戳跳到音频对应位置）
-                {isAndroid && <small className="recorder-note">{ANDROID_SPEAKER_NOTE}</small>}
+                {isAndroid && <small className="recorder-note">{diarizationAvailable() ? '先按停顿分段；点「分说话人」再按声纹分轨' : ANDROID_SPEAKER_NOTE}</small>}
+                {isAndroid && diarizationAvailable() && <button
+                  className="button button-secondary recorder-diar"
+                  disabled={Boolean(diarBusy)}
+                  onClick={() => startDiarization(record)}
+                >
+                  <Users size={15} />{diarBusy === record.id ? `分轨中 ${diarPercent}%` : '分说话人'}
+                </button>}
+                {diarNote && diarTargetRef.current === record.id && <small className="recorder-note">{diarNote}</small>}
                 <ol className="recorder-lines">{record.lines.map((line, index) => <li key={index}>
                   <button className="recorder-stamp" onClick={() => jump(line.offsetMs)} disabled={!record.blob}>{formatDuration(line.offsetMs)}</button>
                   <span>{line.speaker !== 'unknown' ? `${record.speakerNames?.[line.speaker] ?? speakerNames[line.speaker] ?? line.speaker}：` : ''}{line.text}</span>
