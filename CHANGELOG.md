@@ -1,5 +1,46 @@
 # 更新日志
 
+## 0.8.16 — 五项真机反馈收口：不装作会分说话人、配置收进设置、Word 能看了、手机能用了
+
+### 说话人：从"瞎猜"改成"不猜"
+- 删掉按静音间隔轮换 `说话人一~六` 的假逻辑（`SILENCE_GAP_MS` / `autoSpeakerRef` / `lastFinalAt` / `SPEAKER_IDS`）
+- 安卓端固定写 `speaker: 'unknown'`，文稿只按停顿分段，不再编号
+- 详情页常驻说明「本机模型不分说话人，只按停顿分段」；实况头改「本机离线识别 · 不分说话人」
+- 删掉 `（推测）` 后缀
+- 桌面端 CAM++ 声纹路径不动
+
+**能力边界**：本机 Paraformer 流式模型只做 ASR，不带说话人分离。真要声纹得另挂 CAM++ / 3D-Speaker 聚类模型，这一版没做，也没有伪装成支持。
+
+### 课堂提纲：配置从录音页搬进「我」
+- `AiOutline.tsx` 重写：未配置时只留一句说明 +「去设置里接模型」，无任何输入框
+- `ProfilePage.tsx` 新增 `AiSettings`（服务器地址 / 模型名 / 密钥可切明文 / 保存），入口「我 → 课堂提纲模型」
+- `config` 每次渲染现读 `loadAiConfig()`，设置改完切回立即可用
+- 测试断言：录音页渲染结果不得含「服务器地址」「模型名」「127.0.0.1」
+
+### Word 文档：白屏改成正常渲染
+- `FormatReader.tsx` 的 docx 分支由 `docx-preview` 换为 `mammoth/mammoth.browser` 的 `convertToHtml`
+- 新增 `.docx-html` 排版（h1–h4 / p / ul / ol / table / td / img，52rem，15px / 1.75）
+- 空内容给明确提示，不再白屏装死
+- 离线实测三份真实 docx：3817 / 4659 / 37223 字全部通过
+
+### 真题社区：补「打开」，不再只有下载
+- `materialFileName()`：无 `fileName` 时按标题 + kind 补后缀
+- 新增 `onOpenMaterial`，`App.tsx` 实现 `openForeignFile()`：构造 `DocumentRecord` → 落库 → 选中 → 重载书架 → 提示「已加入书架」
+- 主列表与收藏区均加「打开」按钮，仅存在 blob 时显示
+
+### 移动端：新增 `Mobile.css`（最后加载，桌面端零影响）
+- 阅读器 `position: fixed; inset: 0` 全屏，顶栏精简为返回 / 标题 / 完成，左侧竖排栏隐藏
+- PDF 缩略图默认收起（`showThumbs` 按 `innerWidth > 760` 初始化），点按钮从底部升起横滑
+- 顶部工具条压到 40px 一行；缩放按钮隐藏
+- 底部工具条改悬浮药丸、单行横滑，工具键 42×42、色块 24×24；页码与粗细滑块收起
+- 手机端隐藏左右翻页箭头（避免压字）
+- 真题卡片按钮抬到 38–44px；设置输入框 44px / 16px
+
+### 门禁
+`tsc -b` 0 错误 · `vitest run` 54 测试全过 · `oxlint src` 0 error
+
+---
+
 ## 0.8.15 — 补上缺失的 onnxruntime，手机识别引擎第一次真正启动
 
 ### 改了什么（安卓）

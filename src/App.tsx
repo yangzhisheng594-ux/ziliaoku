@@ -14,7 +14,7 @@ import {
 import type { DocumentRecord, NoteRecord, ShelfRecord } from './lib/storage'
 import { nativeBuildInfo, clearWebCache } from './lib/buildInfo'
 import { createCourseDocumentCover, createDocumentCover } from './lib/covers'
-import { isImageFile, isTextFile, resolveMime, PICKER_EXTENSIONS } from './lib/filetypes'
+import { isImageFile, isTextFile, resolveMime, PICKER_EXTENSIONS, extensionOf } from './lib/filetypes'
 import { yuketang, describeYuketangError, YuketangError, type RainState } from './services/yuketang'
 import { nextRainState, type RainEvent } from './lib/yuketangState'
 import { RainProgress } from './RainProgress'
@@ -367,6 +367,30 @@ function App() {
     await reload()
   }
 
+  /** 真题社区里带附件的投稿：直接进阅读器，顺手收进书架，读完还能回来接着看。 */
+  const openForeignFile = async (name: string, blob: Blob) => {
+    // 同一份资料反复点「打开」不该攒出一堆重复条目：同名同大小直接复用
+    const existing = (await getDocuments()).find(
+      doc => doc.name === name && doc.size === blob.size && !doc.deletedAt,
+    )
+    if (existing) {
+      const reopened = { ...existing, lastReadAt: Date.now() }
+      await putDocument(reopened)
+      setSelectedDocument(reopened)
+      await reload()
+      return
+    }
+    const record: DocumentRecord = {
+      id: crypto.randomUUID(), name, extension: extensionOf(name), size: blob.size, hash: '',
+      importedAt: Date.now(), lastReadAt: Date.now(), progress: 0, shelfIds: [], course: '',
+      deletedAt: null, starredAt: null, pinnedAt: null, blob, cover: null,
+    }
+    await putDocument(record)
+    setSelectedDocument(record)
+    await reload()
+    setToast('已加入书架')
+  }
+
   const createShelf = async () => {
     const name = draftName.trim()
     if (!name) return
@@ -508,8 +532,8 @@ function App() {
           {page === 'import' && <ImportPage busy={busy} onBack={() => setPage('home')} onLocalImport={() => pickFiles()} onRainImport={() => setPage('courses')} />}
           {page === 'courses' && <CoursesPage courses={courseNames} documents={liveDocuments} onBack={() => setPage('import')} onCreate={() => { setDraftName(''); setModal('course') }} onSelect={setSelectedCourse} selectedCourse={selectedCourse} onImport={() => pickFiles()} onOpen={document => void openDocument(document)} onRainImport={async (file, course) => { if (!await importFiles([file], course)) throw new Error("保存失败") }} />}
           {page === 'notes' && <NotesPage notes={filteredNotes} documents={liveDocuments} onCreate={() => { setSelectedNote(null); setDraftNoteTitle(''); setDraftNoteContent(''); setModal('note') }} onEdit={note => { setSelectedNote(note); setDraftNoteTitle(note.title); setDraftNoteContent(note.content); setModal('note') }} onDelete={note => { if (window.confirm(`删除笔记「${note.title}」？删除后不能恢复。`)) void deleteNote(note.id).then(reload) }} onExport={exportNote} />}
-          {page === 'record' && <ErrorBoundary label="课堂录音"><Recorder /></ErrorBoundary>}
-          {page === 'exam' && <ExamCommunity onQuiz={() => setPage('quiz')} />}
+          {page === 'record' && <ErrorBoundary label="课堂录音"><Recorder onOpenSettings={() => setPage('settings')} /></ErrorBoundary>}
+          {page === 'exam' && <ExamCommunity onQuiz={() => setPage('quiz')} onOpenMaterial={(name, blob) => void openForeignFile(name, blob)} />}
           {page === 'quiz' && <QuizPage />}
           {page === 'discover' && <Community />}
           {page === 'trash' && <TrashPage documents={documents.filter(document => document.deletedAt)} onRestore={document => void restoreDocument(document)} onPurge={document => void purgeDocument(document)} onBack={() => setPage('settings')} />}

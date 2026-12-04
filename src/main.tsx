@@ -7,6 +7,8 @@ import 'misans/lib/Normal/MiSans-Medium.min.css'
 import './theme.css'
 import './index.css'
 import App from './App.tsx'
+// 手机端专用层：必须最后加载，前面十几个历史样式文件一律不动
+import './Mobile.css'
 import { clearWebCache, nativeBuildInfo } from './lib/buildInfo'
 
 // 安卓原生把系统栏高度（dp）通过这个钩子传进来；浏览器里没有桥时用 theme.css 的兜底值。

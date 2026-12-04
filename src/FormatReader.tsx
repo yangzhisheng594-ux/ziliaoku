@@ -27,8 +27,17 @@ export function FormatReader({ file, extension, url, documentId }: { file: Blob;
       const bytes = await file.arrayBuffer()
       if (!active) return
       if (extension === 'docx') {
-        const { renderAsync } = await import('docx-preview')
-        if (active) await renderAsync(bytes, root, undefined, { inWrapper: false, ignoreWidth: true, ignoreHeight: true, breakPages: false })
+        // 0.8.15 真机：128KB 的 Word 用 docx-preview 渲染出来是一整片白屏（它按纸张版式绝对定位，
+        // Android WebView 里量不到尺寸就全塌成 0 高）。改用 mammoth 抽内容：
+        // 标题/段落/表格/图片都保留，版式不还原——手机屏幕本来就放不下 A4，能读到字最重要。
+        const { convertToHtml } = await import('mammoth/mammoth.browser')
+        const result = await convertToHtml({ arrayBuffer: bytes })
+        if (!active) return
+        const holder = document.createElement('div')
+        holder.className = 'docx-html'
+        holder.innerHTML = DOMPurify.sanitize(result.value || '')
+        root.append(holder)
+        if (!holder.textContent?.trim() && !holder.querySelector('img')) setError('这份 Word 里没有能显示出来的文字（可能是纯文本框或图表排版）')
       } else if (extension === 'pptx') {
         // 注意：给 pptx-preview 传 height 会把容器锁成单页高 + 内部滚动，
         // 表现就是"只能看到第一页"。不传 height、用 list 模式才会把所有页纵向铺开。

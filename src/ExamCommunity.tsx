@@ -1,6 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowDownUp, Bell, Check, Download, Heart, Plus, Search, Send, ShieldCheck, Star, Upload, X } from 'lucide-react'
+import { ArrowDownUp, Bell, BookOpen, Check, Download, Heart, Plus, Search, Send, ShieldCheck, Star, Upload, X } from 'lucide-react'
 import { ensureSeed, filterSensitive, getAll, getMeta, newId, put, setMeta, type Feedback, type Material } from './lib/localStore'
+
+/** 投稿只存了文件没有名字时，按标题 + 类型补一个能交给阅读器的文件名。 */
+function materialFileName(item: Material): string {
+  if (item.fileName) return item.fileName
+  const base = item.title.replace(/[\\/:*?"<>|]/g, '_').slice(0, 40) || '资料'
+  return `${base}.${item.kind === 'image' ? 'png' : 'pdf'}`
+}
 
 // 社区服务还没接入：没有服务器、没有审核、没有稿费。文案必须说实话，不能写成已经在运营的样子。
 const ANNOUNCEMENTS = [
@@ -10,7 +17,7 @@ const ANNOUNCEMENTS = [
 ]
 
 /** 真题社区（本机演示版）：资料与投稿全部只在本机，没有服务器、审核与稿费；文件跳转网盘。 */
-export function ExamCommunity({ onQuiz }: { onQuiz?: () => void } = {}) {
+export function ExamCommunity({ onQuiz, onOpenMaterial }: { onQuiz?: () => void; onOpenMaterial?: (name: string, blob: Blob) => void } = {}) {
   const [materials, setMaterials] = useState<Material[]>([])
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState<'latest' | 'hot'>('hot')
@@ -65,7 +72,14 @@ export function ExamCommunity({ onQuiz }: { onQuiz?: () => void } = {}) {
 
   const download = (item: Material) => {
     if (item.netdiskUrl) { window.open(item.netdiskUrl, '_blank', 'noopener,noreferrer'); return }
+    if (item.blob?.size && onOpenMaterial) { openMaterial(item); return }
     setMessage('这份资料还没附文件')
+  }
+
+  /** 有附件就在阅读器里打开；投稿只填了网盘链接的，走下载。 */
+  const openMaterial = (item: Material) => {
+    if (!item.blob?.size || !onOpenMaterial) { setMessage('这份资料还没有附件'); return }
+    onOpenMaterial(materialFileName(item), item.blob)
   }
 
   const submit = async () => {
@@ -139,14 +153,14 @@ export function ExamCommunity({ onQuiz }: { onQuiz?: () => void } = {}) {
       <div className="exam-list">{visible.map(item => <article className="exam-card" key={item.id}>
         <div className="exam-card-icon">{item.kind === 'pdf' ? 'PDF' : '图'}</div>
         <div className="exam-card-main"><b>{item.title}</b><small>{item.course} · {item.subject}{item.tags.length ? ` · ${item.tags.join(' / ')}` : ''}</small><span>{new Date(item.createdAt).toLocaleDateString('zh-CN')} · {item.source === 'seed' ? '站内存量' : '用户投稿'}</span></div>
-        <div className="exam-card-actions"><button title={liked.includes(item.id) ? '取消点赞' : '点赞'} aria-label={liked.includes(item.id) ? '取消点赞' : '点赞'} aria-pressed={liked.includes(item.id)} className={liked.includes(item.id) ? 'liked' : ''} onClick={() => void toggleLike(item.id)}><Heart size={16} />{item.likes}</button><button title="收藏" aria-label="收藏" className={favorites.includes(item.id) ? 'favorited' : ''} onClick={() => void toggleFavorite(item.id)}><Star size={16} /></button>{item.netdiskUrl ? <button className="button button-secondary" onClick={() => download(item)}><Download size={15} />免费下载</button> : <button className="button button-secondary" title="这份资料还没附文件，收藏后更新时能看到" onClick={() => download(item)}><Download size={15} />暂无文件</button>}</div>
+        <div className="exam-card-actions"><button title={liked.includes(item.id) ? '取消点赞' : '点赞'} aria-label={liked.includes(item.id) ? '取消点赞' : '点赞'} aria-pressed={liked.includes(item.id)} className={liked.includes(item.id) ? 'liked' : ''} onClick={() => void toggleLike(item.id)}><Heart size={16} />{item.likes}</button><button title="收藏" aria-label="收藏" className={favorites.includes(item.id) ? 'favorited' : ''} onClick={() => void toggleFavorite(item.id)}><Star size={16} /></button>{item.blob?.size ? <button className="button button-secondary" onClick={() => openMaterial(item)}><BookOpen size={15} />打开</button> : null}{item.netdiskUrl ? <button className="button button-secondary" onClick={() => download(item)}><Download size={15} />免费下载</button> : <button className="button button-secondary" title="这份资料还没附文件，收藏后更新时能看到" onClick={() => download(item)}><Download size={15} />暂无文件</button>}</div>
       </article>)}{!visible.length && <div className="community-empty"><b>没找到相关资料</b></div>}</div>
       {mine.length > 0 && <div className="exam-mine"><div className="recorder-subhead"><b>我的投稿</b><small>{mine.length} 份</small></div>{mine.map(item => <div className="exam-mine-row" key={item.id}><span>{item.title}</span><em className={item.status === 'approved' ? 'approved' : ''}>{item.status === 'approved' ? '本机可见' : '仅存本机'}</em><button className="button button-secondary" onClick={() => openSubmission(item)} disabled={!item.blob?.size && !item.netdiskUrl}>{item.blob?.size ? '打开附件' : item.netdiskUrl ? '打开链接' : '无附件'}</button></div>)}</div>}
     </>}
 
     {section === 'announce' && <div className="exam-announce">{ANNOUNCEMENTS.map(item => <article key={item.id}><span className="announce-icon"><Bell size={16} /></span><div><b>{item.title}</b><p>{item.body}</p><time>{item.at}</time></div></article>)}</div>}
 
-    {section === 'favorite' && <div className="exam-list">{materials.filter(item => favorites.includes(item.id)).map(item => <article className="exam-card" key={item.id}><div className="exam-card-icon">{item.kind === 'pdf' ? 'PDF' : '图'}</div><div className="exam-card-main"><b>{item.title}</b><small>{item.course} · {item.subject}</small></div><div className="exam-card-actions"><button className="button button-secondary" onClick={() => void toggleFavorite(item.id)}><Star size={15} />取消收藏</button>{item.netdiskUrl ? <button className="button button-primary" onClick={() => download(item)}><Download size={15} />下载</button> : <button className="button button-primary" title="这份资料还没附文件" onClick={() => download(item)}><Download size={15} />暂无文件</button>}</div></article>)}{!favorites.length && <div className="community-empty"><b>还没有收藏的资料</b></div>}</div>}
+    {section === 'favorite' && <div className="exam-list">{materials.filter(item => favorites.includes(item.id)).map(item => <article className="exam-card" key={item.id}><div className="exam-card-icon">{item.kind === 'pdf' ? 'PDF' : '图'}</div><div className="exam-card-main"><b>{item.title}</b><small>{item.course} · {item.subject}</small></div><div className="exam-card-actions">{item.blob?.size ? <button className="button button-secondary" onClick={() => openMaterial(item)}><BookOpen size={15} />打开</button> : null}<button className="button button-secondary" onClick={() => void toggleFavorite(item.id)}><Star size={15} />取消收藏</button>{item.netdiskUrl ? <button className="button button-primary" onClick={() => download(item)}><Download size={15} />下载</button> : <button className="button button-primary" title="这份资料还没附文件" onClick={() => download(item)}><Download size={15} />暂无文件</button>}</div></article>)}{!favorites.length && <div className="community-empty"><b>还没有收藏的资料</b></div>}</div>}
 
     {section === 'feedback' && <div className="exam-feedback"><p>把遇到的问题和建议攒在这里，改进时一条条对着看。</p><div className="exam-feedback-types"><button className={feedbackType === 'bug' ? 'active' : ''} onClick={() => setFeedbackType('bug')}>问题反馈</button><button className={feedbackType === 'idea' ? 'active' : ''} onClick={() => setFeedbackType('idea')}>功能建议</button></div><textarea value={feedbackBody} onChange={e => setFeedbackBody(e.target.value)} rows={5} placeholder="描述遇到的问题或想要的功能…" /><button className="button button-primary" onClick={() => void submitFeedback()}><Send size={15} />保存到本机</button></div>}
 

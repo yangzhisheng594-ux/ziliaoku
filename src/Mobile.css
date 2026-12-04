@@ -1,0 +1,144 @@
+/**
+ * 手机端专用样式：只在 ≤760px 生效，桌面端一个字都不改。
+ *
+ * 参照 GoodNotes 的移动端思路，不是把桌面版缩小：
+ *   1. 阅读时全屏，没有外壳顶栏和底部 tabbar 抢空间；
+ *   2. 工具栏收成一条可横滑的悬浮药丸，触控区 ≥ 42px；
+ *   3. 缩略图不再常驻占宽，点按钮才从底部升起；
+ *   4. 画布上下不留死白，左右没有挡字的翻页箭头。
+ * 这一层最后加载，前面的历史样式一律不删——桌面端还要用。
+ */
+
+@media (max-width: 760px) {
+  /* ───────── 阅读器：占满全屏 ───────── */
+  .reader-shell {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    width: 100vw;
+    height: 100dvh;
+  }
+
+  .reader-topbar {
+    height: calc(52px + var(--safe-top, 0px));
+    flex-basis: auto;
+    padding: var(--safe-top, 0px) 4px 0;
+    gap: 2px;
+    background: #fff;
+  }
+  .reader-topbar .icon-button { width: 40px; height: 40px; }
+  .reader-title { padding: 0 2px; }
+  .reader-title b { font-size: 13px; max-width: 44vw; }
+  .reader-title small { display: none; }
+  .reader-note { display: none; }
+  .reader-finish { height: 32px; padding: 0 11px; font-size: 12px; border-radius: 999px; }
+
+  /* 左侧竖排图标在手机上只占宽度 */
+  .reader-shell .reader-rail { display: none !important; }
+  .reader-shell .reader-content { padding: 0 !important; overflow: hidden; }
+
+  /* ───────── PDF ───────── */
+  .pdf-reader { display: block; height: 100%; max-width: none; }
+  .pdf-workspace { height: 100%; }
+
+  /* 缩略图默认不占位；点顶部按钮才从底部升起，横滑浏览 */
+  .pdf-reader .pdf-thumbnails { display: none; }
+  .pdf-reader:not(.thumbs-hidden) .pdf-thumbnails {
+    display: flex;
+    position: absolute;
+    z-index: 30;
+    left: 0;
+    right: 0;
+    bottom: calc(64px + env(safe-area-inset-bottom));
+    width: auto;
+    height: 104px;
+    flex: none;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    background: rgba(255, 255, 255, .98);
+    border-top: 1px solid #e6eaee;
+    box-shadow: 0 -6px 20px rgba(20, 30, 40, .10);
+  }
+  .pdf-reader:not(.thumbs-hidden) .pdf-thumb { flex: 0 0 64px; height: 88px; }
+
+  /* 顶部工具条：一行装得下 */
+  .pdf-reader .pdf-toolbar {
+    height: 40px;
+    flex-basis: 40px;
+    padding: 0 6px;
+    gap: 6px;
+    justify-content: space-between;
+  }
+  .pdf-reader .pdf-page-nav { gap: 2px; }
+  .pdf-reader .pdf-page-nav button { width: 30px; height: 30px; }
+  .pdf-reader .pdf-page-nav input { width: 42px; height: 28px; font-size: 13px; }
+  .pdf-reader .pdf-mode-switch button { height: 28px; padding: 0 7px; font-size: 11px; }
+  .pdf-reader .pdf-zoom { display: none; }
+  .pdf-reader .pdf-thumbs-toggle { width: 32px; height: 32px; }
+
+  /* 画布：上下不留死白，左右不挡字 */
+  .pdf-reader .pdf-stage { padding: 4px 0 calc(74px + env(safe-area-inset-bottom)); }
+  .pdf-reader .pdf-side-button { display: none; }
+
+  /* 底部工具条：悬浮药丸，单行横滑，大触控 */
+  .pdf-reader .pdf-bottom-controls {
+    left: 6px;
+    right: 6px;
+    bottom: calc(6px + env(safe-area-inset-bottom));
+    transform: none;
+    max-width: none;
+    justify-content: flex-start;
+    gap: 4px;
+    padding: 5px 8px;
+    border-radius: 999px;
+    overflow-x: auto;
+    white-space: nowrap;
+    box-shadow: 0 6px 22px rgba(20, 30, 40, .16);
+  }
+  .pdf-reader .pdf-bottom-controls button { flex-shrink: 0; }
+  .pdf-reader .pdf-bottom-controls .pdf-tool-button { width: 42px; height: 42px; flex: 0 0 42px; }
+  .pdf-reader .pdf-bottom-controls .pdf-color-swatch { width: 24px; height: 24px; flex: 0 0 24px; margin: 0 4px; }
+  /* 页码顶部已经有，粗细用默认值，省出来的位置给工具和颜色 */
+  .pdf-reader .pdf-bottom-controls .pdf-pager { display: none; }
+  .pdf-reader .pdf-bottom-controls .pdf-stroke-width { display: none; }
+
+  /* ───────── 真题社区：卡片和按钮按手机重排 ───────── */
+  .exam-head h1 { font-size: 24px; }
+  .exam-head p { font-size: 12px; line-height: 1.6; }
+  .exam-head-actions .button { height: 38px; padding: 0 12px; font-size: 13px; }
+  .exam-tabs button { min-height: 42px; font-size: 14px; }
+  .exam-card { padding: 12px; gap: 10px; }
+  .exam-card-main b { font-size: 15px; line-height: 1.5; }
+  .exam-card-main small, .exam-card-main span { font-size: 12px; line-height: 1.55; }
+  .exam-card-actions { gap: 8px; flex-wrap: wrap; }
+  .exam-card-actions button { min-height: 38px; }
+  .exam-card-actions > button[aria-label] { min-width: 44px; }
+  .exam-toolbar .search-box { height: 42px; }
+  .exam-toolbar .search-box input { font-size: 14px; }
+  .exam-toolbar .button { height: 42px; font-size: 13px; }
+  .exam-form-grid { grid-template-columns: 1fr; }
+  .exam-form .field-label input, .exam-form .field-label select { height: 42px; font-size: 14px; }
+  .exam-file-row .button { height: 40px; }
+
+  /* ───────── 通用：手机上小于 12px 的字看不清 ───────── */
+  .personal-page .me-list-text small,
+  .personal-page .me-duo-text small,
+  .document-info span,
+  .cover-title { font-size: 11px; }
+  .page-heading p, .shelf-card small { font-size: 12px; }
+
+  /* 「我」页设置表单：手机上铺满一行 */
+  .me-settings-form .field-label input { height: 44px; font-size: 16px; }
+  .me-settings-foot .button { height: 44px; padding: 0 20px; font-size: 15px; }
+}
+
+/* 触屏设备统一放宽点击热区（桌面鼠标不受影响） */
+@media (pointer: coarse) {
+  .reader-topbar .icon-button,
+  .pdf-reader .pdf-thumb,
+  .mobile-tabbar button { min-height: 44px; }
+}

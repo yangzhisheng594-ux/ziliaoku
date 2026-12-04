@@ -148,7 +148,8 @@ export function PdfReader({ blob, documentId }: { blob: Blob; documentId: string
   const [annotPage, setAnnotPage] = useState(1)
   const [color, setColor] = useState('#398be8')
   const [strokeWidth, setStrokeWidth] = useState(2)
-  const [showThumbs, setShowThumbs] = useState(true)
+  // 手机上缩略图默认收起（常驻会吃掉 1/5 屏宽），桌面默认展开
+  const [showThumbs, setShowThumbs] = useState(() => typeof window === 'undefined' || window.innerWidth > 760)
   // 「填满内容」默认开启：按非白像素包围盒放大并居中。切回「整页」即传统适应窗口。
   const [contentFit, setContentFit] = useState(() => {
     try { return localStorage.getItem(FILL_KEY) !== 'page' } catch { return true }

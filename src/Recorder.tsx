@@ -94,8 +94,12 @@ const RECORD_MODES: { id: RecordMode; title: string; desc: string; maxHours: num
   { id: 'device', title: '手机内录', desc: '最长 5 小时', maxHours: 5 },
 ]
 const MODE_LABEL: Record<RecordMode, string> = { note: '语音速记', meeting: '多人会议', class: '课堂录音', device: '手机内录' }
-/** 安卓端没有声纹模型，只能按「静音间隔」猜说话人：间隔超过这个值就换下一个人。会议/课堂更激进一些。 */
-const SILENCE_GAP_MS: Record<RecordMode, number> = { note: 2500, meeting: 1200, class: 1500, device: 2500 }
+/**
+ * 本机（安卓）模型是 Paraformer 流式识别，**不带声纹**：它只能告诉你「说了什么」，不能告诉你「是谁说的」。
+ * 以前按静音间隔 1→2→3→6 轮换编号，一个人连着说也会被标成「说话人二、说话人三」，纯属编造，已删掉。
+ * 桌面端走 sidecar（带 CAM++ 声纹）时，说话人仍来自引擎的 speaker 字段。
+ */
+const ANDROID_SPEAKER_NOTE = '本机模型不分说话人，只按停顿分段'
 /** 录音中每隔这么久落一次草稿：应用崩溃/断电后至少能找回到这里为止的文稿和音频。 */
 const DRAFT_INTERVAL_MS = 20000
 
@@ -104,7 +108,7 @@ function loadMode(): RecordMode {
   return RECORD_MODES.some(mode => mode.id === saved) ? (saved as RecordMode) : 'class'
 }
 
-export function Recorder() {
+export function Recorder({ onOpenSettings }: { onOpenSettings?: () => void } = {}) {
   const [recordings, setRecordings] = useState<Recording[]>([])
   const [recording, setRecording] = useState(false)
   const [paused, setPaused] = useState(false)
@@ -128,9 +132,6 @@ export function Recorder() {
   const [platform] = useState<Platform>(detectPlatform)
   const isAndroid = platform === 'android'
   const [mode, setMode] = useState<RecordMode>(loadMode)
-  // 安卓端按「静音间隔」切说话人（1→2→3→1 轮换），这是推测不是识别
-  const autoSpeakerRef = useRef(0)
-  const lastFinalAt = useRef(0)
   const transcriptEndRef = useRef<HTMLDivElement | null>(null)
   const [nativeState, setNativeState] = useState<'unknown' | 'ready' | 'missing' | 'listening' | 'unavailable'>('unknown')
   const [hint, setHint] = useState('')
@@ -335,17 +336,12 @@ export function Recorder() {
     if (now - lastPushAt.current >= 300) { lastPushAt.current = now; flushQueue() }
   }, [flushQueue])
 
-  /** 安卓：系统识别回吐的整句上屏（说话人按停顿推测）。 */
+  /** 安卓：系统/本机识别回吐的整句上屏。没有声纹就不写说话人，宁可不标也不编。 */
   const appendTranscript = useCallback((text: string, offsetMs: number) => {
     const last = linesRef.current[linesRef.current.length - 1]
     if (last && last.text === text) return
-    const now = Date.now()
-    const gap = lastFinalAt.current ? now - lastFinalAt.current : 0
-    lastFinalAt.current = now
-    if (last && gap >= SILENCE_GAP_MS[modeRef.current]) autoSpeakerRef.current = (autoSpeakerRef.current + 1) % SPEAKER_IDS.length
-    const speaker: SpeakerId = SPEAKER_IDS[autoSpeakerRef.current]
-    speakerRef.current = speaker
-    linesRef.current = [...linesRef.current, newTranscriptLine(speaker, text, offsetMs, true)]
+    speakerRef.current = 'unknown'
+    linesRef.current = [...linesRef.current, newTranscriptLine('unknown', text, offsetMs, true)]
     setLines(linesRef.current)
   }, [])
 
@@ -528,7 +524,7 @@ export function Recorder() {
     nativeAudioFailures.current = 0
     audioOnlyRef.current = false
     setElapsed(0)
-    autoSpeakerRef.current = 0; lastFinalAt.current = 0; speakerRef.current = 'unknown'
+    speakerRef.current = 'unknown'
     if (!hasNativeAsrBridge()) { setError('手机版录音需要在安卓 App 内打开'); return }
     if (!nativeAsrAvailable()) {
       audioOnlyRef.current = true
@@ -834,7 +830,7 @@ export function Recorder() {
         <span className={`recorder-dot live${paused ? ' paused' : ''}`} />
         <div>
           <h1>{stopping ? '正在保存' : paused ? '已暂停' : '正在转写'}</h1>
-          <p><span className="live-mode">{MODE_LABEL[mode]}</span>{new Date(startedAt.current).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })} 开始 · {isAndroid ? (engineState === 'loading' ? '本机识别加载中 · 正在录音' : androidEngineText) : engineReadyRef.current ? '本地引擎 · 离线可用' : '本地引擎未就绪 · 仅录音'}</p>
+          <p><span className="live-mode">{MODE_LABEL[mode]}</span>{new Date(startedAt.current).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })} 开始 · {isAndroid ? (engineState === 'loading' ? '本机识别加载中 · 正在录音' : `${androidEngineText} · 不分说话人`) : engineReadyRef.current ? '本地引擎 · 离线可用' : '本地引擎未就绪 · 仅录音'}</p>
         </div>
       </div>
       <strong className="live-timer">{formatDuration(elapsed)}</strong>
@@ -850,7 +846,7 @@ export function Recorder() {
           {speaker !== 'unknown' && (renaming === speaker
             ? <input className="spk-rename" autoFocus value={renameValue} aria-label="说话人改名" onChange={e => setRenameValue(e.target.value)} onBlur={commitRename}
               onKeyDown={e => { if (e.key === 'Enter') commitRename(); if (e.key === 'Escape') setRenaming(null) }} />
-            : <button className="live-spk" title="给这个说话人改名" onClick={() => startRename(speaker)}>{speakerLabel(speaker)}{isAndroid ? '（推测）' : ''}</button>)}
+            : <button className="live-spk" title="给这个说话人改名" onClick={() => startRename(speaker)}>{speakerLabel(speaker)}</button>)}
           <span>{line.text}</span>
         </div> })}
         {partial && <div className="live-line is-partial"><span>{partial}…</span></div>}
@@ -911,6 +907,7 @@ export function Recorder() {
             <label className="field-label">标题<input value={draftTitle} onChange={e => setDraftTitle(e.target.value)} /></label>
             {record.lines?.length ? <>
               <div className="field-label">文稿（点时间戳跳到音频对应位置）
+                {isAndroid && <small className="recorder-note">{ANDROID_SPEAKER_NOTE}</small>}
                 <ol className="recorder-lines">{record.lines.map((line, index) => <li key={index}>
                   <button className="recorder-stamp" onClick={() => jump(line.offsetMs)} disabled={!record.blob}>{formatDuration(line.offsetMs)}</button>
                   <span>{line.speaker !== 'unknown' ? `${record.speakerNames?.[line.speaker] ?? speakerNames[line.speaker] ?? line.speaker}：` : ''}{line.text}</span>
@@ -919,7 +916,7 @@ export function Recorder() {
               <details className="recorder-edit"><summary>编辑文稿文字</summary>
                 <textarea value={draftTranscript} onChange={e => setDraftTranscript(e.target.value)} rows={6} />
               </details>
-              <AiOutline lines={parseTranscriptLines(draftTranscript).length ? parseTranscriptLines(draftTranscript) : record.lines.map(line => ({ offsetMs: line.offsetMs, text: line.text, speaker: line.speaker }))} jump={jump} />
+              <AiOutline lines={parseTranscriptLines(draftTranscript).length ? parseTranscriptLines(draftTranscript) : record.lines.map(line => ({ offsetMs: line.offsetMs, text: line.text, speaker: line.speaker }))} jump={jump} onOpenSettings={onOpenSettings} />
             </> : <label className="field-label">转写文稿（可修改）<textarea value={draftTranscript} onChange={e => setDraftTranscript(e.target.value)} rows={5} /></label>}
             {record.marks.length > 0 && <div className="recorder-detail-marks">{record.marks.map(mark => <button key={mark.id} onClick={() => jump(mark.offsetMs)}>{formatDuration(mark.offsetMs)} · {mark.label}</button>)}</div>}
             <div className="modal-footer"><span>音频与文稿仅存本机</span><button className="button button-primary" onClick={() => void saveMeta()}><Check size={15} />保存</button><button className="button button-secondary" onClick={() => setOpenId('')}><X size={15} />收起</button></div>
