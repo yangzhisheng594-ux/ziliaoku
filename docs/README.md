@@ -2,7 +2,7 @@
 
 按用途分组，编号越大越新。最新版本变更看根目录 [CHANGELOG](../CHANGELOG.md)。
 
-**当前态需求以 [CURRENT_REQUIREMENTS.md](CURRENT_REQUIREMENTS.md) 为准**（v1.0.0，已冻结，开发基线）。下文 02-SRS 与 14-PRD 仅作历史存档。
+**当前态需求以 [CURRENT_REQUIREMENTS.md](CURRENT_REQUIREMENTS.md) 为准**（v2.0.0，已冻结，开发基线）。1.0 只做本地资料导入查看 + 录音转写复制 + 离线真题 + 我的复习；账号 / 支付 / 社区 / 课醒 / 云端等全部归 2.0/3.0。下文 02-SRS 与 14-PRD 仅作历史存档。
 
 ## 一、工程规范（先读这几份）
 
