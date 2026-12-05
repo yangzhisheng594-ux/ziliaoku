@@ -19,6 +19,7 @@
     "android:prepare-icons": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/generate-android-static-icons.ps1",
     "android:build": "npm run android:prepare-icons && tauri android build",
     "loop": "node scripts/loop/loop.mjs",
+    "stability": "node scripts/loop/stability.mjs",
     "audit:ux": "node scripts/loop/ux-audit.mjs",
     "audit:ux:fix": "node scripts/loop/ux-audit.mjs --fix",
     "loop:issues": "node scripts/loop/issues.mjs"
