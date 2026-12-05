@@ -414,7 +414,12 @@ def login_with_wechat(args: argparse.Namespace) -> None:
                 print(f"登录态已保存：{COOKIE_FILE}")
                 return
             else:
-                eprint(f"收到登录状态：{msg}")
+                text = json.dumps(msg, ensure_ascii=False)
+                eprint(f"收到登录状态：{text}")
+                # 服务端把这张码作废了，别原地等到超时，直接换一张新码继续等
+                if "expire" in text.lower() or "过期" in text:
+                    ws.send_text(json.dumps({"op": "requestlogin", "role": "web", "version": 1.4, "type": "qrcode", "from": "web"}, separators=(",", ":")))
+                    eprint("二维码已过期，已自动重新获取")
     finally:
         ws.close()
 

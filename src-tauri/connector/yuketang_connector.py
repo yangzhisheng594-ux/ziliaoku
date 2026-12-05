@@ -519,8 +519,9 @@ class Handler(BaseHTTPRequestHandler):
 
                 def run_login() -> None:
                     try:
-                        # 180 秒对慢手的人不够用，二维码本身能活更久，放宽到 300 秒
-                        args = type("Args", (), {"timeout": 300, "open_qr": False})()
+                        # 雨课堂服务端二维码约 4 分钟就作废（19:57 登录成功、20:01 提示过期），
+                        # 等 300 秒只会等到一个已经废掉的码，改成 240 秒贴着服务端走。
+                        args = type("Args", (), {"timeout": 240, "open_qr": False})()
                         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                             ykt.login_with_wechat(args)
                         profile = ykt.YktClient().check_status()
