@@ -31,9 +31,10 @@ export type Recording = {
   pcmPath?: string
 }
 
-/** 录音中定期落盘的草稿：正常结束会删掉，只有崩溃/断电时它才会留下来。 */
+/** 录音中定期落盘的草稿：正常结束会删掉，只有崩溃/断电时它才会留下来。
+ *  id 按会话区分（draft-<startedAt>）：固定成 'draft' 时，新录音的第一个 tick 就会覆盖上次崩溃的草稿。 */
 export type RecordingDraft = {
-  id: 'draft'
+  id: string
   mode: string
   startedAt: number
   elapsedMs: number

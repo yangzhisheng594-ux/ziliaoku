@@ -142,3 +142,82 @@
   .pdf-reader .pdf-thumb,
   .mobile-tabbar button { min-height: 44px; }
 }
+
+/* ───────── 安全区 / 底部导航 / 键盘：全局唯一口径 ─────────
+   前面 6 个历史样式各自定义过 .mobile-tabbar（56/58/70/74/76px），
+   高度与 page-content 的底部留白对不上，底部会多出三四十像素死白。
+   这一层最后加载，统一按 --tabbar-h 一处说话，历史文件不动（桌面端还要用）。 */
+@media (max-width: 760px) {
+  :root {
+    --tabbar-h: 56px;
+    --kb-inset: 0px;
+  }
+
+  /* 底部固定条：高度含 Home 条，内容不被压 */
+  .mobile-tabbar {
+    height: calc(var(--tabbar-h) + env(safe-area-inset-bottom));
+    padding: 4px 8px;
+    padding-bottom: constant(safe-area-inset-bottom);
+    padding-bottom: calc(4px + env(safe-area-inset-bottom));
+    box-sizing: border-box;
+  }
+
+  /* 列表末项不被 tabbar 和 Home 条盖住：留白 = 条高 + 呼吸位 */
+  .page-content {
+    padding-bottom: calc(var(--tabbar-h) + 20px + env(safe-area-inset-bottom));
+  }
+
+  /* 顶栏被隐藏的页面，由内容区自己顶开状态栏 */
+  .page-home .page-content,
+  .page-settings .page-content,
+  .page-import .page-content,
+  .page-courses .page-content {
+    padding-top: max(20px, env(safe-area-inset-top));
+  }
+  /* 资料库顶栏是显示的，它已经垫过安全区，内容区不能再垫一次（原来双倍留白） */
+  .page-documents .page-content { padding-top: 18px; }
+
+  /* 悬浮元素统一停在 tabbar 之上，键盘弹出时再抬一截 */
+  .toast,
+  .recorder-undo,
+  .import-progress-toast {
+    bottom: calc(var(--tabbar-h) + 12px + env(safe-area-inset-bottom) + var(--kb-inset));
+  }
+
+  /* 底部弹出的表单：键盘抬起时整体上移，输入框不被盖 */
+  .modal-backdrop { padding-bottom: var(--kb-inset); }
+  .modal { padding-bottom: calc(20px + env(safe-area-inset-bottom)); }
+}
+
+/* 资料库多选：勾选角标 + 选中描边 + 批量操作条 */
+.document-tile-wrap.is-selecting { position: relative; }
+.document-tile-wrap.is-selecting .document-star { display: none; }
+.document-tile-wrap .tile-check {
+  position: absolute;
+  z-index: 2;
+  top: 8px;
+  left: 8px;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1.5px solid #c6ccd4;
+  background: rgba(255, 255, 255, .94);
+  color: #fff;
+}
+.document-tile-wrap.is-selected .tile-check { background: #2995ec; border-color: #2995ec; }
+.document-tile-wrap.is-selected .document-tile { outline: 2px solid #2995ec; outline-offset: -2px; border-radius: 12px; }
+.batch-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.batch-toolbar .button { height: 36px; padding: 0 12px; font-size: 13px; }
+
+/* 极窄屏（320px 一类）：原来只有 760 一个断点，窄屏会挤到换行重叠 */
+@media (max-width: 360px) {
+  .page-content { padding-left: 12px; padding-right: 12px; }
+  .mobile-tabbar { padding-left: 2px; padding-right: 2px; }
+  .mobile-tabbar button { min-width: 0; flex: 1; font-size: 10px; }
+  .mobile-tabbar button svg { width: 24px; height: 24px; }
+  .document-grid, .mode-cover, .shelf-grid, .recent-row { gap: 10px 8px; }
+  .page-heading h1 { font-size: 19px; }
+  .heading-actions { flex-wrap: wrap; }
+}

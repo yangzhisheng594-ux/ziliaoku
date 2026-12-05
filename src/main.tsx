@@ -18,6 +18,18 @@ window.__safeInsets = (top: number, bottom: number) => {
   if (bottom > 0) root.style.setProperty('--safe-bottom', `${bottom}px`)
 }
 
+// 键盘弹出时把被遮住的高度告诉 CSS：底部弹窗和悬浮提示据此上移，输入框不被盖。
+// 安卓 WebView 不给 env(keyboard)，只能用 visualViewport 自己量。
+const syncKeyboardInset = () => {
+  const viewport = window.visualViewport
+  if (!viewport) return
+  const covered = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop)
+  document.documentElement.style.setProperty('--kb-inset', `${Math.round(covered)}px`)
+}
+window.visualViewport?.addEventListener('resize', syncKeyboardInset)
+window.visualViewport?.addEventListener('scroll', syncKeyboardInset)
+syncKeyboardInset()
+
 // 覆盖安装后的自检：安装包已经是新版，但界面还停在旧版本 = WebView 缓存了旧 index.html。
 // 只自动清一次（带 localStorage 标记），清完重载即恢复；仍不一致就由「我」页的诊断行暴露。
 const installed = nativeBuildInfo()

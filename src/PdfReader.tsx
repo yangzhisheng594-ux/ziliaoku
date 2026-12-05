@@ -137,7 +137,7 @@ function ScrollPage({ index, ratio, width, ...rest }: PageProps & { index: numbe
   </div>
 }
 
-export function PdfReader({ blob, documentId }: { blob: Blob; documentId: string }) {
+export function PdfReader({ blob, documentId, onProgress }: { blob: Blob; documentId: string; onProgress?: (percent: number) => void }) {
   const thumbs = useRef<HTMLDivElement>(null)
   const stage = useRef<HTMLDivElement>(null)
   const [pdf, setPdf] = useState<pdfjs.PDFDocumentProxy | null>(null)
@@ -145,6 +145,7 @@ export function PdfReader({ blob, documentId }: { blob: Blob; documentId: string
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   const [zoom, setZoom] = useState(100)
+  const reportedProgress = useRef(-1)
   const [mode, setMode] = useState<ReaderMode>('single')
   const [activeTool, setActiveTool] = useState<AnnotationTool>('select')
   // 最后一笔落在哪一页：双页模式撤销/清空都作用于这一页，不能再拿左页页码顶替（A02）
@@ -261,6 +262,16 @@ export function PdfReader({ blob, documentId }: { blob: Blob; documentId: string
     saveProgress(documentId, { page, mode, zoom })
   }, [pdf, loading, page, mode, zoom, documentId])
 
+  // 页码还要回写到资料库记录上：只存 reader-progress 的话，封面进度条和「按进度排序」永远是 0
+  useEffect(() => {
+    if (!pdf || loading || !onProgress) return
+    const total = pdf.numPages || 1
+    const percent = Math.max(0, Math.min(100, Math.round((page / total) * 100)))
+    if (percent === reportedProgress.current) return
+    reportedProgress.current = percent
+    onProgress(percent)
+  }, [pdf, loading, page, onProgress])
+
   // 翻页后撤销默认作用于新页，避免上一页留下的「最后落笔页」把撤销带偏
   useEffect(() => { setAnnotPage(page) }, [page])
 
@@ -337,7 +348,7 @@ export function PdfReader({ blob, documentId }: { blob: Blob; documentId: string
         magnify = Math.max(1, Math.min(2.6, Math.min(widthRatio, heightRatio)))
       }
       centerBounds.current = bounds
-      if (live) setSingleWidth(Math.max(240, Math.round(base.width * fit * magnify * zoom / 100)))
+      if (live) setSingleWidth(Math.max(120, Math.round(base.width * fit * magnify * zoom / 100)))
     })().catch(error => { if (live) setError(String(error)) })
     return () => { live = false }
   }, [pdf, page, zoom, box.w, box.h, contentFit, measureContent])

@@ -23,7 +23,10 @@ export type NoteRecord = { id: string; title: string; content: string; updatedAt
 
 const DATABASE = 'ziliaoku-library'
 const VERSION = 1
-const native = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
+// Tauri 注入 __TAURI_INTERNALS__ 可能晚于本模块被 import。
+// 在模块顶层求值一次，会把整个 App 永久钉死在 IndexedDB 分支上 —— 表现就是书架突然变空。
+// 改成每次调用时判断，注入晚一点也能自动走回 SQLite。
+const isNative = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 type NativeDocumentRow = Omit<DocumentRecord, 'blob' | 'shelfIds' | 'importedAt' | 'lastReadAt' | 'deletedAt' | 'starredAt' | 'pinnedAt'> & {
   imported_at: number; last_read_at: number | null; deleted_at: number | null; starred_at: number | null; pinned_at: number | null; blob_path: string; cover_path: string | null
 }
@@ -68,7 +71,7 @@ async function requestResult<T>(storeName: string, mode: IDBTransactionMode, ope
 // 安卓 ContentProvider 又常返回 octet-stream，导致照片被当文本渲染成乱码。
 
 export async function getDocuments(): Promise<DocumentRecord[]> {
-  if (!native) return requestResult<DocumentRecord[]>('documents', 'readonly', store => store.getAll())
+  if (!isNative()) return requestResult<DocumentRecord[]>('documents', 'readonly', store => store.getAll())
   const [db, fs, path] = await Promise.all([getNativeDatabase(), import('@tauri-apps/plugin-fs'), import('@tauri-apps/api/path')])
   const rows = await db.select<NativeDocumentRow[]>('SELECT * FROM documents ORDER BY imported_at DESC')
   const shelves = await db.select<{ shelf_id: string; document_id: string }[]>('SELECT shelf_id, document_id FROM shelf_documents')
@@ -84,7 +87,7 @@ export async function getDocuments(): Promise<DocumentRecord[]> {
 
 export async function loadDocumentBlob(document: DocumentRecord): Promise<Blob> {
   let blob = document.blob
-  if (native && blob.size === 0) {
+  if (isNative() && blob.size === 0) {
     const [fs, path] = await Promise.all([import('@tauri-apps/plugin-fs'), import('@tauri-apps/api/path')])
     const bytes = await fs.readFile(`documents/${document.id}.bin`, { baseDir: path.BaseDirectory.AppLocalData })
     blob = new Blob([bytes.slice().buffer as ArrayBuffer], { type: 'application/octet-stream' })
@@ -98,19 +101,19 @@ export async function loadDocumentBlob(document: DocumentRecord): Promise<Blob> 
 }
 
 export async function getShelves(): Promise<ShelfRecord[]> {
-  if (!native) return requestResult<ShelfRecord[]>('shelves', 'readonly', store => store.getAll())
+  if (!isNative()) return requestResult<ShelfRecord[]>('shelves', 'readonly', store => store.getAll())
   const db = await getNativeDatabase()
   return (await db.select<NativeShelfRow[]>('SELECT * FROM shelves ORDER BY created_at')).map(row => ({ id: row.id, name: row.name, createdAt: row.created_at }))
 }
 
 export async function getNotes(): Promise<NoteRecord[]> {
-  if (!native) return requestResult<NoteRecord[]>('notes', 'readonly', store => store.getAll())
+  if (!isNative()) return requestResult<NoteRecord[]>('notes', 'readonly', store => store.getAll())
   const db = await getNativeDatabase()
   return (await db.select<NativeNoteRow[]>('SELECT * FROM notes')).map(row => ({ id: row.id, title: row.title, content: row.content, updatedAt: row.updated_at, documentId: row.document_id }))
 }
 
 export async function putDocument(record: DocumentRecord) {
-  if (!native) return requestResult<IDBValidKey>('documents', 'readwrite', store => store.put(record))
+  if (!isNative()) return requestResult<IDBValidKey>('documents', 'readwrite', store => store.put(record))
   const [db, fs, path] = await Promise.all([getNativeDatabase(), import('@tauri-apps/plugin-fs'), import('@tauri-apps/api/path')])
   const filePath = `documents/${record.id}.bin`
   const coverPath = record.cover ? `covers/${record.id}.jpg` : null
@@ -134,7 +137,7 @@ export async function putDocument(record: DocumentRecord) {
 }
 
 export async function replaceDocumentCover(document: DocumentRecord, cover: Blob) {
-  if (!native) return requestResult<IDBValidKey>('documents', 'readwrite', store => store.put({ ...document, cover }))
+  if (!isNative()) return requestResult<IDBValidKey>('documents', 'readwrite', store => store.put({ ...document, cover }))
   const [db, fs, path] = await Promise.all([getNativeDatabase(), import('@tauri-apps/plugin-fs'), import('@tauri-apps/api/path')])
   await fs.mkdir('covers', { baseDir: path.BaseDirectory.AppLocalData, recursive: true })
   const coverPath = `covers/${document.id}.jpg`
@@ -143,13 +146,13 @@ export async function replaceDocumentCover(document: DocumentRecord, cover: Blob
 }
 
 export async function putShelf(record: ShelfRecord) {
-  if (!native) return requestResult<IDBValidKey>('shelves', 'readwrite', store => store.put(record))
+  if (!isNative()) return requestResult<IDBValidKey>('shelves', 'readwrite', store => store.put(record))
   const db = await getNativeDatabase()
   return db.execute('INSERT INTO shelves (id, name, created_at) VALUES ($1,$2,$3) ON CONFLICT(id) DO UPDATE SET name=$2', [record.id, record.name, record.createdAt])
 }
 
 export async function putNote(record: NoteRecord) {
-  if (!native) return requestResult<IDBValidKey>('notes', 'readwrite', store => store.put(record))
+  if (!isNative()) return requestResult<IDBValidKey>('notes', 'readwrite', store => store.put(record))
   const db = await getNativeDatabase()
   return db.execute(
     'INSERT INTO notes (id, title, content, document_id, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT(id) DO UPDATE SET title=$2, content=$3, document_id=$4, updated_at=$6',
@@ -158,7 +161,7 @@ export async function putNote(record: NoteRecord) {
 }
 
 export async function deleteDocument(document: DocumentRecord) {
-  if (!native) return requestResult<undefined>('documents', 'readwrite', store => store.delete(document.id))
+  if (!isNative()) return requestResult<undefined>('documents', 'readwrite', store => store.delete(document.id))
   const [db, fs, path] = await Promise.all([getNativeDatabase(), import('@tauri-apps/plugin-fs'), import('@tauri-apps/api/path')])
   await db.execute('DELETE FROM shelf_documents WHERE document_id=$1', [document.id])
   await db.execute('DELETE FROM documents WHERE id=$1', [document.id])
@@ -167,12 +170,12 @@ export async function deleteDocument(document: DocumentRecord) {
 }
 
 export async function deleteShelf(id: string) {
-  if (!native) return requestResult<undefined>('shelves', 'readwrite', store => store.delete(id))
+  if (!isNative()) return requestResult<undefined>('shelves', 'readwrite', store => store.delete(id))
   return (await getNativeDatabase()).execute('DELETE FROM shelves WHERE id=$1', [id])
 }
 
 export async function deleteNote(id: string) {
-  if (!native) return requestResult<undefined>('notes', 'readwrite', store => store.delete(id))
+  if (!isNative()) return requestResult<undefined>('notes', 'readwrite', store => store.delete(id))
   return (await getNativeDatabase()).execute('DELETE FROM notes WHERE id=$1', [id])
 }
 
