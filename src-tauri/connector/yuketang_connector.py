@@ -321,7 +321,7 @@ def get_recommended_student_courses(refresh: bool = False) -> tuple[list[Dict[st
     available: list[tuple[Dict[str, Any], Dict[str, Any]]] = []
     errors: list[Dict[str, str]] = []
     if classrooms:
-        with ThreadPoolExecutor(max_workers=min(2, len(classrooms))) as pool:
+        with ThreadPoolExecutor(max_workers=min(6, len(classrooms))) as pool:
             results = iter(pool.map(inspect, classrooms))
             for classroom in classrooms:
                 try:

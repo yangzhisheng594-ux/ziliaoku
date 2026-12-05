@@ -24,7 +24,12 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 HOST = "changjiang.yuketang.cn"
 BASE_URL = f"https://{HOST}"
-SCRIPT_DIR = Path(__file__).resolve().parent
+# PyInstaller onefile 解包后 __file__ 在 %TEMP%\_MEIxxxx，cookie 和二维码全写进临时目录，
+# 进程一退就没了 —— 表现就是每次打开电脑版都得重新扫码。冻结时以 exe 所在目录为准。
+if getattr(sys, "frozen", False):
+    SCRIPT_DIR = Path(sys.executable).resolve().parent
+else:
+    SCRIPT_DIR = Path(__file__).resolve().parent
 DEFAULT_OUTPUT_DIR = SCRIPT_DIR / "课件下载"
 COOKIE_FILE = SCRIPT_DIR / ".ykt-cookies.txt"
 SESSION_FILE = SCRIPT_DIR / ".ykt-session.json"
@@ -353,6 +358,17 @@ def open_file(path: Path) -> None:
         pass
 
 
+def _log_login(msg: Any) -> None:
+    """登录过程中的 WebSocket 消息落盘。打包成 exe 后没有控制台，
+    出问题只能靠这份日志判断到底收到了什么。"""
+    try:
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        with open(CACHE_DIR / "login-debug.log", "a", encoding="utf-8") as handle:
+            handle.write(f"{time.strftime('%H:%M:%S')} {json.dumps(msg, ensure_ascii=False) if not isinstance(msg, str) else msg}\n")
+    except Exception:
+        pass
+
+
 def login_with_wechat(args: argparse.Namespace) -> None:
     client = YktClient()
     client.auto_save = False
@@ -365,6 +381,7 @@ def login_with_wechat(args: argparse.Namespace) -> None:
         eprint("正在获取微信登录二维码...")
         while True:
             msg = ws.recv_json(timeout=args.timeout)
+            _log_login(msg)
             op = msg.get("op")
             if op == "requestlogin":
                 qr_url = msg.get("ticket") or msg.get("qrcode")
