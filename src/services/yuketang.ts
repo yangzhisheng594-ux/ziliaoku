@@ -108,7 +108,8 @@ export const yuketang = {
 
   qrUrl: (stamp: number | string) => `${RAIN_BASE}/qr?t=${stamp}`,
 
-  login: () => json<{ ok?: boolean }>('/login', { method: 'POST', timeout: 8000 }),
+  /** force=true：二维码过期/看不清时强制重开一轮，不等旧流程自己结束 */
+  login: (force = false) => json<{ ok?: boolean }>(`/login${force ? '?force=1' : ''}`, { method: 'POST', timeout: 8000 }),
 
   logout: () => json<{ ok?: boolean }>('/logout', { method: 'POST', timeout: 8000 }),
 

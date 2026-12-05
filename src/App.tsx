@@ -744,12 +744,13 @@ export function CoursesPage({ courses, documents, onBack, onCreate, onSelect, se
     return () => { live = false; window.clearInterval(timer) }
   }, [supported])
 
-  const startLogin = async () => {
+  const startLogin = async (force = false) => {
     setConnectorError('')
     loginStartedAt.current = Date.now()
     setConnectionState('connecting')
     try {
-      await yuketang.login()
+      // force：二维码过期或看不清时重开一轮，不受"正在等待扫码"限制
+      await yuketang.login(force)
     } catch (error) {
       setConnectorError(describeYuketangError(error, '雨课堂连不上'))
       setConnectionState(current => nextRainState(current, { type: 'probe_failed' }))
@@ -913,7 +914,7 @@ export function CoursesPage({ courses, documents, onBack, onCreate, onSelect, se
             })}
           </article>) : connectorError ? <p className="rain-error">{connectorError}</p> : <div className="rain-empty">{selectedClassroom ? '这门课没有课件' : '未选课程'}</div>}
         </div>
-      </div> : <div className="rain-connect-body">{connectionState === 'waiting_scan' ? <div className="rain-qr"><img src={yuketang.qrUrl(connectionState)} alt="长江雨课堂微信登录二维码" /><span>使用微信扫一扫并确认登录</span></div> : <div className="rain-qr-placeholder"><QrCode size={35} /><span>{connectionState === 'connecting' ? '正在连接雨课堂并获取实时二维码…' : connectionState === 'offline' ? (engineAlive === false ? '雨课堂引擎没在运行' : '雨课堂引擎没响应') : '使用微信扫码登录雨课堂'}</span></div>}<div className="rain-connect-copy"><b>{connectionState === 'waiting_scan' ? '微信扫码以读取你的课堂' : connectionState === 'offline' ? '雨课堂引擎没连上' : '连接你的雨课堂账号'}</b><p>登录凭据仅保存在本机。课件仅从你有权访问的课堂中读取。</p>{connectorError && <p className="rain-error">{connectorError}</p>}{connectionState === 'offline' && engineAlive !== true ? <button className="button button-primary" onClick={() => void restartEngine()} disabled={busyItem === 'engine'}><Power size={16} />{busyItem === 'engine' ? '正在启动引擎…' : '启动雨课堂引擎'}</button> : <button className="button button-primary" onClick={() => void startLogin()} disabled={connectionState === 'connecting' || connectionState === 'waiting_scan'}><QrCode size={16} />{connectionState === 'waiting_scan' ? '等待微信确认' : connectionState === 'connecting' ? '正在连接…' : '微信扫码登录'}</button>}</div></div>}
+      </div> : <div className="rain-connect-body">{connectionState === 'waiting_scan' ? <div className="rain-qr"><img src={yuketang.qrUrl(connectionState)} alt="长江雨课堂微信登录二维码" /><span>使用微信扫一扫并确认登录</span></div> : <div className="rain-qr-placeholder"><QrCode size={35} /><span>{connectionState === 'connecting' ? '正在连接雨课堂并获取实时二维码…' : connectionState === 'offline' ? (engineAlive === false ? '雨课堂引擎没在运行' : '雨课堂引擎没响应') : connectionState === 'error' ? '二维码已过期，点下面按钮重新获取' : '使用微信扫码登录雨课堂'}</span></div>}<div className="rain-connect-copy"><b>{connectionState === 'waiting_scan' ? '微信扫码以读取你的课堂' : connectionState === 'offline' ? '雨课堂引擎没连上' : '连接你的雨课堂账号'}</b><p>登录凭据仅保存在本机。课件仅从你有权访问的课堂中读取。</p>{connectorError && <p className="rain-error">{connectorError}</p>}{connectionState === 'offline' && engineAlive !== true ? <button className="button button-primary" onClick={() => void restartEngine()} disabled={busyItem === 'engine'}><Power size={16} />{busyItem === 'engine' ? '正在启动引擎…' : '启动雨课堂引擎'}</button> : <button className="button button-primary" onClick={() => void startLogin(connectionState === 'waiting_scan' || connectionState === 'error')} disabled={connectionState === 'connecting'}><QrCode size={16} />{connectionState === 'waiting_scan' ? '刷新二维码' : connectionState === 'connecting' ? '正在连接…' : connectionState === 'error' ? '重新获取二维码' : '微信扫码登录'}</button>}</div></div>}
       {supported && connectorError && connectionState === 'connected' && <p className="rain-error rain-error-bottom">{connectorError}</p>}
     </div>
     <div className="course-saved-heading"><div><span className="section-eyebrow">本地资料库</span><h2>已保存的课程资料</h2></div><button className="text-button" onClick={onCreate}><Plus size={15} />添加课程</button></div>

@@ -417,9 +417,9 @@ class Handler(BaseHTTPRequestHandler):
         if origin and origin not in ALLOWED_ORIGINS:
             self._json({"error": "只允许资料哭应用自身调用本机连接器"}, 403)
             return True
-        if self.headers.get("Sec-Fetch-Site", "") == "cross-site":
-            self._json({"error": "只允许资料哭应用自身调用本机连接器"}, 403)
-            return True
+        # 不再看 Sec-Fetch-Site：资料哭页面源是 tauri.localhost，连接器在 127.0.0.1，
+        # 正常请求天然就是 cross-site，这道检查会把扫码登录也拦成 403。
+        # Origin 白名单已经能挡住恶意网页（浏览器跨域 POST 必带 Origin）。
         return False
 
     def do_OPTIONS(self) -> None:
@@ -499,30 +499,41 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         try:
             if parsed.path == "/login":
+                force = (urllib.parse.parse_qs(parsed.query).get("force") or ["0"])[0] == "1"
                 with state_lock:
                     thread = state["thread"]
-                    if thread is not None and thread.is_alive():
-                        self._json({"state": "already_running"})
+                    if thread is not None and thread.is_alive() and not force:
+                        # 还在等扫码：把当前状态告诉前端，让它继续轮询二维码。
+                        self._json({"state": state.get("login", "connecting"), "running": True}, 202)
                         return
                     state["error"] = ""
                     state["login"] = "connecting"
                     state["name"] = ""
+                    # 抢答序号：force 重开时旧线程还在跑，它回来的结果必须被丢掉，
+                    # 否则会把新二维码的状态覆盖成上一轮的 error。
+                    state["login_epoch"] = state.get("login_epoch", 0) + 1
+                    epoch = state["login_epoch"]
                 clear_course_caches()
                 qr = ykt.CACHE_DIR / "wechat-login-qrcode.jpg"
                 qr.unlink(missing_ok=True)
 
                 def run_login() -> None:
                     try:
-                        args = type("Args", (), {"timeout": 180, "open_qr": False})()
+                        # 180 秒对慢手的人不够用，二维码本身能活更久，放宽到 300 秒
+                        args = type("Args", (), {"timeout": 300, "open_qr": False})()
                         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                             ykt.login_with_wechat(args)
                         profile = ykt.YktClient().check_status()
                         clear_course_caches()
                         with state_lock:
+                            if state.get("login_epoch") != epoch:
+                                return
                             state["login"] = "connected"
                             state["name"] = str(profile.get("name", ""))
                     except Exception as exc:
                         with state_lock:
+                            if state.get("login_epoch") != epoch:
+                                return
                             state["error"] = str(exc)
                             state["login"] = "error"
 

@@ -124,8 +124,16 @@ class CrossSiteGuardTests(unittest.TestCase):
         self.assertTrue(self._guard(origin="https://evil.example.com"))
         self.assertTrue(self._guard(origin="http://127.0.0.1:9999"))
 
-    def test_cross_site_fetch_is_rejected_even_without_origin(self):
-        self.assertTrue(self._guard(fetch_site="cross-site"))
+    def test_cross_site_fetch_from_own_origin_is_allowed(self):
+        # 资料哭页面源是 tauri.localhost，连接器在 127.0.0.1，
+        # 正常请求天然就是 cross-site。以前这里要求一律拒绝，
+        # 结果扫码登录、开课、下载全部被 403 拦死。
+        self.assertFalse(self._guard(origin="http://tauri.localhost", fetch_site="cross-site"))
+        self.assertFalse(self._guard(origin="https://tauri.localhost", fetch_site="cross-site"))
+
+    def test_cross_site_fetch_from_evil_origin_is_rejected(self):
+        # 恶意网页照样挡住：它的 Origin 不在白名单
+        self.assertTrue(self._guard(origin="https://evil.example.com", fetch_site="cross-site"))
 
     def test_request_without_any_origin_header_is_allowed(self):
         # 应用自身（无 Origin 的本机调用）不能被误杀
