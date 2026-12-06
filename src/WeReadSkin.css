@@ -413,12 +413,12 @@ body, button, input, textarea, select { font-family: var(--wr-font-ui); }
 
 /* 待机态：整宽开始按钮（得到大脑的大红钮 → 微信读书克制蓝） */
 .live-start {
-  display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; height: 52px;
-  margin: 0 0 22px; background: var(--wr-accent); color: #fff; border: 0; border-radius: var(--wr-radius-m);
-  font-size: 16px; font-weight: 500; cursor: pointer; box-shadow: none;
+  display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; height: 56px;
+  margin: 0 0 22px; background: var(--wr-accent); color: #fff; border: 0; border-radius: 28px;
+  font-size: 17px; font-weight: 600; cursor: pointer; box-shadow: 0 6px 18px rgba(32,155,206,.28);
 }
 .live-start:hover { background: var(--wr-accent-press); }
-.live-start svg { width: 22px; height: 22px; }
+.live-start svg { width: 24px; height: 24px; }
 
 /* 录音中：脱离页面流，整屏就是转写（React 挂到 body 上）。盖住侧栏/顶栏/底部导航，安全区用 --safe-top/--safe-bottom */
 .recorder-page.is-live {
@@ -486,7 +486,14 @@ body, button, input, textarea, select { font-family: var(--wr-font-ui); }
 .live-tool:last-child { justify-self: end; }
 .live-tool svg { width: 18px; height: 18px; stroke-width: 1.8; }
 .live-tool:disabled { color: var(--wr-line-strong); cursor: default; }
-.live-stop { color: var(--wr-danger); }
+/* 结束：实心红色胶囊，图标+文字横排居中，参考主流录音 App 的醒目停止钮 */
+.live-stop {
+  flex-direction: row; gap: 6px; min-height: 46px; padding: 0 20px; justify-self: end;
+  background: var(--wr-danger); color: #fff; border-radius: 23px; font-size: 15px; font-weight: 600;
+  box-shadow: 0 4px 14px rgba(220,80,70,.26);
+}
+.live-stop svg { width: 16px; height: 16px; stroke-width: 2.4; }
+.live-stop:disabled { opacity: .55; color: #fff; }
 .live-main {
   display: grid; place-items: center; width: 64px; height: 64px; border-radius: 50%;
   background: var(--wr-accent); color: #fff; border: 0; cursor: pointer; box-shadow: none;

@@ -267,9 +267,9 @@
   .recorder-item > .icon-button { width: 36px; height: 36px; }
   .recorder-detail audio { height: 42px; }
   .recorder-detail-marks button { min-height: 34px; font-size: 12px; }
-  .recorder-detail .modal-footer { gap: 8px; }
-  .recorder-detail .modal-footer > span { flex: 1 1 100%; font-size: 10px; line-height: 1.4; }
-  .recorder-detail .modal-footer .button { min-height: 42px; flex: 1; }
+  .recorder-detail .modal-footer { gap: 8px; flex-wrap: wrap; justify-content: center; align-items: center; }
+  .recorder-detail .modal-footer > span { flex: 1 1 100%; font-size: 10px; line-height: 1.4; text-align: center; }
+  .recorder-detail .modal-footer .button { min-height: 44px; flex: 1 1 0; min-width: 0; justify-content: center; }
 }
 
 /* 手机端最小可点区域：>=44px，避免食指误触（实测 26×38 的子 tab、49×18 的点赞都太小） */

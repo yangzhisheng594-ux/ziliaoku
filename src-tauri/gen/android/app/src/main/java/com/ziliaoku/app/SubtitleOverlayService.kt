@@ -81,10 +81,12 @@ class SubtitleOverlayService : Service() {
     private lateinit var windowManager: WindowManager
     private var root: LinearLayout? = null
     private var stateView: TextView? = null
-    private var prevView: TextView? = null
     private var textView: TextView? = null
     private var params: WindowManager.LayoutParams? = null
     private var started = false
+    // 缩放：用户拖右下角手柄改窗口宽度，字号随宽度等比缩放
+    private var bodySp = 20f
+    private var baseWidth = 0
 
     private var downRawX = 0f
     private var downRawY = 0f
@@ -135,15 +137,13 @@ class SubtitleOverlayService : Service() {
             }
             if (payload.has("text")) {
                 val text = payload.optString("text", "")
-                val prev = payload.optString("prev", "")
-                prevView?.text = prev
-                prevView?.visibility = if (prev.isEmpty()) View.GONE else View.VISIBLE
+                // 只显示最新一段：不再保留上一句灰字，避免用户看到「上一段内容」
                 textView?.text = when {
                     text.isNotEmpty() -> text
                     !recording -> EMPTY_IDLE
                     else -> EMPTY_LISTENING
                 }
-                textView?.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (text.isEmpty()) 14f else 20f)
+                textView?.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (text.isEmpty()) 14f else bodySp)
                 textView?.setTextColor(if (text.isEmpty()) 0x66FFFFFF else Color.WHITE)
                 val done = payload.optBoolean("done", false)
                 (root?.background as? GradientDrawable)?.setColor(if (done) 0xBD141416.toInt() else 0xD6141416.toInt())
@@ -178,36 +178,57 @@ class SubtitleOverlayService : Service() {
             }
         }
 
+        // 头部一行：左状态字 + 右关闭按钮（明确可点，不再只靠双击）
+        val headRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
         val head = TextView(this).apply {
-            text = "未在录音"
+            text = "正在识别"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             setTextColor(0x9EFFFFFF.toInt())
             maxLines = 1
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
         stateView = head
-
-        val prev = TextView(this).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setTextColor(0x6BFFFFFF)
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            visibility = View.GONE
+        val close = TextView(this).apply {
+            text = "✕"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextColor(0xB3FFFFFF.toInt())
+            setPadding(dp(10), dp(2), dp(2), dp(2))
+            contentDescription = "关闭悬浮字幕"
+            setOnClickListener { teardown() }
         }
-        prevView = prev
+        headRow.addView(head)
+        headRow.addView(close)
 
         val body = TextView(this).apply {
             text = EMPTY_IDLE
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             setTextColor(0x66FFFFFF)
-            maxLines = 3
+            maxLines = 4
             ellipsize = android.text.TextUtils.TruncateAt.END
             setLineSpacing(dp(3).toFloat(), 1.0f)
         }
         textView = body
 
-        card.addView(head)
-        card.addView(prev)
+        // 右下角缩放手柄：拖动改窗口宽度，字号等比缩放
+        val resizeRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+        }
+        val resize = TextView(this).apply {
+            text = "⤢"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(0x80FFFFFF.toInt())
+            setPadding(dp(12), dp(4), dp(2), dp(2))
+            contentDescription = "拖动调整字幕大小"
+        }
+        resizeRow.addView(resize)
+
+        card.addView(headRow)
         card.addView(body)
+        card.addView(resizeRow)
 
         val screenWidth = resources.displayMetrics.widthPixels
         val layoutParams = WindowManager.LayoutParams(
@@ -269,6 +290,31 @@ class SubtitleOverlayService : Service() {
             }
         }
 
+        baseWidth = layoutParams.width
+        var resizeStartX = 0f
+        var resizeStartW = 0
+        resize.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    resizeStartX = event.rawX
+                    resizeStartW = layoutParams.width
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dw = (event.rawX - resizeStartX).toInt()
+                    val newW = max(dp(220), min(screenWidth, resizeStartW + dw))
+                    layoutParams.width = newW
+                    val ratio = newW.toFloat() / baseWidth
+                    bodySp = max(14f, min(30f, 20f * ratio))
+                    textView?.setTextSize(TypedValue.COMPLEX_UNIT_SP, bodySp)
+                    clamp(layoutParams, card)
+                    runCatching { windowManager.updateViewLayout(card, layoutParams) }
+                    true
+                }
+                else -> false
+            }
+        }
+
         runCatching {
             windowManager.addView(card, layoutParams)
             root = card
@@ -284,7 +330,7 @@ class SubtitleOverlayService : Service() {
         val prefs = getSharedPreferences("ziliaoku", MODE_PRIVATE)
         if (prefs.getBoolean(PREF_KEY, false)) return
         prefs.edit().putBoolean(PREF_KEY, true).apply()
-        android.widget.Toast.makeText(this, "拖动移动位置 · 双击关闭字幕", android.widget.Toast.LENGTH_SHORT).show()
+        android.widget.Toast.makeText(this, "拖动移动 · 右上角✕关闭 · 右下角⤢缩放", android.widget.Toast.LENGTH_SHORT).show()
     }
 
     private fun clamp(layout: WindowManager.LayoutParams, view: View) {

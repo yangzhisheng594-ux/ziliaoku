@@ -29,6 +29,11 @@
 /* 打开文档的预览式加载遮罩：点下去立刻转圈，读完再渲染 */
 .opening-overlay { position: fixed; inset: 0; z-index: 200; display: grid; place-items: center; background: rgba(255,255,255,.72); backdrop-filter: blur(2px); }
 .opening-card { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 28px 36px; border-radius: 18px; background: #fff; box-shadow: 0 12px 40px rgba(20,25,30,.16); color: #55595f; font-size: 14px; }
+/* 书架拖拽排序：长按抬起进入拖拽，拖到任意位置松手落位 */
+.weread-book-grid.is-dragging { touch-action: none; }
+.document-tile-wrap.is-dragging { opacity: .35; }
+.document-tile-wrap.is-drop-target .document-cover { outline: 2px solid #249dd2; outline-offset: 2px; }
+.tile-more { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; border-radius: 6px; }
 @media(max-width:760px) {
   .app-shell,.main-area { background: #f7f8f9; }.page-content { padding-left: 22px; padding-right: 22px; }
   .mobile-tabbar { height: calc(74px + env(safe-area-inset-bottom)); }.mobile-tabbar button { color: #777b81; font-size: 12px; gap: 7px; }.mobile-tabbar button svg { width: 29px; height: 29px; stroke-width: 1.65; }.mobile-tabbar button.active { color: #249dd2; }.mobile-tabbar button.active span { font-weight: 400; }
