@@ -622,9 +622,11 @@ export const gates = {
   async device(ctx) {
     const { root, config, outDir } = ctx
     const devices = await ctx.run(config.env.ADB, ['devices', '-l'], { timeout: 30000, shell: false })
-    const lines = devices.stdout.split(/\r?\n/).filter(line => /\tdevice\b/.test(line))
+    // 无线调试的连接行里列宽可能是空格而不是 tab，别只认 \t
+    const lines = devices.stdout.split(/\r?\n/).filter(line => /^\S+\s+device\b/.test(line.trim()) && !/\boffline\b/.test(line))
     if (!lines.length) return { status: 'skip', detail: '未连接安卓设备/模拟器，跳过真机验证' }
-    const serial = lines[0].split('\t')[0]
+    const serial = (lines[0].trim().match(/^\S+/) || [])[0]
+    if (!serial) return { status: 'skip', detail: '设备行解析不出序列号，跳过真机验证' }
     const adb = (...args) => ctx.run(config.env.ADB, ['-s', serial, ...args], { timeout: config.timeouts.device, shell: false })
 
     // 优先装交付目录里的签名包：那才是用户手机上那个
@@ -663,42 +665,25 @@ export const gates = {
     if (focusLine && !focusLine.includes(pkg)) problems.push(`启动后前台不是本应用：${focusLine.slice(0, 120)}`)
 
     mkdirSync(outDir, { recursive: true })
-    const home = join(outDir, 'device-home.png')
-    const capture = await adb('exec-out', 'screencap', '-p')
-    let homeBytes = 0
-    if (capture.code === 0) {
-      const { writeFileSync } = await import('node:fs')
-      const base64 = capture.stdout.replace(/[^A-Za-z0-9+/=]/g, '')
-      const buffer = Buffer.from(base64, 'base64')
-      homeBytes = buffer.length
-      writeFileSync(home, buffer)
-      artifacts.push(relative(root, home))
+    // Windows 上 exec-out 的二进制会被 CRLF 污染成 0 字节，必须 shell 落盘再 pull
+    const capturePng = async name => {
+      const file = join(outDir, name)
+      await adb('shell', 'screencap', '-p', '/sdcard/zlk-gate.png')
+      const pulled = await adb('pull', '/sdcard/zlk-gate.png', file)
+      const bytes = pulled.code === 0 && existsSync(file) ? statSync(file).size : 0
+      if (bytes) artifacts.push(relative(root, file))
+      return bytes
     }
+    const homeBytes = await capturePng('device-home.png')
 
-    // 白屏判定：纯白图的 PNG 压缩后极小；再叠一层界面文案检查
-    const dump = await adb('shell', 'uiautomator', 'dump', '/sdcard/zlk-dump.xml')
-    const dumpText = dump.code === 0 ? (await adb('shell', 'cat', '/sdcard/zlk-dump.xml')).stdout : ''
-    const hasUiText = /资料哭|书架|真题|录音|资料库|我的/.test(dumpText)
+    // 白屏判定：纯白图 PNG 压缩后极小。WebView 内容不进 uiautomator 树，故只靠截图字节数
     if (homeBytes && homeBytes < 25000) problems.push(`首屏截图只有 ${Math.round(homeBytes / 1024)}KB，疑似白屏`)
-    if (dump.code === 0 && !hasUiText) problems.push('界面树里找不到任何本应用文字，疑似白屏')
+    if (!homeBytes) problems.push('首屏截图没拿到（截图通道异常）')
 
-    // 返回键：能不能真的退出去（白屏时返回无效，这条会红）
-    const beforeBack = focusLine
+    // 返回键：按一下，截一张，确认进程还在、没崩（子页面回上一级仍在本应用属正常）
     await adb('shell', 'input', 'keyevent', '4')
     await sleep(1800)
-    const afterFocus = await adb('shell', 'dumpsys', 'window', 'windows')
-    const afterLine = (afterFocus.stdout.split(/\r?\n/).find(line => /mCurrentFocus/.test(line)) || '').trim()
-    const back = join(outDir, 'device-back.png')
-    const backShot = await adb('exec-out', 'screencap', '-p')
-    if (backShot.code === 0) {
-      const { writeFileSync } = await import('node:fs')
-      const base64 = backShot.stdout.replace(/[^A-Za-z0-9+/=]/g, '')
-      writeFileSync(back, Buffer.from(base64, 'base64'))
-      artifacts.push(relative(root, back))
-    }
-    if (afterLine && afterLine === beforeBack && afterLine.includes(pkg)) {
-      // 同一次截图对比没意义，这里只记录：返回后仍停在本应用属于正常（子页面回上一级）
-    }
+    await capturePng('device-back.png')
 
     const logcat = await adb('logcat', '-d', '-t', '600')
     const fatalLines = logcat.stdout.split(/\r?\n/).filter(line => /FATAL EXCEPTION|ANR in com\.ziliaoku|chromium.*Uncaught|net::ERR_FILE_NOT_FOUND/i.test(line))

@@ -41,6 +41,10 @@ function inTauri(): boolean {
 
 /** 当前 WebView 是不是那个悬浮字幕窗口。main.tsx 靠它决定渲染整个 App 还是一条字幕。 */
 export function currentWindowLabel(): string {
+  // 安卓只有一个 WebView，没有第二个字幕窗口（系统级字幕走原生 WindowManager）。
+  // Tauri 在安卓上 metadata.currentWindow.label 会带出桌面配置里的旧值，
+  // 一旦被判成 'subtitle'，整个 App 就退化成一条透明字幕 —— 白屏 + 返回不了就是这么来的。
+  if (typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent)) return 'main'
   if (!inTauri()) return 'main'
   try {
     // 同步读，不需要 await：窗口 label 在 WebView 启动时就定了

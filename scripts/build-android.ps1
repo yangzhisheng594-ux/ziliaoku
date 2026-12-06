@@ -34,11 +34,23 @@ npx vite build
 if ($LASTEXITCODE -ne 0) { throw '前端构建失败' }
 
 if (-not $SkipRust) {
-  Write-Output '-- 2/6 rust 编译（symlink 报错是预期，编译产物已生成）'
+  Write-Output '-- 2/6 rust 编译（前端被编译期内嵌进 so，必须重编才能带上最新前端）'
+  # Tauri 用 generate_context! 在编译期把 dist 嵌进 libapp_lib.so，安卓运行时从 so 取前端。
+  # cargo 不一定感知 dist 变化，强制清掉 app crate 再编，确保新前端真的进 so。
+  # 2026-12-06 白屏事故根因：跳过 rust 重编，so 里一直是旧前端，assets 拷得再对也没用。
+  Push-Location (Join-Path $root 'src-tauri')
+  try { cargo clean -p ziliaoku --target aarch64-linux-android --release 2>&1 | Out-Null } finally { Pop-Location }
   npx tauri android build --apk --target aarch64 2>&1 | Select-Object -Last 6
+} else {
+  Write-Output '-- 2/6 跳过 rust（-SkipRust）：仅当本次没改任何前端时才允许，否则 so 里是旧前端 = 白屏'
 }
 
-Write-Output '-- 3/6 复制前端产物进 assets（漏了这步 = 白屏）'
+Write-Output '-- 3/6 复制前端产物进 assets（先清旧文件，漏了这步 = 白屏）'
+# 旧 hash 的 js 若留在包里，WebView 命中旧缓存的 index.html 时还能加载到旧前端，
+# 新修复永远不生效 —— 2026-12-06 白屏事故的第二根因，必须先清再拷。
+Remove-Item (Join-Path $assets 'assets') -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item (Join-Path $assets 'index.html') -Force -ErrorAction SilentlyContinue
+Get-ChildItem $assets -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in '.png', '.svg' } | Remove-Item -Force
 Copy-Item 'dist\*' $assets -Recurse -Force
 if (-not (Test-Path (Join-Path $assets 'index.html'))) { throw 'assets 里没有 index.html' }
 

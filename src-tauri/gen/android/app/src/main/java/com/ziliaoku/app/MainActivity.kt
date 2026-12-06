@@ -389,15 +389,18 @@ class MainActivity : TauriActivity() {
     webView.settings.mediaPlaybackRequiresUserGesture = false
     webView.webChromeClient = MicPermissionClient(this, webView.webChromeClient)
     webView.clearCache(true)
-    // 版本变了再补一次「清缓存 + 重载」，防止首次加载抢在设置生效之前读了旧资源
-    val installedVersion = packageManager.getPackageInfo(packageName, 0).versionName ?: ""
+    // 只要包被重新安装过就「清缓存 + 重载」一次。
+    // 钥匙必须用 lastUpdateTime 而不是 versionName：同版本号重打包（开发期天天发生）
+    // versionName 不变，旧逻辑就跳过 reload，首次加载抢在 LOAD_NO_CACHE 生效前读了旧缓存，
+    // 于是新包永远显示旧前端 —— 2026-12-06 白屏事故就是这么来的。
+    val installStamp = packageManager.getPackageInfo(packageName, 0).lastUpdateTime
     val prefs = getSharedPreferences("ziliaoku", MODE_PRIVATE)
-    if (prefs.getString("seenVersion", "") != installedVersion) {
-      prefs.edit().putString("seenVersion", installedVersion).apply()
+    if (prefs.getLong("seenInstall", 0L) != installStamp) {
+      prefs.edit().putLong("seenInstall", installStamp).apply()
       webView.postDelayed({
         webView.clearCache(true)
         webView.reload()
-      }, 200)
+      }, 150)
     }
     webView.addJavascriptInterface(BuildBridge(), "BuildInfo")
     // 自带离线模型优先：国产 ROM 没有系统语音服务时，系统 SpeechRecognizer 直接不可用，
@@ -446,8 +449,33 @@ class MainActivity : TauriActivity() {
   }
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
+    // 打不开的白屏只能靠 DevTools 看，release 里也必须允许远程调试：
+    // 一人应用，没有安全顾虑，换来线上可直接 chrome://inspect 排障
+    android.webkit.WebView.setWebContentsDebuggingEnabled(true)
+    bustWebViewCacheOnUpdate()
     super.onCreate(savedInstanceState)
     acceptFiles(intent)
+  }
+
+  /**
+   * 升级 / 重装后清掉 WebView 的 HTTP 缓存。
+   * 2026-12-06 白屏事故根因之一：旧 index.html 命中缓存，新包里的新前端永远加载不出来，
+   * 而前端那套「版本号不一致才清缓存」在同版本重打包时根本不会触发。
+   * 这里用 lastUpdateTime 当钥匙：只要包被重新安装过就清一次，只删缓存目录，
+   * 不碰 localStorage / IndexedDB / 数据库 / 资料文件。
+   */
+  private fun bustWebViewCacheOnUpdate() {
+    runCatching {
+      val prefs = getSharedPreferences("zlk-webview", MODE_PRIVATE)
+      val stamp = packageManager.getPackageInfo(packageName, 0).lastUpdateTime
+      if (prefs.getLong("lastUpdate", 0L) == stamp) return
+      prefs.edit().putLong("lastUpdate", stamp).apply()
+      cacheDir.deleteRecursively()
+      val webViewDir = java.io.File(applicationInfo.dataDir, "app_webview")
+      java.io.File(webViewDir, "Cache").deleteRecursively()
+      java.io.File(webViewDir, "Code Cache").deleteRecursively()
+      java.io.File(webViewDir, "GPUCache").deleteRecursively()
+    }
   }
 
   override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {

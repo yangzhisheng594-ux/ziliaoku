@@ -530,6 +530,22 @@
       "title": "全流程巡检（真点一遍找错）未通过：手机 430：错误 12，警告 0 → [导入] 只导入成功 0/3 份；[阅读] 巡检-照片.png 在书架里找不到，",
       "area": "gate:patrol",
       "roundClosed": 16
+    },
+    {
+      "status": "verified",
+      "severity": "P1",
+      "evidence": [
+        "adb.exe: unknown host service '43345    device product:PJZ110 model:PJZ110 device:OP5D0DL1 transport_id:1:features'"
+      ],
+      "notes": [
+        "R32 首次失败",
+        "R36 门禁通过自动关闭"
+      ],
+      "roundCreated": 32,
+      "id": "GATE-DEVICE",
+      "title": "真机安装启动未通过：adb.exe: unknown host service '43345    device product:PJZ11",
+      "area": "gate:device",
+      "roundClosed": 36
     }
   ]
 }
