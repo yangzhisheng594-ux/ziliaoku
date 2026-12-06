@@ -658,74 +658,128 @@ function PageHeading({ title, subtitle, actions }: { title: string; subtitle?: s
   return <div className="page-heading"><div><h1>{title}</h1>{subtitle && <p>{subtitle}</p>}</div>{actions}</div>
 }
 
-// 书架/资料库共用：长按抬起拖拽排序（点击不置顶），落位丝滑 FLIP 动画。
+// 书架/资料库共用：长按浮起 → 克隆层跟手 → 其余卡片实时让位 → 松手回弹落位（手机桌面同款）
 function useGridReorder(enabled: boolean) {
   const [order, setOrder] = useState<string[]>(() => { try { const v = JSON.parse(localStorage.getItem('ziliaoku-shelf-order') || '[]'); return Array.isArray(v) ? v : [] } catch { return [] } })
   const [dragId, setDragId] = useState<string | null>(null)
-  const [overId, setOverId] = useState<string | null>(null)
-  const overIdRef = useRef<string | null>(null)
   const press = useRef<{ id: string; x: number; y: number; timer: number; armed: boolean } | null>(null)
+  const ghostRef = useRef<HTMLElement | null>(null)
+  const ghostStart = useRef({ x: 0, y: 0, left: 0, top: 0 })
+  const targetRef = useRef<string | null>(null)
   const suppressClick = useRef(false)
   const gridRef = useRef<HTMLDivElement | null>(null)
   const prevRects = useRef<Map<string, DOMRect>>(new Map())
+
   const orderIndex = (id: string) => { const i = order.indexOf(id); return i < 0 ? Number.MAX_SAFE_INTEGER : i }
   const persistOrder = (ids: string[]) => { setOrder(ids); localStorage.setItem('ziliaoku-shelf-order', JSON.stringify(ids)) }
+  const tileOf = (id: string) => gridRef.current?.querySelector<HTMLElement>(`[data-doc-id="${id}"]`) ?? null
+
+  // 把 fromId 插到 toId 的位置；先把所有卡片当前坐标存下来，下一帧做 FLIP
   const commitReorder = (fromId: string, toId: string) => {
     const grid = gridRef.current
-    const ids = grid ? [...grid.querySelectorAll<HTMLElement>('[data-doc-id]')].map(el => el.dataset.docId || '').filter(Boolean) : []
+    if (!grid) return
+    const ids = [...grid.querySelectorAll<HTMLElement>('[data-doc-id]')].map(el => el.dataset.docId || '').filter(Boolean)
     const from = ids.indexOf(fromId); const to = ids.indexOf(toId)
     if (from < 0 || to < 0 || from === to) return
-    if (grid) { const m = new Map<string, DOMRect>(); grid.querySelectorAll<HTMLElement>('[data-doc-id]').forEach(el => { const id = el.dataset.docId; if (id) m.set(id, el.getBoundingClientRect()) }); prevRects.current = m }
+    const m = new Map<string, DOMRect>()
+    grid.querySelectorAll<HTMLElement>('[data-doc-id]').forEach(el => { const id = el.dataset.docId; if (id) m.set(id, el.getBoundingClientRect()) })
+    prevRects.current = m
     ids.splice(from, 1); ids.splice(to, 0, fromId)
     persistOrder(ids)
   }
-  // 落位后做 FLIP：从旧位置平滑滑到新位置
+
+  // 其余卡片从旧位置滑到新位置：这就是「让位」的动画
   useLayoutEffect(() => {
     const grid = gridRef.current; const prev = prevRects.current
     if (!grid || prev.size === 0) return
     grid.querySelectorAll<HTMLElement>('[data-doc-id]').forEach(el => {
-      const id = el.dataset.docId; if (!id) return
+      const id = el.dataset.docId; if (!id || el.classList.contains('is-dragging')) return
       const old = prev.get(id); if (!old) return
       const now = el.getBoundingClientRect()
       const dx = old.left - now.left; const dy = old.top - now.top
-      if (Math.abs(dx) > 1 || Math.abs(dy) > 1) el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'translate(0, 0)' }], { duration: 240, easing: 'cubic-bezier(.2,.8,.2,1)' })
+      if (Math.abs(dx) > 1 || Math.abs(dy) > 1) el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'translate(0,0)' }], { duration: 220, easing: 'cubic-bezier(.2,.8,.2,1)' })
     })
     prevRects.current = new Map()
   }, [order])
-  // 长按进入拖拽后阻止浏览器滚动抢手势（React pointer 事件无法 preventDefault 滚动）
+
+  // 松手：克隆层从手指位置滑回槽位，落定后真身显形
+  const dropGhost = (toRect: DOMRect | null) => {
+    const g = ghostRef.current
+    ghostRef.current = null
+    if (!g) { setDragId(null); press.current = null; return }
+    const finish = () => { g.remove(); setDragId(null); press.current = null }
+    if (!toRect) { g.style.transition = 'opacity .16s ease, transform .16s ease'; g.style.opacity = '0'; window.setTimeout(finish, 170); return }
+    const tx = toRect.left - ghostStart.current.left
+    const ty = toRect.top - ghostStart.current.top
+    g.style.transition = 'transform .22s cubic-bezier(.2,.8,.2,1)'
+    g.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(1)`
+    window.setTimeout(finish, 230)
+  }
+
+  // 抬起后禁止浏览器把 touchmove 拿去滚页面（React pointer 事件拦不住滚动）
   useEffect(() => {
     const el = gridRef.current; if (!el || !enabled) return
     const tm = (e: TouchEvent) => { if (press.current?.armed) e.preventDefault() }
     el.addEventListener('touchmove', tm, { passive: false })
     return () => el.removeEventListener('touchmove', tm)
   }, [enabled])
+
   const handleOpen = (document: DocumentRecord, open: (d: DocumentRecord) => void) => { if (suppressClick.current) { suppressClick.current = false; return } open(document) }
+
   const gridDown = (event: ReactPointerEvent) => {
     if (!enabled) return
     const wrap = (event.target as HTMLElement).closest('.document-tile-wrap') as HTMLElement | null
     const id = wrap?.dataset.docId
-    if (!id) return
+    if (!wrap || !id) return
     if (press.current) window.clearTimeout(press.current.timer)
     const x = event.clientX; const y = event.clientY
-    press.current = { id, x, y, armed: false, timer: window.setTimeout(() => { if (press.current) { press.current.armed = true; setDragId(id); overIdRef.current = null; (navigator as unknown as { vibrate?: (ms: number) => void }).vibrate?.(12) } }, 380) }
+    press.current = {
+      id, x, y, armed: false, timer: window.setTimeout(() => {
+        const p = press.current; if (!p) return
+        const el = tileOf(p.id); if (!el) return
+        const r = el.getBoundingClientRect()
+        const copy = el.cloneNode(true) as HTMLElement
+        copy.classList.add('zlk-drag-ghost')
+        copy.style.left = `${r.left}px`; copy.style.top = `${r.top}px`
+        copy.style.width = `${r.width}px`; copy.style.height = `${r.height}px`
+        document.body.appendChild(copy)
+        ghostRef.current = copy
+        ghostStart.current = { x, y, left: r.left, top: r.top }
+        p.armed = true
+        setDragId(p.id)
+        ;(navigator as unknown as { vibrate?: (ms: number) => void }).vibrate?.(12)
+      }, 320)
+    }
   }
+
   const gridMove = (event: ReactPointerEvent) => {
     const p = press.current; if (!p) return
-    if (!p.armed) { if (Math.abs(event.clientX - p.x) > 12 || Math.abs(event.clientY - p.y) > 12) { window.clearTimeout(p.timer); press.current = null } return }
-    const el = (document.elementFromPoint(event.clientX, event.clientY) as HTMLElement | null)?.closest('.document-tile-wrap') as HTMLElement | null
-    const oid = el?.dataset.docId ?? null
-    const next = oid && oid !== p.id ? oid : null
-    overIdRef.current = next; setOverId(next)
+    if (!p.armed) {
+      if (Math.abs(event.clientX - p.x) > 10 || Math.abs(event.clientY - p.y) > 10) { window.clearTimeout(p.timer); press.current = null }
+      return
+    }
+    const g = ghostRef.current
+    if (g) {
+      const dx = event.clientX - ghostStart.current.x
+      const dy = event.clientY - ghostStart.current.y
+      g.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(1.05)`
+    }
+    const hit = (document.elementFromPoint(event.clientX, event.clientY) as HTMLElement | null)?.closest('.document-tile-wrap') as HTMLElement | null
+    const oid = hit?.dataset.docId ?? null
+    if (oid && oid !== p.id && oid !== targetRef.current) { targetRef.current = oid; commitReorder(p.id, oid) }
+    else if (!oid) targetRef.current = null
   }
+
   const gridUp = () => {
     const p = press.current; if (!p) return
     window.clearTimeout(p.timer)
-    if (p.armed) { suppressClick.current = true; const target = overIdRef.current; if (target) commitReorder(p.id, target); setDragId(null); setOverId(null); overIdRef.current = null }
-    press.current = null
+    if (!p.armed) { press.current = null; return }
+    suppressClick.current = true
+    dropGhost(tileOf(p.id)?.getBoundingClientRect() ?? null)
   }
-  return { orderIndex, dragId, overId, gridRef, handleOpen, gridProps: { onPointerDown: gridDown, onPointerMove: gridMove, onPointerUp: gridUp, onPointerCancel: gridUp } }
-}
 
+  return { orderIndex, dragId, gridRef, handleOpen, gridProps: { onPointerDown: gridDown, onPointerMove: gridMove, onPointerUp: gridUp, onPointerCancel: gridUp } }
+}
 function HomePage({ documents, shelves, search, onSearch, onImport, onOpen, onToggleStar, onLongPress, onNavigate }: {
   documents: DocumentRecord[]; shelves: ShelfRecord[]; search: string; onSearch: (value: string) => void; onImport: () => void; onOpen: (document: DocumentRecord) => void; onToggleStar: (document: DocumentRecord) => void; onLongPress: (document: DocumentRecord, x: number, y: number) => void; onNavigate: (page: Page) => void
 }) {
@@ -747,7 +801,7 @@ function HomePage({ documents, shelves, search, onSearch, onImport, onOpen, onTo
     <div className="shelf-home-heading"><div><span className="eyebrow">资料哭 · 本地书架</span><h1>书架</h1><p>{documents.length} 份资料 · {shelves.length} 个分类</p></div><button className="icon-button shelf-add" aria-label="导入资料" title="导入资料" onClick={onImport}><Plus size={22} /></button></div>
     <div className="book-sort-tabs" role="tablist" aria-label="书架排序">{sortOptions.map(option => <button key={option.id} className={sort === option.id ? 'active' : ''} role="tab" aria-selected={sort === option.id} onClick={() => setSort(option.id)}>{option.label}</button>)}</div>
     {sort === 'category' && shelves.length > 0 && <div className="home-shelf-tabs"><button className={!activeShelf ? 'active' : ''} onClick={() => setActiveShelf(null)}>全部</button>{shelves.map(shelf => <button key={shelf.id} className={activeShelf === shelf.id ? 'active' : ''} onClick={() => setActiveShelf(activeShelf === shelf.id ? null : shelf.id)}>{shelf.name}</button>)}</div>}
-    {visible.length > 0 ? <div ref={drag.gridRef} className={`weread-book-grid${drag.dragId ? ' is-dragging' : ''}`} {...drag.gridProps}>{visible.map((document, index) => <DocumentTile key={document.id} document={document} index={index} onOpen={d => drag.handleOpen(d, onOpen)} onToggleStar={onToggleStar} onLongPress={onLongPress} dragManaged={sort === 'default'} isDragging={drag.dragId === document.id} isDropTarget={drag.overId === document.id} />)}<button className="book-add-tile" onClick={onImport} aria-label="添加资料"><Plus size={42} strokeWidth={1.2} /></button></div> : <div className="weread-empty"><BookOpen size={34} strokeWidth={1.3} /><b>{search ? '没找到相关资料' : '书架还没有书'}</b><button onClick={onImport}><Plus size={17} />添加资料</button></div>}
+    {visible.length > 0 ? <div ref={drag.gridRef} className={`weread-book-grid${drag.dragId ? ' is-dragging' : ''}`} {...drag.gridProps}>{visible.map((document, index) => <DocumentTile key={document.id} document={document} index={index} onOpen={d => drag.handleOpen(d, onOpen)} onToggleStar={onToggleStar} onLongPress={onLongPress} dragManaged={sort === 'default'} isDragging={drag.dragId === document.id} />)}<button className="book-add-tile" onClick={onImport} aria-label="添加资料"><Plus size={42} strokeWidth={1.2} /></button></div> : <div className="weread-empty"><BookOpen size={34} strokeWidth={1.3} /><b>{search ? '没找到相关资料' : '书架还没有书'}</b><button onClick={onImport}><Plus size={17} />添加资料</button></div>}
   </section>
 }
 
@@ -808,7 +862,7 @@ function DocumentsShelf({ documents, mode, onMode, onOpen, onToggleStar, onLongP
       <button className="button button-danger" disabled={!picked.length || batchBusy} onClick={() => void runBatchTrash()}><Trash2 size={15} />{batchBusy ? '处理中…' : '移入最近删除'}</button>
       <button className="button button-secondary" onClick={exitSelect}>退出多选</button>
     </div> : <div className="reference-library-tools"><span>{activeCourse === '全部' ? '全部课程' : activeCourse}</span><div className="view-switch"><button title="封面视图" aria-label="封面视图" className={mode === 'cover' ? 'active' : ''} onClick={() => onMode('cover')}><BookOpen size={16} /></button><button title="网格视图" aria-label="网格视图" className={mode === 'grid' ? 'active' : ''} onClick={() => onMode('grid')}><Grid2X2 size={16} /></button><button title="列表视图" aria-label="列表视图" className={mode === 'list' ? 'active' : ''} onClick={() => onMode('list')}><List size={16} /></button><button title="多选" aria-label="多选" onClick={() => setSelectMode(true)}><Check size={16} /></button></div></div>}
-    {visible.length ? <div ref={drag.gridRef} className={`document-grid mode-${mode} reference-book-grid${drag.dragId ? ' is-dragging' : ''}`} {...drag.gridProps}>{visible.map((document, index) => <DocumentTile key={document.id} document={document} index={index} onOpen={selectMode ? togglePick : d => drag.handleOpen(d, onOpen)} onToggleStar={onToggleStar} onLongPress={selectMode ? () => undefined : onLongPress} selectMode={selectMode} selected={picked.includes(document.id)} dragManaged={!selectMode} isDragging={drag.dragId === document.id} isDropTarget={drag.overId === document.id} />)}{!selectMode && <button className="reference-add-book" onClick={onImport} aria-label="添加资料"><Plus size={30} strokeWidth={1.3} /><span>添加资料</span></button>}</div> : <EmptyState title={search ? '没找到相关资料' : activeCourse === '全部' ? '还没有资料' : '这门课还没有课件'} action={onImport} />}
+    {visible.length ? <div ref={drag.gridRef} className={`document-grid mode-${mode} reference-book-grid${drag.dragId ? ' is-dragging' : ''}`} {...drag.gridProps}>{visible.map((document, index) => <DocumentTile key={document.id} document={document} index={index} onOpen={selectMode ? togglePick : d => drag.handleOpen(d, onOpen)} onToggleStar={onToggleStar} onLongPress={selectMode ? () => undefined : onLongPress} selectMode={selectMode} selected={picked.includes(document.id)} dragManaged={!selectMode} isDragging={drag.dragId === document.id} />)}{!selectMode && <button className="reference-add-book" onClick={onImport} aria-label="添加资料"><Plus size={30} strokeWidth={1.3} /><span>添加资料</span></button>}</div> : <EmptyState title={search ? '没找到相关资料' : activeCourse === '全部' ? '还没有资料' : '这门课还没有课件'} action={onImport} />}
   </section>
 }
 
