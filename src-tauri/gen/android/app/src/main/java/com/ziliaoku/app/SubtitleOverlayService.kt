@@ -47,6 +47,7 @@ class SubtitleOverlayService : Service() {
         private const val PREF_TIP = "ziliaoku-subtitle-tip"
         private const val PREF_UI = "ziliaoku-overlay-ui"
         private const val EMPTY_IDLE = "打开「录课」并开启悬浮字幕后，这里会实时出现老师说的话"
+        private const val MAX_ROWS = 5
         private const val EMPTY_LISTENING = "听着呢…"
 
         @Volatile private var instance: SubtitleOverlayService? = null
@@ -83,7 +84,8 @@ class SubtitleOverlayService : Service() {
     private var card: LinearLayout? = null
     private var stateView: TextView? = null
     private var badgeView: TextView? = null
-    private var textView: TextView? = null
+    private var subtitleScroll: android.widget.ScrollView? = null
+    private var subtitleList: LinearLayout? = null
     private var settingsPanel: LinearLayout? = null
     private var fontSeek: SeekBar? = null
     private var fontValue: TextView? = null
@@ -100,6 +102,14 @@ class SubtitleOverlayService : Service() {
     private var recording = false
     private var engineReady = false
     private var lastText = ""
+
+    // 多行字幕（视觉参考 EyeOpener-Translator, Apache-2.0）：最新一条固定最下沿最亮，历史向上变暗
+    private class Line(var text: String, var done: Boolean)
+    private class Row(val root: LinearLayout, val tv: TextView)
+    private val lines = mutableListOf<Line>()
+    private val rows = mutableListOf<Row>()
+    private var lastBottom = ""
+    private var sliding = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -136,30 +146,84 @@ class SubtitleOverlayService : Service() {
             }
             if (payload.has("text")) {
                 val text = payload.optString("text", "")
-                val tv = textView ?: return@post
-                val shown = when {
-                    text.isNotEmpty() -> text
-                    !recording -> EMPTY_IDLE
-                    else -> EMPTY_LISTENING
-                }
-                if (shown != lastText) {
-                    val isNewSentence = text.isNotEmpty() && !text.startsWith(lastText) && lastText.isNotEmpty()
-                    lastText = shown
-                    tv.text = shown
-                    tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (text.isEmpty()) 14f else bodySp)
-                    tv.setTextColor(if (text.isEmpty()) 0x66FFFFFF else fontColor)
-                    if (isNewSentence) slideIn(tv)
-                }
                 val done = payload.optBoolean("done", false)
+                if (text.isEmpty() && lines.isEmpty()) {
+                    lines.add(Line(if (!recording) EMPTY_IDLE else EMPTY_LISTENING, true))
+                } else if (text.isNotEmpty()) {
+                    val tail = lines.lastOrNull()
+                    if (tail == null || tail.done) lines.add(Line(text, done))
+                    else { tail.text = text; tail.done = done }
+                    while (lines.size > MAX_ROWS) lines.removeAt(0)
+                }
+                lastText = text
+                refreshRows()
                 (card?.background as? GradientDrawable)?.setColor(bgColor(if (done) 0.90f else 0.84f))
             }
         }
     }
 
-    private fun slideIn(tv: TextView) {
-        val shift = tv.lineHeight.toFloat()
-        tv.translationY = shift
-        tv.animate().translationY(0f).setDuration(200).setInterpolator(DecelerateInterpolator()).start()
+    /** 视图复用：行数不变只改文本/颜色；新一条落位整列上滑（参考 EyeOpener）。 */
+    private fun refreshRows() {
+        val list = subtitleList ?: return
+        if (rows.size != lines.size) {
+            list.removeAllViews(); rows.clear()
+            val density = resources.displayMetrics.density
+            for (i in lines.indices) {
+                val row = buildRow(density)
+                row.root.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = if (i == 0) 0 else (8 * density).toInt() }
+                list.addView(row.root); rows.add(row)
+            }
+        }
+        for (i in lines.indices) {
+            val row = rows[i]; val line = lines[i]
+            val isLatest = i == lines.lastIndex
+            if (row.tv.text.toString() != line.text) row.tv.text = line.text
+            row.tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (line.text == EMPTY_IDLE || line.text == EMPTY_LISTENING) 14f else bodySp)
+            val color = when {
+                line.text == EMPTY_IDLE || line.text == EMPTY_LISTENING -> 0x66FFFFFF
+                isLatest -> fontColor
+                else -> 0x99FFFFFF.toInt()
+            }
+            if (row.tv.currentTextColor != color) row.tv.setTextColor(color)
+        }
+        val bottom = lines.lastOrNull()?.text ?: ""
+        val isNewRow = bottom.isNotEmpty() && !bottom.startsWith(lastBottom) && lastBottom.isNotEmpty()
+        lastBottom = bottom
+        if (isNewRow) slideUp()
+        scrollToBottom()
+    }
+
+    /** 一行＝蓝绿渐变侧边条＋文本（EyeOpener 同款）。 */
+    private fun buildRow(density: Float): Row {
+        val tv = TextView(this).apply {
+            setLineSpacing((3 * density), 1.0f)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = (8 * density).toInt() }
+        }
+        val bar = View(this).apply {
+            layoutParams = LinearLayout.LayoutParams((4 * density).toInt(), LinearLayout.LayoutParams.MATCH_PARENT)
+            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.parseColor("#4DD0E1"), Color.parseColor("#81C784"))).apply { cornerRadius = 2 * density }
+        }
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(bar); addView(tv)
+        }
+        return Row(root, tv)
+    }
+
+    private fun slideUp() {
+        val list = subtitleList ?: return
+        list.post {
+            if (sliding) return@post
+            val shift = (rows.lastOrNull()?.root?.height ?: 0).takeIf { it > 0 }?.toFloat() ?: (24 * resources.displayMetrics.density)
+            sliding = true
+            list.translationY = shift
+            list.animate().translationY(0f).setDuration(200).setInterpolator(DecelerateInterpolator()).withEndAction { sliding = false }.start()
+        }
+    }
+
+    private fun scrollToBottom() {
+        subtitleScroll?.post { subtitleScroll?.scrollTo(0, subtitleList?.height ?: 0) }
     }
 
     private fun updateStateText() {
@@ -190,10 +254,7 @@ class SubtitleOverlayService : Service() {
     }
 
     private fun applyPersonalization() {
-        textView?.setTextSize(TypedValue.COMPLEX_UNIT_SP, bodySp)
-        if (lastText.isNotEmpty() && lastText != EMPTY_IDLE && lastText != EMPTY_LISTENING) {
-            textView?.setTextColor(fontColor)
-        }
+        refreshRows()
         (card?.background as? GradientDrawable)?.setColor(bgColor(0.84f))
         badgeView?.text = bodySp.roundToInt().toString()
         fontValue?.text = bodySp.roundToInt().toString()
@@ -260,16 +321,16 @@ class SubtitleOverlayService : Service() {
         topRow.addView(backBtn)
         topRow.addView(cancelBtn)
 
-        val body = TextView(this).apply {
-            text = EMPTY_IDLE
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            setTextColor(0x66FFFFFF)
-            maxLines = 6
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            setLineSpacing(dp(3).toFloat(), 1.0f)
-            setPadding(0, dp(6), 0, dp(2))
+        // 多行字幕区（EyeOpener 同款）：滚动容器＋行列表，最新贴底
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        subtitleList = list
+        val scroll = android.widget.ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            addView(list, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(150)).apply { topMargin = dp(6) }
         }
-        textView = body
+        subtitleScroll = scroll
+        list.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom -> if (bottom - top != oldBottom - oldTop) scrollToBottom() }
 
         // 个性化设置面板（默认收起，⚙ 或轻点窗体展开）
         val panel = LinearLayout(this).apply {
@@ -337,7 +398,7 @@ class SubtitleOverlayService : Service() {
         resizeRow.addView(resizeGlyph)
 
         cardView.addView(topRow)
-        cardView.addView(body)
+        cardView.addView(scroll)
         cardView.addView(panel)
         cardView.addView(resizeRow)
         container.addView(cardView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
