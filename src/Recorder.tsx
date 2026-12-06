@@ -241,6 +241,14 @@ export function Recorder({ initialOpenId }: { initialOpenId?: string } = {}) {
   const subtitleReady = subtitleSupported()
   // 安卓没有「显示在其他应用上层」授权时点不开，需要先跳设置页
   const overlayNeedsPermission = () => subtitleReady && !overlayPermissionGranted()
+  // 原生悬浮窗被用户✕关掉时回传这里，把前端开关同步复位（录音不受影响）
+  useEffect(() => {
+    ;(window as unknown as { __zlkSubtitleClosed?: () => void }).__zlkSubtitleClosed = () => {
+      subtitleOnRef.current = false
+      setSubtitleOn(false)
+    }
+    return () => { delete (window as unknown as { __zlkSubtitleClosed?: () => void }).__zlkSubtitleClosed }
+  }, [])
 
   const load = useCallback(async () => {
     const rows = await getAll<Recording>('recordings')

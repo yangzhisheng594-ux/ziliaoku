@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode, type PointerEvent as ReactPointerEvent } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type PointerEvent as ReactPointerEvent } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { ErrorBoundary } from './ErrorBoundary'
 import {
@@ -658,42 +658,56 @@ function PageHeading({ title, subtitle, actions }: { title: string; subtitle?: s
   return <div className="page-heading"><div><h1>{title}</h1>{subtitle && <p>{subtitle}</p>}</div>{actions}</div>
 }
 
-function HomePage({ documents, shelves, search, onSearch, onImport, onOpen, onToggleStar, onLongPress, onNavigate }: {
-  documents: DocumentRecord[]; shelves: ShelfRecord[]; search: string; onSearch: (value: string) => void; onImport: () => void; onOpen: (document: DocumentRecord) => void; onToggleStar: (document: DocumentRecord) => void; onLongPress: (document: DocumentRecord, x: number, y: number) => void; onNavigate: (page: Page) => void
-}) {
-  const [sort, setSort] = useState<'default' | 'progress' | 'name' | 'category'>('default')
-  const [activeShelf, setActiveShelf] = useState<string | null>(null)
-  // 手动排序：点开的资料不再自动置顶，只有拖拽才改顺序，顺序记在本机
+// 书架/资料库共用：长按抬起拖拽排序（点击不置顶），落位丝滑 FLIP 动画。
+function useGridReorder(enabled: boolean) {
   const [order, setOrder] = useState<string[]>(() => { try { const v = JSON.parse(localStorage.getItem('ziliaoku-shelf-order') || '[]'); return Array.isArray(v) ? v : [] } catch { return [] } })
   const [dragId, setDragId] = useState<string | null>(null)
   const [overId, setOverId] = useState<string | null>(null)
   const overIdRef = useRef<string | null>(null)
   const press = useRef<{ id: string; x: number; y: number; timer: number; armed: boolean } | null>(null)
   const suppressClick = useRef(false)
+  const gridRef = useRef<HTMLDivElement | null>(null)
+  const prevRects = useRef<Map<string, DOMRect>>(new Map())
   const orderIndex = (id: string) => { const i = order.indexOf(id); return i < 0 ? Number.MAX_SAFE_INTEGER : i }
-  const visible = documents.filter(document => !activeShelf || document.shelfIds.includes(activeShelf)).sort((a, b) => {
-    if (sort === 'progress') return b.progress - a.progress || b.importedAt - a.importedAt
-    if (sort === 'name') return a.name.localeCompare(b.name, 'zh-CN')
-    if (sort === 'category') return (a.course || '个人资料').localeCompare(b.course || '个人资料', 'zh-CN') || a.name.localeCompare(b.name, 'zh-CN')
-    return orderIndex(a.id) - orderIndex(b.id) || b.importedAt - a.importedAt
-  })
   const persistOrder = (ids: string[]) => { setOrder(ids); localStorage.setItem('ziliaoku-shelf-order', JSON.stringify(ids)) }
   const commitReorder = (fromId: string, toId: string) => {
-    const ids = visible.map(d => d.id)
+    const grid = gridRef.current
+    const ids = grid ? [...grid.querySelectorAll<HTMLElement>('[data-doc-id]')].map(el => el.dataset.docId || '').filter(Boolean) : []
     const from = ids.indexOf(fromId); const to = ids.indexOf(toId)
     if (from < 0 || to < 0 || from === to) return
+    if (grid) { const m = new Map<string, DOMRect>(); grid.querySelectorAll<HTMLElement>('[data-doc-id]').forEach(el => { const id = el.dataset.docId; if (id) m.set(id, el.getBoundingClientRect()) }); prevRects.current = m }
     ids.splice(from, 1); ids.splice(to, 0, fromId)
     persistOrder(ids)
   }
-  const handleOpen = (document: DocumentRecord) => { if (suppressClick.current) { suppressClick.current = false; return } onOpen(document) }
+  // 落位后做 FLIP：从旧位置平滑滑到新位置
+  useLayoutEffect(() => {
+    const grid = gridRef.current; const prev = prevRects.current
+    if (!grid || prev.size === 0) return
+    grid.querySelectorAll<HTMLElement>('[data-doc-id]').forEach(el => {
+      const id = el.dataset.docId; if (!id) return
+      const old = prev.get(id); if (!old) return
+      const now = el.getBoundingClientRect()
+      const dx = old.left - now.left; const dy = old.top - now.top
+      if (Math.abs(dx) > 1 || Math.abs(dy) > 1) el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'translate(0, 0)' }], { duration: 240, easing: 'cubic-bezier(.2,.8,.2,1)' })
+    })
+    prevRects.current = new Map()
+  }, [order])
+  // 长按进入拖拽后阻止浏览器滚动抢手势（React pointer 事件无法 preventDefault 滚动）
+  useEffect(() => {
+    const el = gridRef.current; if (!el || !enabled) return
+    const tm = (e: TouchEvent) => { if (press.current?.armed) e.preventDefault() }
+    el.addEventListener('touchmove', tm, { passive: false })
+    return () => el.removeEventListener('touchmove', tm)
+  }, [enabled])
+  const handleOpen = (document: DocumentRecord, open: (d: DocumentRecord) => void) => { if (suppressClick.current) { suppressClick.current = false; return } open(document) }
   const gridDown = (event: ReactPointerEvent) => {
-    if (sort !== 'default') return
+    if (!enabled) return
     const wrap = (event.target as HTMLElement).closest('.document-tile-wrap') as HTMLElement | null
     const id = wrap?.dataset.docId
     if (!id) return
     if (press.current) window.clearTimeout(press.current.timer)
     const x = event.clientX; const y = event.clientY
-    press.current = { id, x, y, armed: false, timer: window.setTimeout(() => { if (press.current) { press.current.armed = true; setDragId(id); overIdRef.current = null; (navigator as unknown as { vibrate?: (ms: number) => void }).vibrate?.(12) } }, 420) }
+    press.current = { id, x, y, armed: false, timer: window.setTimeout(() => { if (press.current) { press.current.armed = true; setDragId(id); overIdRef.current = null; (navigator as unknown as { vibrate?: (ms: number) => void }).vibrate?.(12) } }, 380) }
   }
   const gridMove = (event: ReactPointerEvent) => {
     const p = press.current; if (!p) return
@@ -709,6 +723,21 @@ function HomePage({ documents, shelves, search, onSearch, onImport, onOpen, onTo
     if (p.armed) { suppressClick.current = true; const target = overIdRef.current; if (target) commitReorder(p.id, target); setDragId(null); setOverId(null); overIdRef.current = null }
     press.current = null
   }
+  return { orderIndex, dragId, overId, gridRef, handleOpen, gridProps: { onPointerDown: gridDown, onPointerMove: gridMove, onPointerUp: gridUp, onPointerCancel: gridUp } }
+}
+
+function HomePage({ documents, shelves, search, onSearch, onImport, onOpen, onToggleStar, onLongPress, onNavigate }: {
+  documents: DocumentRecord[]; shelves: ShelfRecord[]; search: string; onSearch: (value: string) => void; onImport: () => void; onOpen: (document: DocumentRecord) => void; onToggleStar: (document: DocumentRecord) => void; onLongPress: (document: DocumentRecord, x: number, y: number) => void; onNavigate: (page: Page) => void
+}) {
+  const [sort, setSort] = useState<'default' | 'progress' | 'name' | 'category'>('default')
+  const [activeShelf, setActiveShelf] = useState<string | null>(null)
+  const drag = useGridReorder(sort === 'default')
+  const visible = documents.filter(document => !activeShelf || document.shelfIds.includes(activeShelf)).sort((a, b) => {
+    if (sort === 'progress') return b.progress - a.progress || b.importedAt - a.importedAt
+    if (sort === 'name') return a.name.localeCompare(b.name, 'zh-CN')
+    if (sort === 'category') return (a.course || '个人资料').localeCompare(b.course || '个人资料', 'zh-CN') || a.name.localeCompare(b.name, 'zh-CN')
+    return drag.orderIndex(a.id) - drag.orderIndex(b.id) || b.importedAt - a.importedAt
+  })
   const sortOptions: { id: typeof sort; label: string }[] = [
     { id: 'default', label: '默认' }, { id: 'progress', label: '进度' }, { id: 'name', label: '书名' }, { id: 'category', label: '分类' },
   ]
@@ -718,7 +747,7 @@ function HomePage({ documents, shelves, search, onSearch, onImport, onOpen, onTo
     <div className="shelf-home-heading"><div><span className="eyebrow">资料哭 · 本地书架</span><h1>书架</h1><p>{documents.length} 份资料 · {shelves.length} 个分类</p></div><button className="icon-button shelf-add" aria-label="导入资料" title="导入资料" onClick={onImport}><Plus size={22} /></button></div>
     <div className="book-sort-tabs" role="tablist" aria-label="书架排序">{sortOptions.map(option => <button key={option.id} className={sort === option.id ? 'active' : ''} role="tab" aria-selected={sort === option.id} onClick={() => setSort(option.id)}>{option.label}</button>)}</div>
     {sort === 'category' && shelves.length > 0 && <div className="home-shelf-tabs"><button className={!activeShelf ? 'active' : ''} onClick={() => setActiveShelf(null)}>全部</button>{shelves.map(shelf => <button key={shelf.id} className={activeShelf === shelf.id ? 'active' : ''} onClick={() => setActiveShelf(activeShelf === shelf.id ? null : shelf.id)}>{shelf.name}</button>)}</div>}
-    {visible.length > 0 ? <div className={`weread-book-grid${dragId ? ' is-dragging' : ''}`} onPointerDown={gridDown} onPointerMove={gridMove} onPointerUp={gridUp} onPointerCancel={gridUp}>{visible.map((document, index) => <DocumentTile key={document.id} document={document} index={index} onOpen={handleOpen} onToggleStar={onToggleStar} onLongPress={onLongPress} dragManaged={sort === 'default'} isDragging={dragId === document.id} isDropTarget={overId === document.id} />)}<button className="book-add-tile" onClick={onImport} aria-label="添加资料"><Plus size={42} strokeWidth={1.2} /></button></div> : <div className="weread-empty"><BookOpen size={34} strokeWidth={1.3} /><b>{search ? '没找到相关资料' : '书架还没有书'}</b><button onClick={onImport}><Plus size={17} />添加资料</button></div>}
+    {visible.length > 0 ? <div ref={drag.gridRef} className={`weread-book-grid${drag.dragId ? ' is-dragging' : ''}`} {...drag.gridProps}>{visible.map((document, index) => <DocumentTile key={document.id} document={document} index={index} onOpen={d => drag.handleOpen(d, onOpen)} onToggleStar={onToggleStar} onLongPress={onLongPress} dragManaged={sort === 'default'} isDragging={drag.dragId === document.id} isDropTarget={drag.overId === document.id} />)}<button className="book-add-tile" onClick={onImport} aria-label="添加资料"><Plus size={42} strokeWidth={1.2} /></button></div> : <div className="weread-empty"><BookOpen size={34} strokeWidth={1.3} /><b>{search ? '没找到相关资料' : '书架还没有书'}</b><button onClick={onImport}><Plus size={17} />添加资料</button></div>}
   </section>
 }
 
@@ -755,10 +784,12 @@ function DocumentsShelf({ documents, mode, onMode, onOpen, onToggleStar, onLongP
   const [batchBusy, setBatchBusy] = useState(false)
   const courses = useMemo(() => [...new Set(documents.map(document => document.course).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh-CN')), [documents])
   useEffect(() => { if (activeCourse !== '全部' && !courses.includes(activeCourse)) setActiveCourse('全部') }, [activeCourse, courses])
+  const drag = useGridReorder(!selectMode)
   const visible = useMemo(() => [...documents].sort((a, b) => {
+    const manual = drag.orderIndex(a.id) - drag.orderIndex(b.id)
     const flag = flagOrder(b) - flagOrder(a)
-    return flag || (a.course || '个人资料').localeCompare(b.course || '个人资料', 'zh-CN') || b.importedAt - a.importedAt
-  }).filter(document => activeCourse === '全部' || document.course === activeCourse), [documents, activeCourse])
+    return manual || flag || (a.course || '个人资料').localeCompare(b.course || '个人资料', 'zh-CN') || b.importedAt - a.importedAt
+  }).filter(document => activeCourse === '全部' || document.course === activeCourse), [documents, activeCourse, drag.orderIndex])
   const exitSelect = () => { setSelectMode(false); setPicked([]) }
   const togglePick = (document: DocumentRecord) => setPicked(previous => previous.includes(document.id) ? previous.filter(id => id !== document.id) : [...previous, document.id])
   const runBatchTrash = async () => {
@@ -777,7 +808,7 @@ function DocumentsShelf({ documents, mode, onMode, onOpen, onToggleStar, onLongP
       <button className="button button-danger" disabled={!picked.length || batchBusy} onClick={() => void runBatchTrash()}><Trash2 size={15} />{batchBusy ? '处理中…' : '移入最近删除'}</button>
       <button className="button button-secondary" onClick={exitSelect}>退出多选</button>
     </div> : <div className="reference-library-tools"><span>{activeCourse === '全部' ? '全部课程' : activeCourse}</span><div className="view-switch"><button title="封面视图" aria-label="封面视图" className={mode === 'cover' ? 'active' : ''} onClick={() => onMode('cover')}><BookOpen size={16} /></button><button title="网格视图" aria-label="网格视图" className={mode === 'grid' ? 'active' : ''} onClick={() => onMode('grid')}><Grid2X2 size={16} /></button><button title="列表视图" aria-label="列表视图" className={mode === 'list' ? 'active' : ''} onClick={() => onMode('list')}><List size={16} /></button><button title="多选" aria-label="多选" onClick={() => setSelectMode(true)}><Check size={16} /></button></div></div>}
-    {visible.length ? <div className={`document-grid mode-${mode} reference-book-grid`}>{visible.map((document, index) => <DocumentTile key={document.id} document={document} index={index} onOpen={selectMode ? togglePick : onOpen} onToggleStar={onToggleStar} onLongPress={selectMode ? () => undefined : onLongPress} selectMode={selectMode} selected={picked.includes(document.id)} />)}{!selectMode && <button className="reference-add-book" onClick={onImport} aria-label="添加资料"><Plus size={30} strokeWidth={1.3} /><span>添加资料</span></button>}</div> : <EmptyState title={search ? '没找到相关资料' : activeCourse === '全部' ? '还没有资料' : '这门课还没有课件'} action={onImport} />}
+    {visible.length ? <div ref={drag.gridRef} className={`document-grid mode-${mode} reference-book-grid${drag.dragId ? ' is-dragging' : ''}`} {...drag.gridProps}>{visible.map((document, index) => <DocumentTile key={document.id} document={document} index={index} onOpen={selectMode ? togglePick : d => drag.handleOpen(d, onOpen)} onToggleStar={onToggleStar} onLongPress={selectMode ? () => undefined : onLongPress} selectMode={selectMode} selected={picked.includes(document.id)} dragManaged={!selectMode} isDragging={drag.dragId === document.id} isDropTarget={drag.overId === document.id} />)}{!selectMode && <button className="reference-add-book" onClick={onImport} aria-label="添加资料"><Plus size={30} strokeWidth={1.3} /><span>添加资料</span></button>}</div> : <EmptyState title={search ? '没找到相关资料' : activeCourse === '全部' ? '还没有资料' : '这门课还没有课件'} action={onImport} />}
   </section>
 }
 
@@ -841,7 +872,7 @@ function DocumentTile({ document, index, onOpen, onToggleStar, onLongPress, sele
     onPointerMove={event => cancelPress(event.clientX, event.clientY)}
     onPointerUp={() => window.clearTimeout(pressTimer.current)}
     onPointerCancel={() => window.clearTimeout(pressTimer.current)}
-    onContextMenu={event => { event.preventDefault(); onLongPress?.(document, event.clientX, event.clientY) }}
+    onContextMenu={event => { event.preventDefault(); if (dragManaged) return; onLongPress?.(document, event.clientX, event.clientY) }}
     onDragStart={event => event.preventDefault()}><div className={`document-cover ${colorClass} ${coverUrl ? 'has-real-cover' : ''}`}>{document.pinnedAt && <span className="tile-flag tile-flag-pin">置顶</span>}{coverUrl ? <><img className="real-document-cover" src={coverUrl} alt="" />{coursePdf && <div className="course-cover-title"><span>{courseMeta.chapter || '课件'}</span><strong>{courseMeta.title}</strong></div>}</> : <><div className="cover-topline"><span>{document.extension.toUpperCase()}</span><button type="button" className="tile-more" aria-label="更多操作" onClick={event => { event.stopPropagation(); onLongPress?.(document, event.clientX, event.clientY) }}><MoreHorizontal size={16} /></button></div><div className="cover-decoration">{icon}</div><div className="cover-title">{document.name.replace(/\.[^.]+$/, '').slice(0, 30)}</div><div className="cover-footer"><span>{document.course || '个人资料'}</span><span className="cover-rule" /></div></>}{document.progress > 0 && <div className="reading-progress"><i style={{ width: `${document.progress}%` }} /></div>}</div><div className="document-info"><b title={document.name}>{coursePdf ? courseMeta.title : document.name.replace(/\.[^.]+$/, '')}</b><span>{coursePdf ? `${courseMeta.chapter || '课件'} · ${document.course}` : document.course || formatDate(document.lastReadAt ?? document.importedAt)}</span></div></button>{onToggleStar && <button type="button" className={`document-star${document.starredAt ? ' is-starred' : ''}`} aria-label={document.starredAt ? `取消收藏${document.name}` : `收藏${document.name}`} aria-pressed={Boolean(document.starredAt)} title={document.starredAt ? '取消收藏' : '收藏'} onClick={event => { event.stopPropagation(); onToggleStar(document) }}><Star size={15} fill={document.starredAt ? 'currentColor' : 'none'} /></button>}</div>
 }
 

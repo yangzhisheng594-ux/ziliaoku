@@ -14,89 +14,92 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.os.SystemClock
 import android.provider.Settings
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import org.json.JSONObject
-import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
  * 系统级悬浮字幕。
  *
- * 为什么必须是原生服务：WebView 里画得再漂亮也出不了自己的窗口，
- * 压不到雨课堂/微信/浏览器上面。只能走 WindowManager 加一个系统级窗口。
- *
- * 几个关键取舍：
- * - 用前台服务承载：安卓 8 以后后台进程会被掐，录音还在跑但字幕消失是最难解释的 bug。
- * - 窗口不抢焦点（NOT_FOCUSABLE）：老师正在放 PPT，任何一点焦点转移都会让放映退出全屏。
- * - 隐藏只移除 View，不 stopSelf：重新 addView 是毫秒级，重建服务要几百毫秒且会闪通知。
- * - 拖动/双击都自己算：系统级窗口拿不到正常的手势回调，得在 onTouch 里自己判阈值。
+ * 手势/关闭/缩放架构参考 EyeOpener-Translator (Apache-2.0)：
+ * 根容器 [OverlayRootLayout] 旁路观察触摸，按钮用真实 click 监听（✕ 一定能关），
+ * 拖动/缩放由观察者状态机驱动并在进入手势后拦截，互不抢事件。
+ * 轻点窗体或⚙打开个性化设置（字号/透明度/字色），右下角热区缩放，整窗可拖。
  */
 class SubtitleOverlayService : Service() {
 
     companion object {
         private const val CHANNEL_ID = "ziliaoku-subtitle"
         private const val NOTIFICATION_ID = 40731
-        private const val PREF_KEY = "ziliaoku-subtitle-tip"
+        private const val PREF_TIP = "ziliaoku-subtitle-tip"
+        private const val PREF_UI = "ziliaoku-overlay-ui"
         private const val EMPTY_IDLE = "打开「录课」并开启悬浮字幕后，这里会实时出现老师说的话"
         private const val EMPTY_LISTENING = "听着呢…"
 
-        @Volatile
-        private var instance: SubtitleOverlayService? = null
-
-        @Volatile
-        private var pending: String? = null
+        @Volatile private var instance: SubtitleOverlayService? = null
+        @Volatile private var pending: String? = null
+        // 用户主动✕/前端关闭后记下来：录音的周期推送不许把浮窗偷偷重建（否则✕像关不掉）
+        @Volatile private var userClosed = false
+        // 由 MainActivity 注入：把「用户关了浮窗」回传 WebView，让前端开关同步复位
+        @Volatile var jsEvaluator: ((String) -> Unit)? = null
 
         fun canDraw(context: Context): Boolean = Settings.canDrawOverlays(context)
 
-        /** 推一条字幕。服务没起来就先启动它，把第一条内容带过去。 */
         fun push(context: Context, json: String) {
+            val show = runCatching { JSONObject(json).optBoolean("show", false) }.getOrDefault(false)
+            if (show) userClosed = false
+            else if (userClosed) return
             val service = instance
-            if (service != null) {
-                service.render(json)
-                return
-            }
+            if (service != null) { service.render(json); return }
             pending = json
-            val intent = Intent(context, SubtitleOverlayService::class.java)
-            runCatching { ContextCompat.startForegroundService(context, intent) }
+            runCatching {
+                ContextCompat.startForegroundService(context, Intent(context, SubtitleOverlayService::class.java))
+            }
         }
 
         fun hide(context: Context) {
             pending = null
+            userClosed = true
             instance?.teardown()
         }
     }
 
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var windowManager: WindowManager
-    private var root: LinearLayout? = null
+    private var root: OverlayRootLayout? = null
+    private var card: LinearLayout? = null
     private var stateView: TextView? = null
+    private var badgeView: TextView? = null
     private var textView: TextView? = null
+    private var settingsPanel: LinearLayout? = null
+    private var fontSeek: SeekBar? = null
+    private var fontValue: TextView? = null
+    private var alphaSeek: SeekBar? = null
     private var params: WindowManager.LayoutParams? = null
     private var started = false
-    // 缩放：用户拖右下角手柄改窗口宽度，字号随宽度等比缩放
-    private var bodySp = 20f
-    private var baseWidth = 0
 
-    private var downRawX = 0f
-    private var downRawY = 0f
-    private var startX = 0
-    private var startY = 0
-    private var dragging = false
-    private var lastTapAt = 0L
+    // 个性化（持久化）
+    private var bodySp = 20f
+    private var bgAlpha = 0.84f
+    private var fontColor = Color.WHITE
+    private var baseWidth = 0
 
     private var recording = false
     private var engineReady = false
+    private var lastText = ""
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -104,17 +107,13 @@ class SubtitleOverlayService : Service() {
         super.onCreate()
         instance = this
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        loadUiPrefs()
         startForegroundSafely()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val first = pending
-        if (first != null) {
-            render(first)
-        } else if (root == null) {
-            buildOverlay()
-        }
-        // 用户关掉就别再被系统拉起来：拉起来是个没内容的空壳，反而像 bug
+        if (first != null) render(first) else if (root == null) buildOverlay()
         return START_NOT_STICKY
     }
 
@@ -137,18 +136,30 @@ class SubtitleOverlayService : Service() {
             }
             if (payload.has("text")) {
                 val text = payload.optString("text", "")
-                // 只显示最新一段：不再保留上一句灰字，避免用户看到「上一段内容」
-                textView?.text = when {
+                val tv = textView ?: return@post
+                val shown = when {
                     text.isNotEmpty() -> text
                     !recording -> EMPTY_IDLE
                     else -> EMPTY_LISTENING
                 }
-                textView?.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (text.isEmpty()) 14f else bodySp)
-                textView?.setTextColor(if (text.isEmpty()) 0x66FFFFFF else Color.WHITE)
+                if (shown != lastText) {
+                    val isNewSentence = text.isNotEmpty() && !text.startsWith(lastText) && lastText.isNotEmpty()
+                    lastText = shown
+                    tv.text = shown
+                    tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (text.isEmpty()) 14f else bodySp)
+                    tv.setTextColor(if (text.isEmpty()) 0x66FFFFFF else fontColor)
+                    if (isNewSentence) slideIn(tv)
+                }
                 val done = payload.optBoolean("done", false)
-                (root?.background as? GradientDrawable)?.setColor(if (done) 0xBD141416.toInt() else 0xD6141416.toInt())
+                (card?.background as? GradientDrawable)?.setColor(bgColor(if (done) 0.90f else 0.84f))
             }
         }
+    }
+
+    private fun slideIn(tv: TextView) {
+        val shift = tv.lineHeight.toFloat()
+        tv.translationY = shift
+        tv.animate().translationY(0f).setDuration(200).setInterpolator(DecelerateInterpolator()).start()
     }
 
     private fun updateStateText() {
@@ -159,186 +170,290 @@ class SubtitleOverlayService : Service() {
         }
     }
 
+    /* ───────────── 个性化 ───────────── */
+
+    private fun loadUiPrefs() {
+        val p = getSharedPreferences(PREF_UI, MODE_PRIVATE)
+        bodySp = p.getFloat("font", 20f)
+        bgAlpha = p.getFloat("alpha", 0.84f)
+        fontColor = p.getInt("color", Color.WHITE)
+    }
+
+    private fun saveUiPrefs() {
+        getSharedPreferences(PREF_UI, MODE_PRIVATE).edit()
+            .putFloat("font", bodySp).putFloat("alpha", bgAlpha).putInt("color", fontColor).apply()
+    }
+
+    private fun bgColor(mult: Float): Int {
+        val a = ((0.4f + bgAlpha * 0.6f) * mult * 255).roundToInt().coerceIn(0, 255)
+        return (a shl 24) or 0x141416
+    }
+
+    private fun applyPersonalization() {
+        textView?.setTextSize(TypedValue.COMPLEX_UNIT_SP, bodySp)
+        if (lastText.isNotEmpty() && lastText != EMPTY_IDLE && lastText != EMPTY_LISTENING) {
+            textView?.setTextColor(fontColor)
+        }
+        (card?.background as? GradientDrawable)?.setColor(bgColor(0.84f))
+        badgeView?.text = bodySp.roundToInt().toString()
+        fontValue?.text = bodySp.roundToInt().toString()
+    }
+
     /* ───────────── 窗口 ───────────── */
 
     private fun buildOverlay() {
         if (root != null) return
         val density = resources.displayMetrics.density
-        fun dp(value: Int) = (value * density).toInt()
+        fun dp(v: Int) = (v * density).toInt()
+        val screenWidth = resources.displayMetrics.widthPixels
 
-        val card = LinearLayout(this).apply {
+        val container = OverlayRootLayout(this)
+
+        val cardView = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            val padH = dp(16)
-            val padV = dp(10)
-            setPadding(padH, padV, padH, padV + dp(2))
+            setPadding(dp(14), dp(8), dp(14), dp(8))
             background = GradientDrawable().apply {
                 cornerRadius = dp(20).toFloat()
-                setColor(0xD6141416.toInt())
+                setColor(bgColor(0.84f))
                 setStroke(max(1, dp(1)), 0x1AFFFFFF)
             }
         }
+        card = cardView
 
-        // 头部一行：左状态字 + 右关闭按钮（明确可点，不再只靠双击）
-        val headRow = LinearLayout(this).apply {
+        // 顶部功能区：字号徽标 + 状态 + 设置/返回/取消（真实 click，✕ 必能关）
+        val topRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val head = TextView(this).apply {
-            text = "正在识别"
+        val badge = TextView(this).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setTextColor(0xFF9EC9FF.toInt())
+            background = GradientDrawable().apply { cornerRadius = dp(8).toFloat(); setColor(0x331A73E8) }
+            setPadding(dp(8), dp(3), dp(8), dp(3))
+            text = bodySp.roundToInt().toString()
+        }
+        badgeView = badge
+        val state = TextView(this).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             setTextColor(0x9EFFFFFF.toInt())
             maxLines = 1
+            setPadding(dp(8), 0, 0, 0)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
-        stateView = head
-        val close = TextView(this).apply {
-            text = "✕"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            setTextColor(0xB3FFFFFF.toInt())
-            setPadding(dp(10), dp(2), dp(2), dp(2))
-            contentDescription = "关闭悬浮字幕"
-            setOnClickListener { teardown() }
-        }
-        headRow.addView(head)
-        headRow.addView(close)
+        stateView = state
+        fun actionBtn(glyph: String, desc: String, onClick: () -> Unit): TextView =
+            TextView(this).apply {
+                text = glyph
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                setTextColor(0xB3FFFFFF.toInt())
+                gravity = Gravity.CENTER
+                minWidth = dp(40); minHeight = dp(36)
+                contentDescription = desc
+                setOnClickListener { onClick() }
+            }
+        val settingsBtn = actionBtn("⚙", "字幕设置") { toggleSettings() }
+        val backBtn = actionBtn("←", "返回应用") { goApp() }
+        val cancelBtn = actionBtn("✕", "关闭悬浮字幕") { teardown() }
+        topRow.addView(badge)
+        topRow.addView(state)
+        topRow.addView(settingsBtn)
+        topRow.addView(backBtn)
+        topRow.addView(cancelBtn)
 
         val body = TextView(this).apply {
             text = EMPTY_IDLE
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             setTextColor(0x66FFFFFF)
-            maxLines = 4
+            maxLines = 6
             ellipsize = android.text.TextUtils.TruncateAt.END
             setLineSpacing(dp(3).toFloat(), 1.0f)
+            setPadding(0, dp(6), 0, dp(2))
         }
         textView = body
 
-        // 右下角缩放手柄：拖动改窗口宽度，字号等比缩放
-        val resizeRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.END
+        // 个性化设置面板（默认收起，⚙ 或轻点窗体展开）
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(0, dp(8), 0, dp(4))
         }
-        val resize = TextView(this).apply {
-            text = "⤢"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setTextColor(0x80FFFFFF.toInt())
-            setPadding(dp(12), dp(4), dp(2), dp(2))
-            contentDescription = "拖动调整字幕大小"
+        settingsPanel = panel
+        val fontRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val fontLabel = TextView(this).apply { text = "字号"; setTextColor(0x9EFFFFFF.toInt()); setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f) }
+        val fSeek = SeekBar(this).apply {
+            max = 20; progress = (bodySp - 12f).roundToInt().coerceIn(0, 20)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
-        resizeRow.addView(resize)
+        fontSeek = fSeek
+        val fVal = TextView(this).apply { text = bodySp.roundToInt().toString(); setTextColor(0xFF9EC9FF.toInt()); setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f); minWidth = dp(28); gravity = Gravity.END }
+        fontValue = fVal
+        fSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                bodySp = (12 + p).toFloat(); applyPersonalization(); saveUiPrefs()
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) {}
+            override fun onStopTrackingTouch(sb: SeekBar?) {}
+        })
+        fontRow.addView(fontLabel); fontRow.addView(fSeek); fontRow.addView(fVal)
 
-        card.addView(headRow)
-        card.addView(body)
-        card.addView(resizeRow)
+        val alphaRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(6), 0, 0) }
+        val alphaLabel = TextView(this).apply { text = "透明"; setTextColor(0x9EFFFFFF.toInt()); setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f) }
+        val aSeek = SeekBar(this).apply {
+            max = 60; progress = ((bgAlpha - 0.4f) * 100).roundToInt().coerceIn(0, 60)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        alphaSeek = aSeek
+        aSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                bgAlpha = 0.4f + p / 100f; applyPersonalization(); saveUiPrefs()
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) {}
+            override fun onStopTrackingTouch(sb: SeekBar?) {}
+        })
+        alphaRow.addView(alphaLabel); alphaRow.addView(aSeek)
 
-        val screenWidth = resources.displayMetrics.widthPixels
+        val colorRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(8), 0, 0) }
+        val colorLabel = TextView(this).apply { text = "字色"; setTextColor(0x9EFFFFFF.toInt()); setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f); setPadding(0, 0, dp(8), 0) }
+        colorRow.addView(colorLabel)
+        val swatches = intArrayOf(0xFF8B7FD8.toInt(), 0xFF1A73E8.toInt(), 0xFF2EB89A.toInt(), 0xFFFF8F00.toInt(), 0xFFE53935.toInt(), 0xFFFFFFFF.toInt())
+        for (c in swatches) {
+            val sw = View(this).apply {
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c) }
+                layoutParams = LinearLayout.LayoutParams(dp(24), dp(24)).apply { marginEnd = dp(10) }
+                setOnClickListener { fontColor = c; applyPersonalization(); saveUiPrefs() }
+            }
+            colorRow.addView(sw)
+        }
+        panel.addView(fontRow); panel.addView(alphaRow); panel.addView(colorRow)
+
+        // 右下角缩放 affordance（实际热区由手势状态机判定）
+        val resizeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END }
+        val resizeGlyph = TextView(this).apply {
+            text = "⤢"; setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f); setTextColor(0x80FFFFFF.toInt())
+            setPadding(dp(12), dp(2), dp(2), dp(2))
+        }
+        resizeRow.addView(resizeGlyph)
+
+        cardView.addView(topRow)
+        cardView.addView(body)
+        cardView.addView(panel)
+        cardView.addView(resizeRow)
+        container.addView(cardView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+
+        val defaultW = min((screenWidth * 0.9f).toInt(), dp(760))
         val layoutParams = WindowManager.LayoutParams(
-            min((screenWidth * 0.9f).toInt(), dp(760)),
+            defaultW,
             WindowManager.LayoutParams.WRAP_CONTENT,
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            } else {
-                @Suppress("DEPRECATION")
-                WindowManager.LayoutParams.TYPE_PHONE
-            },
-            // 不抢焦点：PPT 全屏时焦点一动就会退出放映
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = ((screenWidth - min((screenWidth * 0.9f).toInt(), dp(760))) / 2)
+            x = (screenWidth - defaultW) / 2
             y = dp(72)
         }
+        baseWidth = defaultW
 
-        card.setOnTouchListener { _, event ->
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    downRawX = event.rawX
-                    downRawY = event.rawY
-                    startX = layoutParams.x
-                    startY = layoutParams.y
-                    dragging = false
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val dx = event.rawX - downRawX
-                    val dy = event.rawY - downRawY
-                    if (!dragging && (abs(dx) > dp(8) || abs(dy) > dp(8))) dragging = true
-                    if (dragging) {
-                        layoutParams.x = startX + dx.toInt()
-                        layoutParams.y = startY + dy.toInt()
-                        clamp(layoutParams, card)
-                        runCatching { windowManager.updateViewLayout(card, layoutParams) }
-                    }
-                    true
-                }
-                MotionEvent.ACTION_UP -> {
-                    if (!dragging) {
-                        val now = SystemClock.uptimeMillis()
-                        // 双击关闭：比加个叉更省地方，也不会误触
-                        if (now - lastTapAt < 320) {
-                            lastTapAt = 0
-                            teardown()
-                        } else {
-                            lastTapAt = now
-                        }
-                    }
-                    true
-                }
-                else -> false
-            }
-        }
-
-        baseWidth = layoutParams.width
-        var resizeStartX = 0f
-        var resizeStartW = 0
-        resize.setOnTouchListener { _, event ->
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    resizeStartX = event.rawX
-                    resizeStartW = layoutParams.width
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val dw = (event.rawX - resizeStartX).toInt()
-                    val newW = max(dp(220), min(screenWidth, resizeStartW + dw))
-                    layoutParams.width = newW
-                    val ratio = newW.toFloat() / baseWidth
-                    bodySp = max(14f, min(30f, 20f * ratio))
-                    textView?.setTextSize(TypedValue.COMPLEX_UNIT_SP, bodySp)
-                    clamp(layoutParams, card)
-                    runCatching { windowManager.updateViewLayout(card, layoutParams) }
-                    true
-                }
-                else -> false
-            }
-        }
+        setupGesture(container, layoutParams)
+        container.onTapListener = { x, y -> onOverlayTap(x, y) }
 
         runCatching {
-            windowManager.addView(card, layoutParams)
-            root = card
+            windowManager.addView(container, layoutParams)
+            root = container
             params = layoutParams
+            applyPersonalization()
             maybeTip()
-        }.onFailure {
-            // 没授权时会 SecurityException：明确回到未开启，而不是留个假开关
-            stopSelf()
+        }.onFailure { stopSelf() }
+    }
+
+    /** 拖动/缩放状态机：右下角 48dp 热区起手为缩放，其余为拖动；进入手势后拦截。 */
+    private fun setupGesture(rootView: OverlayRootLayout, layoutParams: WindowManager.LayoutParams) {
+        val density = resources.displayMetrics.density
+        val resizeSize = (48 * density).toInt()
+        val threshold = (8 * density).toInt()
+        val screenWidth = resources.displayMetrics.widthPixels
+        var startRawX = 0f; var startRawY = 0f
+        var startX = 0; var startY = 0; var startW = 0
+        var dragging = false; var resizing = false; var mayResize = false
+        rootView.shouldIntercept = { dragging || resizing }
+        rootView.touchObserver = { event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    startRawX = event.rawX; startRawY = event.rawY
+                    startX = layoutParams.x; startY = layoutParams.y; startW = layoutParams.width
+                    dragging = false; resizing = false
+                    val w = rootView.width; val h = rootView.height
+                    mayResize = w > 0 && h > 0 && event.x >= w - resizeSize && event.y >= h - resizeSize
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - startRawX; val dy = event.rawY - startRawY
+                    if (!dragging && !resizing && dx * dx + dy * dy > threshold * threshold) {
+                        if (mayResize) resizing = true else dragging = true
+                    }
+                    if (resizing) {
+                        val newW = (startW + dx.toInt()).coerceIn((220 * density).toInt(), screenWidth)
+                        layoutParams.width = newW
+                        bodySp = (20f * newW / baseWidth).coerceIn(14f, 32f)
+                        applyPersonalization()
+                    } else if (dragging) {
+                        layoutParams.x = startX + dx.toInt()
+                        layoutParams.y = startY + dy.toInt()
+                    }
+                    if (dragging || resizing) {
+                        clamp(layoutParams, rootView)
+                        runCatching { windowManager.updateViewLayout(rootView, layoutParams) }
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (resizing) saveUiPrefs()
+                    dragging = false; resizing = false; mayResize = false
+                }
+            }
+        }
+    }
+
+    /** 轻点：落在顶部按钮/设置面板交给子 view；其余切换设置面板。 */
+    private fun onOverlayTap(x: Float, y: Float) {
+        val panel = settingsPanel ?: return
+        val cardView = card ?: return
+        // 顶部一行与设置面板区域内的轻点不切换（按钮/滑条自己处理）
+        val topRow = cardView.getChildAt(0)
+        if (y <= topRow.bottom) return
+        if (panel.visibility == View.VISIBLE && y >= panel.top && y <= panel.bottom) return
+        toggleSettings()
+    }
+
+    private fun toggleSettings() {
+        val panel = settingsPanel ?: return
+        panel.visibility = if (panel.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        params?.let { p -> root?.let { r -> clamp(p, r); runCatching { windowManager.updateViewLayout(r, p) } } }
+    }
+
+    private fun goApp() {
+        runCatching {
+            startActivity(Intent(this, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            })
         }
     }
 
     private fun maybeTip() {
         val prefs = getSharedPreferences("ziliaoku", MODE_PRIVATE)
-        if (prefs.getBoolean(PREF_KEY, false)) return
-        prefs.edit().putBoolean(PREF_KEY, true).apply()
-        android.widget.Toast.makeText(this, "拖动移动 · 右上角✕关闭 · 右下角⤢缩放", android.widget.Toast.LENGTH_SHORT).show()
+        if (prefs.getBoolean(PREF_TIP, false)) return
+        prefs.edit().putBoolean(PREF_TIP, true).apply()
+        android.widget.Toast.makeText(this, "拖动移动 · ✕关闭 · ⚙设置 · 右下角缩放", android.widget.Toast.LENGTH_SHORT).show()
     }
 
     private fun clamp(layout: WindowManager.LayoutParams, view: View) {
         val metric = resources.displayMetrics
         val width = if (view.width > 0) view.width else layout.width
         val height = if (view.height > 0) view.height else 0
-        layout.x = max(0, layout.x)
-        layout.x = min(layout.x, max(0, metric.widthPixels - width))
+        layout.x = max(0, min(layout.x, max(0, metric.widthPixels - width)))
         layout.y = max(0, layout.y)
         if (height > 0) layout.y = min(layout.y, max(0, metric.heightPixels - height))
     }
@@ -350,13 +465,11 @@ class SubtitleOverlayService : Service() {
     }
 
     private fun teardown() {
+        userClosed = true
         removeOverlay()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-        } else {
-            @Suppress("DEPRECATION")
-            stopForeground(true)
-        }
+        jsEvaluator?.invoke("window.__zlkSubtitleClosed && window.__zlkSubtitleClosed()")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) stopForeground(STOP_FOREGROUND_REMOVE)
+        else @Suppress("DEPRECATION") stopForeground(true)
         stopSelf()
     }
 
@@ -371,9 +484,8 @@ class SubtitleOverlayService : Service() {
             }
             manager.createNotificationChannel(channel)
         }
-        val content = Intent(this, MainActivity::class.java)
         val pendingIntent = PendingIntent.getActivity(
-            this, 0, content,
+            this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
@@ -385,7 +497,6 @@ class SubtitleOverlayService : Service() {
             .setContentIntent(pendingIntent)
             .build()
         runCatching {
-            // specialUse 是 API 34 才有的类型常量，低版本引用会 NoSuchFieldError，必须按版本分支
             if (Build.VERSION.SDK_INT >= 34) {
                 startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
             } else {

@@ -135,6 +135,17 @@
 @media (hover: none) { .document-star { opacity: .92; width: 30px; height: 30px; } .document-star.is-starred { opacity: 1; } }
 .mode-list .document-star { top: 50%; transform: translateY(-50%); right: 0; }
 
+/* ---- 触控反馈（1.0.5）：去掉 WebView 默认蓝色高亮方块，改按压缩放 ---- */
+* { -webkit-tap-highlight-color: transparent; }
+button, .document-tile, .book-add-tile, .reference-add-book { -webkit-tap-highlight-color: transparent; }
+.document-tile { transition: transform .16s cubic-bezier(.2,.8,.2,1); }
+.document-tile:active { transform: scale(.96); }
+.book-add-tile:active, .reference-add-book:active { transform: scale(.97); }
+@media (hover: none) {
+  .mobile-tabbar button:active { opacity: .6; }
+  .book-sort-tabs button:active, .reference-category-tabs button:active { opacity: .6; }
+}
+
 .button-danger { background: #fff; border-color: #f0cccc; color: #c93939; }
 .button-danger:hover { background: #fdf2f2; border-color: #e8b4b4; }
 .confirm-modal { max-width: 380px; }

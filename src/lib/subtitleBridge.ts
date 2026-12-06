@@ -94,7 +94,7 @@ export async function setSubtitleVisible(show: boolean): Promise<boolean> {
       if (!show) bridge.close?.()
       // 安卓悬浮字幕只在录音中才允许打开（toggleSubtitle 已校验），
       // 创建时直接带 recording:true，避免先推 false 再推 true 的竞态让头部停在「未在录音」
-      if (show) bridge.update(JSON.stringify({ state: { recording: true, engineReady: false }, text: '' }))
+      if (show) bridge.update(JSON.stringify({ show: true, state: { recording: true, engineReady: false }, text: '' }))
       return show
     } catch {
       return false

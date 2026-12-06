@@ -384,6 +384,8 @@ class MainActivity : TauriActivity() {
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
     webViewRef = webView
+    // 悬浮窗被用户✕关掉时，回传 WebView 让前端字幕开关同步复位
+    SubtitleOverlayService.jsEvaluator = { js -> webView.post { webView.evaluateJavascript(js, null) } }
     // 覆盖安装后最怕 WebView 还端着旧 index.html；内嵌资源直接禁用缓存，启动即是最新包内容
     webView.settings.cacheMode = WebSettings.LOAD_NO_CACHE
     webView.settings.mediaPlaybackRequiresUserGesture = false
