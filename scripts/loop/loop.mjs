@@ -20,9 +20,9 @@ const CONFIG = JSON.parse(readFileSync(join(HERE, 'config.json'), 'utf8'))
 const OUTPUT = join(ROOT, 'output', 'loop')
 const STATE_FILE = join(OUTPUT, 'state.json')
 
-const GATE_ORDER = ['env', 'unit', 'typecheck', 'lint', 'web', 'visual', 'spec', 'ux', 'formats', 'recorder', 'recorder-e2e', 'pdf-reader', 'patrol', 'mobile-ui', 'android', 'device']
+const GATE_ORDER = ['env', 'unit', 'typecheck', 'lint', 'web', 'apk', 'visual', 'spec', 'ux', 'formats', 'recorder', 'recorder-e2e', 'pdf-reader', 'patrol', 'mobile-ui', 'android', 'device']
 // 出包红线：任一条没绿，就不允许打安装包、不允许提交发布
-const REQUIRED_FOR_RELEASE = ['unit', 'typecheck', 'web', 'spec', 'ux', 'formats', 'recorder', 'recorder-e2e', 'pdf-reader', 'patrol', 'mobile-ui']
+const REQUIRED_FOR_RELEASE = ['unit', 'typecheck', 'web', 'spec', 'ux', 'formats', 'recorder', 'recorder-e2e', 'pdf-reader', 'patrol', 'mobile-ui', 'apk']
 const GATE_TITLES = {
   env: '环境工具链',
   unit: '单元测试（vitest + Python 连接器）',
@@ -38,6 +38,7 @@ const GATE_TITLES = {
   'pdf-reader': 'PDF 阅读器（双页/连续滚动/进度/键盘）',
   patrol: '全流程巡检（真点一遍找错）',
   'mobile-ui': '安卓视口 UI',
+  apk: '安装包内容（APK 里必须有前端）',
   android: 'Android APK 构建',
   device: '真机安装启动',
 }
@@ -46,6 +47,7 @@ const GATE_IMPL = {
   typecheck: gateTable.typecheck,
   lint: gateTable.lint,
   web: gateTable.web,
+  apk: gateTable.apk,
   visual: gateTable.visual,
   spec: gateTable.spec,
   formats: gateTable.formats,

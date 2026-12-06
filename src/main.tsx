@@ -52,3 +52,6 @@ createRoot(document.getElementById('root')!).render(
     {overlayOnly ? <SubtitleOverlay /> : <App />}
   </StrictMode>,
 )
+
+// React 已经画出来，把启动兜底那层布撤掉
+requestAnimationFrame(() => document.getElementById('boot-fallback')?.remove())
