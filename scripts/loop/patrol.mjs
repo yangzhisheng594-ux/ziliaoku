@@ -149,6 +149,17 @@ try {
   })()`)
   if (injected === 'NO_INPUT') add('error', '导入', '找不到 file input，导入入口不可用')
 
+  // 1.0 起多一步「导入前授权确认」，脚本也得像真人一样点掉
+  const confirmed = await cdp.evaluate(`(async () => {
+    for (let i = 0; i < 60; i += 1) {
+      const button = [...document.querySelectorAll('.import-confirm-modal button')].find(item => item.textContent.includes('确认导入'))
+      if (button) { button.click(); return 'CONFIRMED' }
+      await new Promise(resolve => setTimeout(resolve, 100))
+    }
+    return 'NO_MODAL'
+  })()`)
+  if (confirmed === 'NO_MODAL') add('error', '导入', '导入确认弹窗没出现')
+
   let tiles = 0
   for (let i = 0; i < 40; i += 1) {
     tiles = await cdp.evaluate(`document.querySelectorAll('.document-tile').length`)
@@ -214,13 +225,13 @@ try {
   if (!trashed) add('error', '删除', '阅读页找不到「移入最近删除」按钮')
   await sleep(800)
   // 删除有二次确认，必须真的点掉，否则等于没删
-  const confirmed = await cdp.evaluate(`(() => {
+  const deleteConfirmed = await cdp.evaluate(`(() => {
     const button = [...document.querySelectorAll('.confirm-modal button')].find(item => item.textContent.includes('移入删除'))
     if (!button) return false
     button.click()
     return true
   })()`)
-  if (trashed && !confirmed) add('error', '删除', '点删除后没有出现二次确认，删除链路中断')
+  if (trashed && !deleteConfirmed) add('error', '删除', '点删除后没有出现二次确认，删除链路中断')
   await sleep(1400)
   const stillListed = await cdp.evaluate(`[...document.querySelectorAll('.document-tile b')].some(item => item.getAttribute('title') === ${JSON.stringify(target)})`)
   if (trashed && stillListed) add('error', '删除', `${target} 移入回收站后仍在书架上显示`)

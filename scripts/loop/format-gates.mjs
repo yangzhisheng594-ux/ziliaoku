@@ -116,6 +116,17 @@ export async function formatsGate(ctx) {
     })()`)
     if (injected === 'NO_INPUT') return { status: 'fail', detail: '页面上找不到导入用的 file input，无法验证导入链路', metrics: {} }
 
+    // 1.0 起导入要先过「授权确认」：真人也得点一次，自动化不能绕过，否则验的不是用户的路径
+    const confirmed = await cdp.evaluate(`(async () => {
+      for (let i = 0; i < 60; i += 1) {
+        const button = [...document.querySelectorAll('.import-confirm-modal button')].find(item => item.textContent.includes('确认导入'))
+        if (button) { button.click(); return 'CONFIRMED' }
+        await new Promise(resolve => setTimeout(resolve, 100))
+      }
+      return 'NO_MODAL'
+    })()`)
+    if (confirmed === 'NO_MODAL') return { status: 'fail', detail: '导入确认弹窗没出现，导入链路断了', metrics: {} }
+
     // 等 IndexedDB 落库 + 列表重绘
     let listed = 0
     for (let attempt = 0; attempt < 40; attempt += 1) {

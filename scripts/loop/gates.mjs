@@ -479,16 +479,36 @@ export const gates = {
                 await sleep(500)
                 return true
               }
-              await cdp.evaluate(`(() => { const b = [...document.querySelectorAll('.mobile-tabbar button')].find(x => (x.textContent || '').trim() === '资料'); if (b) b.click(); return Boolean(b) })()`)
+              await cdp.evaluate(`(() => { const b = [...document.querySelectorAll('.mobile-tabbar button')].find(x => (x.textContent || '').trim() === '书架'); if (b) b.click(); return Boolean(b) })()`)
               await sleep(700)
-              await mouseClick('button', '添加资料')
-              const chooser = cdp.once('Page.fileChooserOpened', 6000)
-              await mouseClick('.import-menu-option')
-              const ev = await chooser.catch(() => null)
-              if (ev) {
-                await cdp.send('DOM.setFileInputFiles', { files: [join(root, 'output/audit/page-home.png')], backendNodeId: ev.backendNodeId })
+              await cdp.evaluate(`(() => { const b = [...document.querySelectorAll('button')].find(x => (x.textContent || '').includes('添加资料')); if (b) { b.click(); return true } return false })()`)
+              await sleep(700)
+              // 弹窗里的「本地上传」只是打开文件选择器；WebView 里没手势点不动，直接把字节塞进 input 更稳
+              const sampleBytes = readFileSync(join(root, 'output/audit/visual-sample.png')).toString('base64')
+              await cdp.evaluate(`(async () => {
+                const res = await fetch('data:image/png;base64,${sampleBytes}')
+                const blob = await res.blob()
+                const input = document.querySelector('input[type=file]')
+                if (!input) return false
+                const dt = new DataTransfer()
+                dt.items.add(new File([blob], '视觉样图.png', { type: 'image/png' }))
+                input.files = dt.files
+                input.dispatchEvent(new Event('change', { bubbles: true }))
+                return true
+              })()`)
+              {
+                await sleep(1200)
+                // 1.0 起导入前要用户确认，脚本得点掉，否则书架永远空着、量不到网格
+                await cdp.evaluate(`(async () => {
+                  for (let i = 0; i < 60; i += 1) {
+                    const b = [...document.querySelectorAll('.import-confirm-modal button')].find(x => x.textContent.includes('确认导入'))
+                    if (b) { b.click(); return true }
+                    await new Promise(r => setTimeout(r, 100))
+                  }
+                  return false
+                })()`)
                 await sleep(2600)
-                await cdp.evaluate(`(() => { const b = [...document.querySelectorAll('.mobile-tabbar button')].find(x => (x.textContent || '').trim() === '资料'); if (b) b.click(); return Boolean(b) })()`)
+                await cdp.evaluate(`(() => { const b = [...document.querySelectorAll('.mobile-tabbar button')].find(x => (x.textContent || '').trim() === '书架'); if (b) b.click(); return Boolean(b) })()`)
                 await sleep(900)
                 imported = true
               }

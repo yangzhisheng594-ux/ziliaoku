@@ -369,6 +369,8 @@
       ],
       "notes": [
         "R19 首次失败",
+        "R21 门禁通过自动关闭",
+        "R9 回归失败：390px: 网格 0 列（应为 3）、封面比例 0（应接近 0.75）",
         "R21 门禁通过自动关闭"
       ],
       "roundCreated": 19,
@@ -385,13 +387,15 @@
       ],
       "notes": [
         "R48 首次失败",
-        "R49 门禁通过自动关闭"
+        "R49 门禁通过自动关闭",
+        "R9 回归失败：底部导航 3 个（应为 4）：书架/录音/我；底部导航文案为 书架/录音/我；首页首个控件 top=23，顶部安全区没留够（应 ≥34）",
+        "R13 门禁通过自动关闭"
       ],
       "roundCreated": 48,
       "id": "GATE-SPEC",
       "title": "版本/更新日志/导航/安全区未通过：更新日志弹窗版本不对：「更新到 0.7.8 本次新增功能 课堂录音：本机录音、手动时间点标记、回放与文稿编辑 PDF /",
       "area": "gate:spec",
-      "roundClosed": 49
+      "roundClosed": 13
     },
     {
       "status": "verified",
@@ -401,13 +405,15 @@
       ],
       "notes": [
         "R51 首次失败",
-        "R54 门禁通过自动关闭"
+        "R54 门禁通过自动关闭",
+        "R9 回归失败：导入后只看到 0/5 个文件，导入链路有问题",
+        "R10 门禁通过自动关闭"
       ],
       "roundCreated": 51,
       "id": "GATE-FORMATS",
       "title": "全格式导入渲染（照片不能乱码）未通过：导入后只看到 4/5 个文件，导入链路有问题",
       "area": "gate:formats",
-      "roundClosed": 54
+      "roundClosed": 10
     },
     {
       "status": "verified",
@@ -424,6 +430,102 @@
       "title": "录音链路（假麦克风冒烟）未通过：底部导航里找不到「录音」入口",
       "area": "gate:recorder",
       "roundClosed": 52
+    },
+    {
+      "status": "verified",
+      "severity": "P0",
+      "evidence": [
+        "src/App.tsx(576,10): error TS2451: Cannot redeclare block-scoped variable 'activeCourse'.\nsrc/App.tsx(576,24): error TS2451: Cannot redeclare block-scoped variable 'setActiveCourse'.\nsrc/App.tsx(581,10): error TS2451: Cannot redeclare block-scoped variable 'activeCourse'.\nsrc/App.tsx(581,24): error TS2451: Cannot redeclare block-scoped variable 'setActiveCourse'."
+      ],
+      "notes": [
+        "R7 首次失败",
+        "R8 门禁通过自动关闭"
+      ],
+      "roundCreated": 7,
+      "id": "GATE-TYPECHECK",
+      "title": "TypeScript 类型未通过：src/App.tsx(576,10): error TS2451: Cannot redeclare block-sc",
+      "area": "gate:typecheck",
+      "roundClosed": 8
+    },
+    {
+      "status": "verified",
+      "severity": "P1",
+      "evidence": [
+        "     :       `-- This is the containing effect\n 471 |     if (!isAndroid) return\n 472 |     if (!hasNativeAsrBridge() || !nativeAsrAvailable()) { setNativeState('missing'); return }\n     :                                                           ^^^^^^^|^^^^^^\n     :                                                                  `-- Avoid calling setState() directly within an effect\n 473 |     setEngineLabel(nativeAsrEngineName())\n     `----\n  help: Effects should synchronize React with external systems. Calling setState synchronously inside an effect starts another render and is usually unnecessary. Derive the value during render, initialize state directly, or update it from the event that caused the change. Use an effect only when synchronizing with an external system.\n  note: React C"
+      ],
+      "notes": [
+        "R7 首次失败",
+        "R8 门禁通过自动关闭"
+      ],
+      "roundCreated": 7,
+      "id": "GATE-LINT",
+      "title": "oxlint 静态检查未通过：     :       `-- This is the containing effect",
+      "area": "gate:lint",
+      "roundClosed": 8
+    },
+    {
+      "status": "verified",
+      "severity": "P0",
+      "evidence": [
+        "\u001b[36mvite v8.3.5 \u001b[32mbuilding client environment for production...\u001b[36m\u001b[39m\ntransforming...\n✓ 21 modules transformed.\n\u001b[31m✗\u001b[39m Build failed in 140ms\n\u001b[31merror during build:\n\u001b[31mBuild failed with 2 errors:\n\n\u001b[31m[PARSE_ERROR] \u001b[0mIdentifier `activeCourse` has already been declared\n      \u001b[38;5;246m╭\u001b[0m\u001b[38;5;246m─\u001b[0m\u001b[38;5;246m[\u001b[0m src/App.tsx:1448:9 \u001b[38;5;246m]\u001b[0m\n      \u001b[38;5;246m│\u001b[0m\n \u001b[38;5;246m1448 │\u001b[0m \u001b[38;5;249m \u001b[0m\u001b[38;5;249m \u001b[0m\u001b[38;5;249m \u001b[0m\u001b[38;5;249m \u001b[0m\u001b[38;5;249mc\u001b[0m\u001b[38;5;249mo\u001b[0m\u001b[38;5;249mn\u001b[0m\u001b[38;5;249ms\u001b[0m\u001b[38;5;249mt\u001b[0m\u001b[38;5;249m \u001b[0m\u001b[38;5;249m[\u001b[0mactiveCourse\u001b[38;5;249m,\u001b[0m\u001b[38;5;249m \u001b[0m\u001b[38;5;249ms\u001b[0m\u001b[38;5;249me\u001b[0m\u001b[38;5;249mt\u001b[0m\u001b[38;5;249mA\u001b[0m\u001b[38;5;249mc\u001b[0m\u001b[38;5;249mt\u001b[0m\u001b[38;5;249mi\u001b[0m\u001b[38;5;249mv\u001b[0m\u001b[38;5;249me\u001b[0m\u001b[38;5;249m"
+      ],
+      "notes": [
+        "R7 首次失败",
+        "R8 门禁通过自动关闭"
+      ],
+      "roundCreated": 7,
+      "id": "GATE-WEB",
+      "title": "前端产物构建未通过：\u001b[36mvite v8.3.5 \u001b[32mbuilding client environment for produc",
+      "area": "gate:web",
+      "roundClosed": 8
+    },
+    {
+      "status": "verified",
+      "severity": "P1",
+      "evidence": [
+        "文案违规 2 → App.tsx:807 [机器视角文案] 还没拿到教务系统的课表接口。接通后，这一周的课会直接排在这里。；ReviewPage.tsx:157 [空状态文案过长（≤16字）] 没有标成「${REVIEW_LABELS[filter]}」的\n布局违规 2 → [底部导航未避让安全区] padding-bottom=4px，安全区=34px（--safe-bottom=34px）；[导航内容紧贴屏幕底边] 内容底边距屏幕底 4px，应 ≥ 34px\n视觉红线违规 0"
+      ],
+      "notes": [
+        "R9 首次失败",
+        "R10 门禁通过自动关闭"
+      ],
+      "roundCreated": 9,
+      "id": "GATE-UX",
+      "title": "UX 巡检（文案 + 底部导航布局）未通过：文案违规 2 → App.tsx:807 [机器视角文案] 还没拿到教务系统的课表接口。接通后，这一周的课会直接排在这里",
+      "area": "gate:ux",
+      "roundClosed": 10
+    },
+    {
+      "status": "verified",
+      "severity": "P1",
+      "evidence": [
+        "0/1 项通过，未过：流程异常（等待「PDF 出现在书架」超时（15000ms）：false）"
+      ],
+      "notes": [
+        "R9 首次失败",
+        "R14 门禁通过自动关闭"
+      ],
+      "roundCreated": 9,
+      "id": "GATE-PDF-READER",
+      "title": "PDF 阅读器（双页/连续滚动/进度/键盘）未通过：0/1 项通过，未过：流程异常（等待「PDF 出现在书架」超时（15000ms）：false）",
+      "area": "gate:pdf-reader",
+      "roundClosed": 14
+    },
+    {
+      "status": "verified",
+      "severity": "P1",
+      "evidence": [
+        "手机 430：错误 12，警告 0 → [导入] 只导入成功 0/3 份；[阅读] 巡检-照片.png 在书架里找不到，打不开；[阅读] 巡检-笔记.txt 在书架里找不到，打不开；[阅读] 巡检-数据.csv 在书架里找不到，打不开；[书架] 资料卡片上没有收藏按钮；[删除] 阅读页找不到「移入最近删除」按钮；[回收站] 回收站里没有「恢复」按钮，删掉的资料救不回来；[搜索] 搜索「巡检」一条都搜不到，明明有三份同名资料；[视图] 切到「网格视图」后资料全不见了；[视图] 切到「列表视图」后资料全不见了；[视图] 切到「封面视图」后资料全不见了；[笔记] 阅读页找不到「写笔记」\n桌面 1440：错误 12，警告 0 → [导入] 只导入成功 0/3 份；[阅读] 巡检-照片.png 在书架里找不到，打不开；[阅读] 巡检-笔记.txt 在书架里找不到，打不开；[阅读] 巡检-数据.csv 在书架里找不到，打不开；[书架] 资料卡片上没有收藏按钮；[删除] 阅读页找不到「移入最近删除」按钮；[回收站] 回收站里没有「恢复」按钮，删掉的资料救不回来；[搜索] 搜索「巡检」一条都搜不到，明明有三份同名资料；[视图] 切到「网格视图」后资料全不见了；[视图] 切到「列表视图」后资料全不见了；[视图] 切到「封面视图」后资料全不见了；[笔记] 阅读页找不到「写笔记」"
+      ],
+      "notes": [
+        "R9 首次失败",
+        "R16 门禁通过自动关闭"
+      ],
+      "roundCreated": 9,
+      "id": "GATE-PATROL",
+      "title": "全流程巡检（真点一遍找错）未通过：手机 430：错误 12，警告 0 → [导入] 只导入成功 0/3 份；[阅读] 巡检-照片.png 在书架里找不到，",
+      "area": "gate:patrol",
+      "roundClosed": 16
     }
   ]
 }

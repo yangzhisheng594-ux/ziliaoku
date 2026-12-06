@@ -117,6 +117,16 @@ export async function pdfReaderGate(ctx = {}) {
       return transfer.files.length
     })()`)
     if (injected !== 1) throw new Error(`导入入口不可用（${injected}）`)
+    // 1.0 的导入前授权确认：自动化同样要点这一下，不能绕过
+    const confirmed = await cdp.evaluate(`(async () => {
+      for (let i = 0; i < 60; i += 1) {
+        const button = [...document.querySelectorAll('.import-confirm-modal button')].find(item => item.textContent.includes('确认导入'))
+        if (button) { button.click(); return 'CONFIRMED' }
+        await new Promise(resolve => setTimeout(resolve, 100))
+      }
+      return 'NO_MODAL'
+    })()`)
+    if (confirmed === 'NO_MODAL') throw new Error('导入确认弹窗没出现')
     await waitUntil(() => cdp.evaluate(`[...document.querySelectorAll('.document-tile b')].some(item => item.getAttribute('title') === '门禁-12页.pdf')`), { timeout: 15000, label: 'PDF 出现在书架' })
     await cdp.evaluate(`[...document.querySelectorAll('.document-tile')].find(item => item.querySelector('b')?.getAttribute('title') === '门禁-12页.pdf').click()`)
     const ready = await waitUntil(() => cdp.evaluate(`(() => { const c = document.querySelector('.pdf-page-wrap canvas'); return c && c.width > 0 && !document.querySelector('.pdf-loading') ? { canvases: document.querySelectorAll('.pdf-page-wrap canvas').length, page: Number(document.querySelector('.pdf-page-nav input')?.value || 0), total: document.querySelector('.pdf-page-nav span')?.textContent.trim(), thumbs: document.querySelectorAll('.pdf-thumb').length, active: document.querySelector('.pdf-thumb.active span')?.textContent } : null })()`), { timeout: 20000, label: 'PDF 单页渲染' })
