@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>W2 小样 · 后缀分派验证</title>
+    <style>
+      body { font-family: system-ui, sans-serif; margin: 0; padding: 16px; background: #f7f7f8; color: #111; }
+      h1 { font-size: 18px; margin: 0 0 12px; }
+      .row { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+      button { padding: 8px 12px; border: 1px solid #ccc; background: #fff; border-radius: 6px; cursor: pointer; }
+      button.on { border-color: #2e7be9; color: #2e7be9; }
+      #log { font: 12px monospace; background: #fff; border: 1px solid #e5e5e5; padding: 8px; margin-bottom: 12px; min-height: 300px; white-space: pre-wrap; }
+      #box { background: #fff; border: 1px solid #e5e5e5; min-height: 200px; }
+    </style>
+  </head>
+  <body>
+    <h1>W2 小样 · 后缀分派验证（入口拦截 + 魔数纠偏 + 能力探测）</h1>
+    <div class="row">
+      <button id="b-run">运行全部分派用例</button>
+      <button id="b-pdf">预览一个 PDF（验证 viewer 路由可继续）</button>
+    </div>
+    <div id="log">等待操作…</div>
+    <div id="box"></div>
+    <script>
+      window.addEventListener('error', e => { document.getElementById('log').textContent += '\nWINERR: ' + (e.message || '') + ' @ ' + (e.filename || '') + ':' + (e.lineno || '') })
+      window.addEventListener('unhandledrejection', e => { document.getElementById('log').textContent += '\nREJECT: ' + String(e.reason && e.reason.message || e.reason) })
+    </script>
+    <script type="module" src="/samples/route.ts"></script>
+  </body>
+</html>
