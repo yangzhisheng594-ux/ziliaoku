@@ -1,7 +1,7 @@
 {
   "name": "ziliaoku",
   "private": true,
-  "version": "0.8.29",
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -25,6 +25,8 @@
     "loop:issues": "node scripts/loop/issues.mjs"
   },
   "dependencies": {
+    "@open-file-viewer/core": "^1.0.0",
+    "@open-file-viewer/react": "^1.0.0",
     "@tauri-apps/api": "^2.12.4",
     "@tauri-apps/plugin-dialog": "^2.8.4",
     "@tauri-apps/plugin-fs": "^2.7.1",
