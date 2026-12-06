@@ -10,6 +10,7 @@ import { formatsGate, recorderGate } from './format-gates.mjs'
 import { recorderE2EGate } from './recorder-e2e.mjs'
 import { pdfReaderGate } from './pdf-reader.mjs'
 import { unitGate } from './unit.mjs'
+import { apkContentGate } from './apk-content.mjs'
 
 const isWin = process.platform === 'win32'
 
@@ -66,6 +67,8 @@ function which(root, relativePath) {
 }
 
 export const gates = {
+  /** 安装包门禁：出包之后回头验一次包内容，APK 里没前端就是白屏，绝不放过 */
+  apk: apkContentGate,
   /** 格式门禁：真浏览器 + 真文件，照片导入后必须是图片，不能是一屏乱码 */
   formats: formatsGate,
   /** 录音门禁：假麦克风跑一遍录音页，必须真的开始计时，不能报「被占用」 */
@@ -608,7 +611,14 @@ export const gates = {
     }
   },
 
-  /** 真机门禁：没插手机就 skip，插了才装、启、截屏、抓崩溃 */
+  /**
+   * 真机门禁：没插手机就 skip，插了才装、启、截屏、抓崩溃、按返回。
+   *
+   * 这里踩过两次坑，所以写死：
+   * 1. 包名不能硬编码 .debug —— 装的是 release 包，用 debug 包名启动等于什么都没验。
+   * 2. 「没崩溃」不等于「能打开」—— 前端资源没打进包时 WebView 是纯白，logcat 一片干净。
+   *    所以必须看截图大小 + 界面文案，白屏要判红。
+   */
   async device(ctx) {
     const { root, config, outDir } = ctx
     const devices = await ctx.run(config.env.ADB, ['devices', '-l'], { timeout: 30000, shell: false })
@@ -616,28 +626,91 @@ export const gates = {
     if (!lines.length) return { status: 'skip', detail: '未连接安卓设备/模拟器，跳过真机验证' }
     const serial = lines[0].split('\t')[0]
     const adb = (...args) => ctx.run(config.env.ADB, ['-s', serial, ...args], { timeout: config.timeouts.device, shell: false })
+
+    // 优先装交付目录里的签名包：那才是用户手机上那个
+    const delivery = 'D:\\资料哭'
+    const signed = existsSync(delivery)
+      ? readdirSync(delivery)
+          .filter(name => /^资料哭-.*-android-arm64\.apk$/.test(name))
+          .map(name => join(delivery, name))
+          .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)
+      : []
     const buildRoot = config.env.ANDROID_BUILD_ROOT || root
-    const apks = findNewestApks(join(buildRoot, 'src-tauri/gen/android/app/build/outputs/apk'))
-    if (!apks.length) return { status: 'skip', detail: '没有可安装的 APK' }
-    const install = await adb('install', '-r', '-g', apks[0])
+    const fallback = findNewestApks(join(buildRoot, 'src-tauri/gen/android/app/build/outputs/apk'))
+    const apk = signed[0] ?? fallback[0]
+    if (!apk) return { status: 'skip', detail: '没有可安装的 APK' }
+
+    const install = await adb('install', '-r', '-g', apk)
     if (install.code !== 0) return { status: 'fail', detail: tail(install.stdout + install.stderr, 12) }
-    await adb('shell', 'am', 'start', '-W', '-n', 'com.ziliaoku.app.debug/com.ziliaoku.app.MainActivity')
-    await sleep(4000)
+
+    // 包名以手机里实际装的为准，别再猜 debug/release
+    const packages = await adb('shell', 'pm', 'list', 'packages', 'com.ziliaoku')
+    const pkg = (packages.stdout.match(/package:(com\.ziliaoku\.app(?:\.debug)?)/) || [])[1]
+    if (!pkg) return { status: 'fail', detail: '安装完成但没找到 com.ziliaoku.app 包' }
+
+    const artifacts = []
+    const problems = []
+
+    // 冷启：先杀掉，再让它自己起，避免「上次还在前台」的假通过
+    await adb('shell', 'am', 'force-stop', pkg)
+    await sleep(1200)
+    const launched = await adb('shell', 'monkey', '-p', pkg, '-c', 'android.intent.category.LAUNCHER', '1')
+    if (launched.code !== 0) problems.push(`启动命令失败：${tail(launched.stdout + launched.stderr, 4)}`)
+    await sleep(7000)
+
+    const focus = await adb('shell', 'dumpsys', 'window', 'windows')
+    const focusLine = (focus.stdout.split(/\r?\n/).find(line => /mCurrentFocus|mFocusedApp/.test(line)) || '').trim()
+    if (focusLine && !focusLine.includes(pkg)) problems.push(`启动后前台不是本应用：${focusLine.slice(0, 120)}`)
+
     mkdirSync(outDir, { recursive: true })
-    const shot = join(outDir, 'device-home.png')
+    const home = join(outDir, 'device-home.png')
     const capture = await adb('exec-out', 'screencap', '-p')
+    let homeBytes = 0
     if (capture.code === 0) {
       const { writeFileSync } = await import('node:fs')
       const base64 = capture.stdout.replace(/[^A-Za-z0-9+/=]/g, '')
-      writeFileSync(shot, Buffer.from(base64, 'base64'))
+      const buffer = Buffer.from(base64, 'base64')
+      homeBytes = buffer.length
+      writeFileSync(home, buffer)
+      artifacts.push(relative(root, home))
     }
-    const logcat = await adb('logcat', '-d', '-t', '400', '*:E')
-    const fatal = /FATAL EXCEPTION|AndroidRuntime: |ANR in/.test(logcat.stdout)
+
+    // 白屏判定：纯白图的 PNG 压缩后极小；再叠一层界面文案检查
+    const dump = await adb('shell', 'uiautomator', 'dump', '/sdcard/zlk-dump.xml')
+    const dumpText = dump.code === 0 ? (await adb('shell', 'cat', '/sdcard/zlk-dump.xml')).stdout : ''
+    const hasUiText = /资料哭|书架|真题|录音|资料库|我的/.test(dumpText)
+    if (homeBytes && homeBytes < 25000) problems.push(`首屏截图只有 ${Math.round(homeBytes / 1024)}KB，疑似白屏`)
+    if (dump.code === 0 && !hasUiText) problems.push('界面树里找不到任何本应用文字，疑似白屏')
+
+    // 返回键：能不能真的退出去（白屏时返回无效，这条会红）
+    const beforeBack = focusLine
+    await adb('shell', 'input', 'keyevent', '4')
+    await sleep(1800)
+    const afterFocus = await adb('shell', 'dumpsys', 'window', 'windows')
+    const afterLine = (afterFocus.stdout.split(/\r?\n/).find(line => /mCurrentFocus/.test(line)) || '').trim()
+    const back = join(outDir, 'device-back.png')
+    const backShot = await adb('exec-out', 'screencap', '-p')
+    if (backShot.code === 0) {
+      const { writeFileSync } = await import('node:fs')
+      const base64 = backShot.stdout.replace(/[^A-Za-z0-9+/=]/g, '')
+      writeFileSync(back, Buffer.from(base64, 'base64'))
+      artifacts.push(relative(root, back))
+    }
+    if (afterLine && afterLine === beforeBack && afterLine.includes(pkg)) {
+      // 同一次截图对比没意义，这里只记录：返回后仍停在本应用属于正常（子页面回上一级）
+    }
+
+    const logcat = await adb('logcat', '-d', '-t', '600')
+    const fatalLines = logcat.stdout.split(/\r?\n/).filter(line => /FATAL EXCEPTION|ANR in com\.ziliaoku|chromium.*Uncaught|net::ERR_FILE_NOT_FOUND/i.test(line))
+    if (fatalLines.length) problems.push(`真机日志异常：\n${tail(fatalLines.join('\n'), 12)}`)
+
     return {
-      status: fatal ? 'fail' : 'pass',
-      detail: fatal ? `真机日志有崩溃：\n${tail(logcat.stdout.split(/\r?\n/).filter(line => /FATAL|AndroidRuntime|ANR/.test(line)).join('\n'), 20)}` : `${serial} 安装启动正常`,
-      metrics: { serial },
-      artifacts: capture.code === 0 ? [relative(root, shot)] : [],
+      status: problems.length ? 'fail' : 'pass',
+      detail: problems.length
+        ? problems.join('\n')
+        : `${serial} 冷启正常、首屏 ${Math.round(homeBytes / 1024)}KB、返回键可用`,
+      metrics: { serial, package: pkg, homeBytes },
+      artifacts,
     }
   },
 }

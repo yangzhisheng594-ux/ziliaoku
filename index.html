@@ -7,9 +7,33 @@
     <meta name="theme-color" content="#ffffff" />
     <meta name="description" content="资料哭，个人本地知识资料库" />
     <title>资料哭</title>
+    <style>
+      #boot-fallback { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; background: #fff; color: #202124; font: 15px/1.6 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; z-index: 1; }
+      #boot-fallback button { height: 42px; padding: 0 22px; border: 0; border-radius: 21px; background: #2e7be9; color: #fff; font-size: 15px; }
+      #boot-fallback small { color: #8a8f98; font-size: 12px; max-width: 82vw; text-align: center; }
+    </style>
   </head>
   <body>
+    <div id="boot-fallback"><span>正在打开资料哭…</span></div>
     <div id="root"></div>
+    <script>
+      // 白屏兜底：6 秒还没渲染出东西，就给一句话和一颗按钮，别让人对着纯白发呆
+      window.setTimeout(function () {
+        var root = document.getElementById('root')
+        var boot = document.getElementById('boot-fallback')
+        if (!boot) return
+        if (root && root.children.length) { boot.remove(); return }
+        boot.innerHTML = '<span>界面没能打开</span><small>刚更新完的话，点一下重新加载通常就好了</small><button onclick="location.reload()">重新加载</button>'
+      }, 6000)
+      window.addEventListener('error', function (event) {
+        var root = document.getElementById('root')
+        if (root && root.children.length) return
+        var boot = document.getElementById('boot-fallback')
+        if (!boot) return
+        var text = String((event && event.message) || '未知错误').slice(0, 80)
+        boot.innerHTML = '<span>界面出错了</span><small>' + text + '</small><button onclick="location.reload()">重新加载</button>'
+      })
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

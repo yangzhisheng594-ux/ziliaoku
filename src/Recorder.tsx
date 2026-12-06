@@ -544,6 +544,16 @@ export function Recorder({ initialOpenId }: { initialOpenId?: string } = {}) {
     return () => { unsubscribe(); cancelNativeAsr() }
   }, [isAndroid, handleNativeEvent])
 
+  // 离开录音页时把系统悬浮窗一起收掉，否则它会一直贴在桌面或别的应用上面
+  useEffect(() => {
+    return () => {
+      if (subtitleOnRef.current) {
+        subtitleOnRef.current = false
+        void setSubtitleVisible(false)
+      }
+    }
+  }, [])
+
   useEffect(() => {
     if (!recording || paused) return
     const timer = window.setInterval(() => {
@@ -824,6 +834,11 @@ export function Recorder({ initialOpenId }: { initialOpenId?: string } = {}) {
       return
     }
     if (!subtitleOn) {
+      // 没在录就不建悬浮窗：空着一条「未在录音」贴在别人脸上，是纯打扰
+      if (!recordingRef.current) {
+        setHint('先点开始录音，再开字幕')
+        return
+      }
       if (overlayNeedsPermission()) {
         requestOverlayPermission()
         setHint('去设置里允许「显示在其他应用上层」，回来再点一次「字幕」')
@@ -896,6 +911,12 @@ export function Recorder({ initialOpenId }: { initialOpenId?: string } = {}) {
 
   const stop = () => {
     if (stoppingRef.current) return
+    // 停录就把字幕顺手收掉，别让「未在录音」继续贴在屏幕上
+    if (subtitleOnRef.current) {
+      setSubtitleOn(false)
+      subtitleOnRef.current = false
+      void setSubtitleVisible(false)
+    }
     // 上一次没存进去：这一下就是重试保存，不再新起一条把音频丢掉（A03）
     if (pendingSaveRef.current) { void commitRecording(pendingSaveRef.current); return }
     if (isAndroid) {
