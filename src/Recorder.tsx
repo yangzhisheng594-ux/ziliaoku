@@ -1254,7 +1254,7 @@ export function Recorder({ initialOpenId }: { initialOpenId?: string } = {}) {
     {liveView}
     <section className="recorder-page" hidden={recording}>
       <header className="recorder-head">
-        <div><h1>录音</h1><p>{isAndroid ? '课堂、会议、访谈都能录，只存在这台手机' : '课堂、会议、访谈都能录，音频只在本机处理，不上传'}</p></div>
+        <div><h1>录音</h1></div>
         {isAndroid ? <span className={`recorder-privacy${nativeState === 'ready' || nativeState === 'listening' ? ' ready' : ''}`}>
           <Mic size={14} />{androidEngineText}
         </span> : <button className={`recorder-privacy${engineReady ? ' ready' : ''}`} onClick={() => void refreshEngine()} disabled={statusLoading} title={engine?.instance ? '本地引擎已连接' : '重新检测本地引擎'}>

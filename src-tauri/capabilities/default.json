@@ -3,7 +3,12 @@
   "identifier": "default",
   "description": "enables the default permissions",
   "windows": [
-    "main"
+    "main",
+    "subtitle"
+  ],
+  "webviews": [
+    "main",
+    "subtitle"
   ],
   "permissions": [
     "core:default",
@@ -12,6 +17,9 @@
     "fs:allow-applocaldata-read-recursive",
     "fs:allow-applocaldata-write-recursive",
     "sql:default",
-    "sql:allow-execute"
+    "sql:allow-load",
+    "sql:allow-select",
+    "sql:allow-execute",
+    "sql:allow-close"
   ]
 }

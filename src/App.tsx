@@ -117,6 +117,8 @@ function App() {
   const [selectedCourse, setSelectedCourse] = useState('')
   const [toast, setToast] = useState('')
   const [busy, setBusy] = useState(false)
+  // 打开文档的预览式加载：点下去立刻转圈，字节读完了再渲染阅读器，避免先空白后弹出
+  const [opening, setOpening] = useState(false)
   const [importMenu, setImportMenu] = useState(false)
   // 手机全盘文档（Android 11+ 需「所有文件访问权限」）：开了就能像 WPS 一样直接列手机里的文件
   const [localDocs, setLocalDocs] = useState<{ open: boolean; loading: boolean; denied: boolean; files: { name: string; path: string; size: number; mtime: number; ext: string }[] }>({ open: false, loading: false, denied: false, files: [] })
@@ -218,7 +220,12 @@ function App() {
     const bridge = (window as unknown as { LocalFiles?: { importPaths: (paths: string) => void } }).LocalFiles
     if (!bridge || !paths.length) return
     setLocalDocs(state => ({ ...state, open: false }))
+    // 点下去立刻转圈，别等 800ms 轮询才有反应；原生落盘+轮询导入期间持续显示
+    setBusy(true)
+    setImportLabel(paths.length === 1 ? '正在导入…' : `正在导入 ${paths.length} 份…`)
     bridge.importPaths(JSON.stringify(paths))
+    // 兜底：若原生侧没产出待导入文件，10 秒后收掉转圈，避免卡死
+    window.setTimeout(() => { if (!importing.current) { setBusy(false); setImportLabel('') } }, 10000)
   }
 
   const pickFiles = async () => {
@@ -413,11 +420,18 @@ function App() {
   sharedHandler.current = files => importFiles(files)
 
   const openDocument = async (document: DocumentRecord) => {
-    const blob = await loadDocumentBlob(document)
-    const updated = { ...document, lastReadAt: Date.now(), blob }
-    await putDocument(updated)
-    setSelectedDocument(updated)
-    await reload()
+    setOpening(true)
+    try {
+      const blob = await loadDocumentBlob(document)
+      const updated = { ...document, lastReadAt: Date.now(), blob }
+      await putDocument(updated)
+      setSelectedDocument(updated)
+      await reload()
+    } catch (error) {
+      setToast(`打开失败：${error instanceof Error ? error.message : String(error)}`)
+    } finally {
+      setOpening(false)
+    }
   }
 
   const createShelf = async () => {
@@ -578,7 +592,7 @@ function App() {
         <div className={`page-content ${pageAnim}`} key={page}>
           {booting ? <Skeleton variant="grid" rows={8} /> : <>
           {page === 'home' && <HomePage documents={filteredDocuments} shelves={shelves} search={search} onSearch={setSearch} onImport={() => setImportMenu(true)} onOpen={document => void openDocument(document)} onToggleStar={document => void toggleDocumentFlag(document, 'starredAt')} onLongPress={(document, x, y) => setTileMenu({ document, x, y })} onNavigate={setPage} />}
-          {page === 'shelf' && <section><PageHeading title={selectedShelf ? shelves.find(shelf => shelf.id === selectedShelf)?.name ?? '我的书架' : '我的书架'} subtitle="按主题整理你的阅读资料" actions={<button className="button button-secondary" onClick={() => { setDraftName(''); setModal('shelf') }}><Plus size={16} />新建书架</button>} /><div className="shelf-grid">{shelves.map((shelf, index) => <button key={shelf.id} className={`shelf-card ${selectedShelf === shelf.id ? 'selected' : ''}`} onClick={() => setSelectedShelf(selectedShelf === shelf.id ? null : shelf.id)}><div className={`shelf-cover shelf-art-${index % 6}`}><span>{shelf.name.slice(0, 1)}</span><div className="shelf-books"><i /><i /><i /></div></div><b>{shelf.name}</b><small>{liveDocuments.filter(document => document.shelfIds.includes(shelf.id)).length} 份资料</small><button className="shelf-remove" aria-label={`删除${shelf.name}`} onClick={event => { event.stopPropagation(); if (!window.confirm(`删除书架「${shelf.name}」？书架里的资料不会被删除。`)) return; void deleteShelf(shelf.id).then(reload); if (selectedShelf === shelf.id) setSelectedShelf(null) }}><MoreHorizontal size={17} /></button></button>)}</div>{selectedShelf && <div className="shelf-filter-label"><span>书架内资料</span><button onClick={() => setSelectedShelf(null)}>清除筛选 <X size={14} /></button></div>}<DocumentCollection documents={filteredDocuments} mode={viewMode} onMode={setViewMode} onOpen={document => void openDocument(document)} onToggleStar={document => void toggleDocumentFlag(document, 'starredAt')} onLongPress={(document, x, y) => setTileMenu({ document, x, y })} emptyTitle={selectedShelf ? '这个书架还没有资料' : '还没有资料'} emptyAction={() => pickFiles()} /></section>}
+          {page === 'shelf' && <section><PageHeading title={selectedShelf ? shelves.find(shelf => shelf.id === selectedShelf)?.name ?? '我的书架' : '我的书架'} actions={<button className="button button-secondary" onClick={() => { setDraftName(''); setModal('shelf') }}><Plus size={16} />新建书架</button>} /><div className="shelf-grid">{shelves.map((shelf, index) => <button key={shelf.id} className={`shelf-card ${selectedShelf === shelf.id ? 'selected' : ''}`} onClick={() => setSelectedShelf(selectedShelf === shelf.id ? null : shelf.id)}><div className={`shelf-cover shelf-art-${index % 6}`}><span>{shelf.name.slice(0, 1)}</span><div className="shelf-books"><i /><i /><i /></div></div><b>{shelf.name}</b><small>{liveDocuments.filter(document => document.shelfIds.includes(shelf.id)).length} 份资料</small><button className="shelf-remove" aria-label={`删除${shelf.name}`} onClick={event => { event.stopPropagation(); if (!window.confirm(`删除书架「${shelf.name}」？书架里的资料不会被删除。`)) return; void deleteShelf(shelf.id).then(reload); if (selectedShelf === shelf.id) setSelectedShelf(null) }}><MoreHorizontal size={17} /></button></button>)}</div>{selectedShelf && <div className="shelf-filter-label"><span>书架内资料</span><button onClick={() => setSelectedShelf(null)}>清除筛选 <X size={14} /></button></div>}<DocumentCollection documents={filteredDocuments} mode={viewMode} onMode={setViewMode} onOpen={document => void openDocument(document)} onToggleStar={document => void toggleDocumentFlag(document, 'starredAt')} onLongPress={(document, x, y) => setTileMenu({ document, x, y })} emptyTitle={selectedShelf ? '这个书架还没有资料' : '还没有资料'} emptyAction={() => pickFiles()} /></section>}
           {page === 'documents' && <DocumentsShelf documents={filteredDocuments} mode={viewMode} onMode={setViewMode} onOpen={document => void openDocument(document)} onToggleStar={document => void toggleDocumentFlag(document, 'starredAt')} onLongPress={(document, x, y) => setTileMenu({ document, x, y })} search={search} onImport={() => pickFiles()} onBatchTrash={batchMoveToTrash} />}
           {page === 'import' && <ImportPage busy={busy} onBack={() => setPage('home')} onLocalImport={() => pickFiles()} onScanDevice={scanLocalDocs} canScanDevice={Boolean((window as unknown as { LocalFiles?: unknown }).LocalFiles)} />}
           {page === 'courses' && <CoursesPage courses={courseNames} documents={liveDocuments} onBack={() => setPage('import')} onCreate={() => { setDraftName(''); setModal('course') }} onSelect={setSelectedCourse} selectedCourse={selectedCourse} onImport={() => pickFiles()} onOpen={document => void openDocument(document)} onRainImport={async (file, course) => { if (!await importFiles([file], course)) throw new Error("保存失败") }} />}
@@ -600,16 +614,17 @@ function App() {
           {page === 'settings' && <ProfilePage documents={liveDocuments} noteCount={notes.length} shelfCount={shelves.length} trashCount={documents.filter(document => document.deletedAt).length} onNavigate={setPage} onOpen={document => void openDocument(document)} />}
         </div>
       </main>
-      {importMenu && <div className="import-menu-backdrop" onClick={event => { if (event.target === event.currentTarget) setImportMenu(false) }}><div className="import-menu" role="dialog" aria-modal="true"><div className="import-menu-title"><b>导入资料</b><button className="icon-button" aria-label="关闭导入" onClick={() => setImportMenu(false)}><X size={20} /></button></div>{Boolean((window as unknown as { LocalFiles?: unknown }).LocalFiles) && <button className="import-menu-option" disabled={busy} onClick={() => { setImportMenu(false); scanLocalDocs() }}><FolderOpen size={21} /><span><b>手机里的文档</b><small>直接列出手机存储里的文件，不用一个个找</small></span><ChevronRight size={18} /></button>}<button className="import-menu-option" disabled={busy} onClick={() => pickFiles()}><Upload size={21} /><span><b>本地上传</b><small>选择文件，也可直接拖拽到窗口</small></span><ChevronRight size={18} /></button></div></div>}
+      {importMenu && <div className="import-menu-backdrop" onClick={event => { if (event.target === event.currentTarget) setImportMenu(false) }}><div className="import-menu" role="dialog" aria-modal="true"><div className="import-menu-title"><b>导入资料</b><button className="icon-button" aria-label="关闭导入" onClick={() => setImportMenu(false)}><X size={20} /></button></div>{Boolean((window as unknown as { LocalFiles?: unknown }).LocalFiles) && <button className="import-menu-option" disabled={busy} onClick={() => { setImportMenu(false); scanLocalDocs() }}><FolderOpen size={21} /><span><b>手机里的文档</b></span><ChevronRight size={18} /></button>}<button className="import-menu-option" disabled={busy} onClick={() => pickFiles()}><Upload size={21} /><span><b>选择文件</b></span><ChevronRight size={18} /></button></div></div>}
       {localDocs.open && <div className="import-menu-backdrop local-docs-backdrop" onClick={event => { if (event.target === event.currentTarget) setLocalDocs(state => ({ ...state, open: false })) }}><div className="import-menu local-docs-menu" role="dialog" aria-modal="true">
         <div className="import-menu-title"><b>手机里的文档</b><button className="icon-button" aria-label="关闭" onClick={() => setLocalDocs(state => ({ ...state, open: false }))}><X size={20} /></button></div>
         {localDocs.loading && <p className="local-docs-note">正在扫描手机存储…</p>}
         {localDocs.denied && <div className="local-docs-note"><p>系统还没给「所有文件访问权限」，给了才能直接列文件。</p><button className="button button-primary" onClick={() => (window as unknown as { LocalFiles?: { requestAccess: () => void } }).LocalFiles?.requestAccess()}>去设置里打开</button></div>}
         {!localDocs.loading && !localDocs.denied && localDocs.files.length === 0 && <p className="local-docs-note">没扫到文档。照片、PDF、Word、Excel、PPT、txt 都在扫描范围里。</p>}
-        {localDocs.files.length > 0 && <ul className="local-docs-list">{localDocs.files.map(file => <li key={file.path}><button onClick={() => importLocalDocs([file.path])}><b>{file.name}</b><small>{humanSize(file.size)} · {new Date(file.mtime).toLocaleDateString('zh-CN')}</small></button></li>)}</ul>}
+        {localDocs.files.length > 0 && <ul className="local-docs-list">{localDocs.files.map(file => { const ext = (file.ext || file.name.split('.').pop() || '').toLowerCase(); return <li key={file.path}><button onClick={() => importLocalDocs([file.path])}><span className={`local-doc-icon kind-${docKind(ext)}`}>{(ext || 'file').slice(0, 4).toUpperCase()}</span><span className="local-doc-meta"><b>{file.name}</b><small>{humanSize(file.size)} · {new Date(file.mtime).toLocaleDateString('zh-CN')}</small></span><ChevronRight size={18} className="local-doc-chevron" /></button></li> })}</ul>}
       </div></div>}
       {trashTarget && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setTrashTarget(null) }}><div className="modal confirm-modal" role="dialog" aria-modal="true"><div className="modal-heading"><div><h2>移入最近删除？</h2><p>《{trashTarget.name}》会从书架移除，可在「我 → 最近删除」里恢复。</p></div><button className="icon-button" aria-label="取消" onClick={() => setTrashTarget(null)}><X size={18} /></button></div><div className="confirm-actions"><button className="button button-secondary" onClick={() => setTrashTarget(null)}>取消</button><button className="button button-danger" onClick={() => void moveToTrash(trashTarget)}><Trash2 size={15} />移入删除</button></div></div></div>}
       {busy && importLabel && <div className="import-progress-toast" role="status"><Loading size="sm" /><span>正在导入<b>{importLabel}</b></span></div>}
+      {opening && <div className="opening-overlay" role="status" aria-live="polite"><div className="opening-card"><Loading size="lg" /><span>正在打开…</span></div></div>}
       {tileMenu && <><button className="context-scrim" aria-label="关闭菜单" onClick={() => setTileMenu(null)} onContextMenu={event => { event.preventDefault(); setTileMenu(null) }} /><div className="context-menu" style={{ left: Math.max(10, Math.min(tileMenu.x - 55, window.innerWidth - 160)), top: Math.max(10, Math.min(tileMenu.y - 20, window.innerHeight - 230)) }}>
         <button onClick={() => { const doc = tileMenu.document; setTileMenu(null); void openDocument(doc) }}><BookOpen size={16} />打开</button>
         <button onClick={() => { const doc = tileMenu.document; setTileMenu(null); void toggleDocumentFlag(doc, 'starredAt') }}>{tileMenu.document.starredAt ? <><StarOff size={16} />取消收藏</> : <><Star size={16} />收藏</>}</button>
@@ -639,8 +654,8 @@ function App() {
   )
 }
 
-function PageHeading({ title, subtitle, actions }: { title: string; subtitle: string; actions?: ReactNode }) {
-  return <div className="page-heading"><div><h1>{title}</h1><p>{subtitle}</p></div>{actions}</div>
+function PageHeading({ title, subtitle, actions }: { title: string; subtitle?: string; actions?: ReactNode }) {
+  return <div className="page-heading"><div><h1>{title}</h1>{subtitle && <p>{subtitle}</p>}</div>{actions}</div>
 }
 
 function HomePage({ documents, shelves, search, onSearch, onImport, onOpen, onToggleStar, onLongPress, onNavigate }: {
@@ -668,13 +683,24 @@ function HomePage({ documents, shelves, search, onSearch, onImport, onOpen, onTo
 }
 
 function ImportPage({ busy, onBack, onLocalImport, onScanDevice, canScanDevice }: { busy: boolean; onBack: () => void; onLocalImport: () => void; onScanDevice: () => void; canScanDevice: boolean }) {
-  return <section className="import-page"><button className="back-link" onClick={onBack}><ChevronLeft size={17} />返回书架</button><PageHeading title="导入资料" subtitle="添加到本机书架" /><div className="import-options">
-    {canScanDevice && <button className="import-option" onClick={onScanDevice} disabled={busy}><span className="import-option-icon blue"><FolderOpen size={22} /></span><span><b>手机里的文档</b><small>直接列出手机存储里的 PDF、Office、txt、图片</small></span><ChevronRight size={19} /></button>}
-    <button className="import-option" onClick={onLocalImport} disabled={busy}><span className="import-option-icon blue"><Upload size={22} /></span><span><b>从设备选择</b><small>{busy ? '正在导入…' : 'PDF、Office、图片和其他文件'}</small></span><ChevronRight size={19} /></button>
+  return <section className="import-page"><button className="back-link" onClick={onBack}><ChevronLeft size={17} />返回书架</button><PageHeading title="导入资料" /><div className="import-options">
+    {canScanDevice && <button className="import-option" onClick={onScanDevice} disabled={busy}><span className="import-option-icon blue"><FolderOpen size={22} /></span><span><b>手机里的文档</b></span><ChevronRight size={19} /></button>}
+    <button className="import-option" onClick={onLocalImport} disabled={busy}><span className="import-option-icon blue"><Upload size={22} /></span><span><b>从设备选择</b>{busy && <small>正在导入…</small>}</span><ChevronRight size={19} /></button>
   </div></section>
 }
 
 function flagOrder(document: DocumentRecord) { return document.pinnedAt ? 2 : document.starredAt ? 1 : 0 }
+
+/** 文件类型归类，用于「手机里的文档」列表的彩色类型图标。 */
+function docKind(ext: string): string {
+  if (ext === 'pdf') return 'pdf'
+  if (['doc', 'docx', 'wps'].includes(ext)) return 'word'
+  if (['xls', 'xlsx', 'csv'].includes(ext)) return 'sheet'
+  if (['ppt', 'pptx'].includes(ext)) return 'slide'
+  if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'heic', 'avif', 'bmp'].includes(ext)) return 'image'
+  if (['txt', 'md', 'log'].includes(ext)) return 'text'
+  return 'other'
+}
 
 function humanSize(bytes: number) {
   if (bytes >= 1048576) return `${(bytes / 1048576).toFixed(1)} MB`
@@ -782,7 +808,7 @@ function DocumentTile({ document, index, onOpen, onToggleStar, onLongPress, sele
 function TrashPage({ documents, onRestore, onPurge, onBack }: { documents: DocumentRecord[]; onRestore: (document: DocumentRecord) => void; onPurge: (document: DocumentRecord) => void; onBack: () => void }) {
   return <section className="trash-page">
     <button className="back-link" onClick={onBack}><ChevronLeft size={17} />返回</button>
-    <PageHeading title="最近删除" subtitle={documents.length ? `${documents.length} 份资料，可恢复或彻底删除` : '删除的资料会保留在这里'} />
+    <PageHeading title="最近删除" subtitle={documents.length ? `${documents.length} 份资料` : undefined} />
     {documents.length ? <div className="trash-list">{documents.map(document => <div className="trash-row" key={document.id}>
       <span className="file-type-icon">{document.extension.toUpperCase().slice(0, 4)}</span>
       <span className="trash-info"><b>{document.name}</b><small>{formatSize(document.size)} · 删除于 {formatDate(document.deletedAt)}</small></span>
@@ -1044,7 +1070,7 @@ export function CoursesPage({ courses, documents, onBack, onCreate, onSelect, se
   }
 
   const semesterGroups = rainCourses.reduce<Record<string, typeof rainCourses>>((groups, course) => { const key = course.semester_label || '未注明学期'; (groups[key] ??= []).push(course); return groups }, {})
-  return <section><button className="back-link" onClick={onBack}><ChevronLeft size={17} />返回导入</button><PageHeading title="课程中心" subtitle="已按最新学期、主修优先筛选有课件课程" actions={<button className="button button-secondary" onClick={onImport}><Upload size={16} />导入本地课件</button>} />
+  return <section><button className="back-link" onClick={onBack}><ChevronLeft size={17} />返回导入</button><PageHeading title="课程中心" actions={<button className="button button-secondary" onClick={onImport}><Upload size={16} />导入本地课件</button>} />
     <TimetablePreview />
     <div className="rain-panel">
       <div className="rain-panel-head"><div className="rain-brand"><span className="rain-brand-icon"><GraduationCap size={19} /></span><span><b>长江雨课堂</b><small>微信确认即完成电脑端授权</small></span></div>{supported === false ? <span className="rain-status">Windows 桌面端</span> : connectionState === 'connected' ? <span className="rain-account-actions"><span className="rain-status online">已连接{profileName ? ` · ${profileName}` : ''}</span><button className="text-button" onClick={() => void switchAccount()} disabled={busyItem === 'account' || batchRunning || checkingVersions}>{busyItem === 'account' ? '切换中…' : '切换账号'}</button></span> : <span className={`rain-status ${connectionState === 'offline' ? 'offline' : ''}`}>{connectionState === 'waiting_scan' ? '等待微信确认' : connectionState === 'connecting' ? '正在获取二维码' : connectionState === 'error' ? '连接失败' : connectionState === 'offline' ? '雨课堂未连接' : connectionState === 'disconnected' ? '未登录' : '检查连接中'}</span>}</div>
@@ -1089,7 +1115,7 @@ export function CoursesPage({ courses, documents, onBack, onCreate, onSelect, se
 function NotesPage({ notes, documents, onCreate, onEdit, onDelete, onExport }: { notes: NoteRecord[]; documents: DocumentRecord[]; onCreate: () => void; onEdit: (note: NoteRecord) => void; onDelete: (note: NoteRecord) => void; onExport: (note: NoteRecord) => void }) {
   const [query, setQuery] = useState('')
   const filtered = notes.filter(note => `${note.title} ${note.content}`.toLowerCase().includes(query.toLowerCase()))
-  return <section><PageHeading title="我的笔记" subtitle="想法、摘录和学习记录都放在这里" actions={<button className="button button-primary" onClick={onCreate}><Plus size={16} />新建笔记</button>} /><label className="notes-search"><Search size={16} /><input value={query} onChange={event => setQuery(event.target.value)} placeholder="搜索笔记内容" /></label>{filtered.length ? <div className="notes-list">{filtered.map(note => { const document = documents.find(item => item.id === note.documentId); return <article className="note-row" key={note.id}><button className="note-row-main" onClick={() => onEdit(note)}><span className="note-row-icon"><FileText size={17} /></span><span><b>{note.title}</b><small>{note.content ? note.content.slice(0, 120) : '正文还没写'}{document && ` · 关联 ${document.name}`}</small></span></button><time>{formatDate(note.updatedAt)}</time><button className="icon-button note-export" title="导出 Markdown" aria-label="导出 Markdown" onClick={() => onExport(note)}><ArrowDownUp size={16} /></button><button className="icon-button note-delete" title="删除笔记" aria-label="删除笔记" onClick={() => onDelete(note)}><X size={16} /></button></article> })}</div> : <EmptyState title={query ? '没找到相关笔记' : '还没有笔记'} action={onCreate} label="新建笔记" icon="note" />}</section>
+  return <section><PageHeading title="我的笔记" actions={<button className="button button-primary" onClick={onCreate}><Plus size={16} />新建笔记</button>} /><label className="notes-search"><Search size={16} /><input value={query} onChange={event => setQuery(event.target.value)} placeholder="搜索笔记内容" /></label>{filtered.length ? <div className="notes-list">{filtered.map(note => { const document = documents.find(item => item.id === note.documentId); return <article className="note-row" key={note.id}><button className="note-row-main" onClick={() => onEdit(note)}><span className="note-row-icon"><FileText size={17} /></span><span><b>{note.title}</b><small>{note.content ? note.content.slice(0, 120) : '正文还没写'}{document && ` · 关联 ${document.name}`}</small></span></button><time>{formatDate(note.updatedAt)}</time><button className="icon-button note-export" title="导出 Markdown" aria-label="导出 Markdown" onClick={() => onExport(note)}><ArrowDownUp size={16} /></button><button className="icon-button note-delete" title="删除笔记" aria-label="删除笔记" onClick={() => onDelete(note)}><X size={16} /></button></article> })}</div> : <EmptyState title={query ? '没找到相关笔记' : '还没有笔记'} action={onCreate} label="新建笔记" icon="note" />}</section>
 }
 
 function Reader({ document, shelves, notes, url, onClose, onTrash, onToggleShelf, onNewNote, onProgress }: { document: DocumentRecord; shelves: ShelfRecord[]; notes: NoteRecord[]; url: string; onClose: () => void; onTrash: () => void; onToggleShelf: (shelfId: string) => void; onNewNote: () => void; onProgress: (progress: number) => void }) {

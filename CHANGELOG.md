@@ -1,5 +1,26 @@
 # 更新日志
 
+## 1.0.3 — 导入失败根治 + 文档列表重做 + 预览式加载 + 清理废话文案
+
+### 导入失败真正的根因（真机 CDP 实证）
+- 报错 `Command plugin:sql|load not allowed by ACL`。查清单发现 `sql:default` 本就含 `allow-load`，却仍被拒——说明整条 `default` capability 根本没作用到安卓 webview。
+- CDP 读运行时 label：安卓 `currentWindow / currentWebview` 都是 **`subtitle`**，而 capability 只写了 `windows:["main"]`，作用域不匹配 → 所有插件命令（sql/fs/dialog）在安卓全被 ACL 拒。
+- 修复：capability 同时覆盖 `main` 与 `subtitle`，并补 `webviews` 作用域；显式列出 `sql:allow-load/select/execute/close`。真机验证 `plugin:sql|load`+`select` 全链路放行，推一个 txt 进手机端到端导入成功落库（documents 表查到该行）。
+
+### 文档列表页重做
+- 「手机里的文档」改成常见文件管理器样式：彩色类型图标（PDF/Word/表格/幻灯片/图片/文本）+ 单行省略文件名（不再 `01.p df` 丑断行）+ 大小·日期元信息对齐 + 右侧箭头。
+
+### 预览式加载
+- 打开文档：点下去立刻出全屏转圈遮罩「正在打开…」，字节读完再渲染阅读器，去掉先空白后弹出的突兀。
+- 导入：点文件立即转圈「正在导入…」，不再等 800ms 轮询才有反应；10 秒兜底防卡死。
+
+### 清理 AI 废话文案
+- 删录音页副标题「课堂、会议、访谈都能录，只存在这台手机」、导入项「直接列出手机存储里的文件，不用一个个找」「选择文件，也可直接拖拽到窗口」等说明性废话；书架/课程中心/笔记/最近删除页只留标题与必要计数。`PageHeading.subtitle` 改可选。
+
+### 真机验收（一加 13 / Android 17 / 无线 adb）
+- sql load+select 放行；txt 端到端导入落库成功；冷启渲染书架、返回键有效。
+- 门禁全绿：unit/web/spec/ux/formats/recorder/pdf-reader/patrol/mobile-ui/apk/device。
+
 ## 1.0.2 — 手机端白屏 / 返回失效根治
 
 ### 真正的根因（真机 CDP 实证）
