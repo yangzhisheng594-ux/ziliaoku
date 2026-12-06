@@ -123,24 +123,26 @@
             </LinearLayout>
         </RelativeLayout>
 
-        <!-- 字幕区：从下往上堆，最新贴底。
-             不用 ScrollView —— 内容超高度时它会向上溢出画到顶部按钮上（真机实测 clip 不生效），
-             改由代码按可用高度动态丢掉最旧的行，永不溢出。 -->
-        <FrameLayout
+        <!-- 字幕滚动区：内容不足一屏时贴底显示，最新一条固定在下沿。
+             与 EyeOpener 完全一致：ScrollView + fillViewport + list wrap_content，
+             内容超高时由 ScrollView 自己滚到底，不再丢行。 -->
+        <ScrollView
             android:id="@+id/zlk_subtitle_scroll"
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1"
             android:layout_marginTop="8dp"
+            android:fillViewport="true"
+            android:scrollbars="none"
             android:minHeight="20dp">
             <LinearLayout
                 android:id="@+id/zlk_subtitle_list"
                 android:layout_width="match_parent"
-                android:layout_height="match_parent"
+                android:layout_height="wrap_content"
                 android:gravity="bottom"
                 android:orientation="vertical">
             </LinearLayout>
-        </FrameLayout>
+        </ScrollView>
     </LinearLayout>
 
     <!-- 缩放示意弧：贴右下角，纯视觉，不参与交互（真实热区 48dp 在代码里） -->

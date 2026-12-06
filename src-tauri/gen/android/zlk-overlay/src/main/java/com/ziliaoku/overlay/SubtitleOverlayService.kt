@@ -59,15 +59,20 @@ class SubtitleOverlayService : Service() {
         private const val PREF_TIP = "ziliaoku-subtitle-tip"
         private const val PREF_UI = "ziliaoku-overlay-ui-v3"
 
-        /** 最小窗口 140×108dp，隐藏功能区后可缩到 70dp 高（EyeOpener 同值） */
+        /** 最小窗口 140×150dp。高度下限必须能装下一条完整字幕（16sp×1.6×2 行 ≈ 51dp）
+            ＋ 顶栏 44dp ＋ 内外 padding 40dp，否则滚到底也只能露半行。 */
         private const val MIN_WIDTH_DP = 140
-        private const val MIN_HEIGHT_DP = 108
-        private const val COMPACT_HEIGHT_DP = 70
+        private const val MIN_HEIGHT_DP = 150
+        private const val COMPACT_HEIGHT_DP = 112
         private const val RESIZE_TOUCH_DP = 48
         private const val LINE_ROW_GAP_DP = 10
         private const val DEFAULT_HEIGHT_RATIO = 0.20f
         private const val DEFAULT_WIDTH_RATIO = 0.90f
-        private const val MAX_ROWS = 2
+        /** 预算 10 行槽位（1 最新 + 9 历史），与 EyeOpener 的 MAX_SUBTITLE_ROWS 一致。
+            超出由 ScrollView 滚动，永远丢不出内容。 */
+        private const val MAX_ROWS = 10
+        /** 自动贴合高度时最多容纳的「两条」高度，再多就固定窗口、内部滚动 */
+        private const val FIT_MAX_ROWS = 2
         private const val DEFAULT_FONT_SP = 16f
         /** 窗口默认高度：屏高 20%，但至少 220dp，否则放不下顶栏 + 两三条字幕 */
         private const val MIN_WINDOW_HEIGHT_DP = 220
@@ -89,7 +94,12 @@ class SubtitleOverlayService : Service() {
         )
 
         @Volatile private var instance: SubtitleOverlayService? = null
-        @Volatile private var pending: String? = null
+        /** 服务还没起来时暂存推送：必须按队列存，单值会被后一条覆盖、再被晚到的
+            onStartCommand 补渲染到最后，顺序就乱了（AAA 跑到 DDD 后面）。 */
+        private val pendingQueue = java.util.ArrayDeque<String>()
+
+        /** onCreate 里 flushPending 跑完才置 true：此前推送一律进队列，保证顺序 */
+        @Volatile private var ready = false
         /** 用户主动✕/前端关闭后记下来：录音的周期推送不许把浮窗偷偷重建 */
         @Volatile private var userClosed = false
         @Volatile var jsEvaluator: ((String) -> Unit)? = null
@@ -101,15 +111,17 @@ class SubtitleOverlayService : Service() {
             if (show) userClosed = false
             else if (userClosed) return
             val service = instance
-            if (service != null) { service.render(json); return }
-            pending = json
+            if (service != null && ready) { service.render(json); return }
+            synchronized(pendingQueue) { pendingQueue.addLast(json) }
+            val live = instance
+            if (live != null) { live.flushPending(); return }
             runCatching {
                 ContextCompat.startForegroundService(context, Intent(context, SubtitleOverlayService::class.java))
             }
         }
 
         fun hide(context: Context) {
-            pending = null
+            synchronized(pendingQueue) { pendingQueue.clear() }
             userClosed = true
             instance?.teardown()
         }
@@ -122,7 +134,7 @@ class SubtitleOverlayService : Service() {
     private var card: LinearLayout? = null
     private var topArea: RelativeLayout? = null
     private var resizeHandle: View? = null
-    private var subtitleScroll: View? = null
+    private var subtitleScroll: android.widget.ScrollView? = null
     private var subtitleList: LinearLayout? = null
     private var settingsPanel: LinearLayout? = null
     private var fontSeek: SeekBar? = null
@@ -147,7 +159,6 @@ class SubtitleOverlayService : Service() {
     private val rows = mutableListOf<Row>()
     private var lastBottom = ""
     private var sliding = false
-    private var trimming = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -157,11 +168,26 @@ class SubtitleOverlayService : Service() {
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         loadUiPrefs()
         startForegroundSafely()
+        // 立刻消费启动期攒下的推送：等到 onStartCommand 才消费的话，
+        // 这段窗口期里后续推送会直接 render 插到队头，第一条反而最后补渲染（顺序颠倒）
+        flushPending()
+    }
+
+    /** 把启动期暂存的推送按原顺序补渲染。 */
+    private fun flushPending() {
+        val queued = synchronized(pendingQueue) {
+            val list = pendingQueue.toList()
+            pendingQueue.clear()
+            list
+        }
+        queued.forEach { render(it) }
+        if (queued.isEmpty() && root == null) buildOverlay()
+        ready = true
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val first = pending
-        if (first != null) render(first) else if (root == null) buildOverlay()
+        // 兜底：onCreate 之后才到的推送也按原顺序补渲染
+        flushPending()
         return START_NOT_STICKY
     }
 
@@ -218,11 +244,17 @@ class SubtitleOverlayService : Service() {
         val isNewRow = bottom.isNotEmpty() && !bottom.startsWith(lastBottom) && lastBottom.isNotEmpty()
         lastBottom = bottom
         if (isNewRow) slideUp()
-        trimToFit()
+        // 内容变了就贴底：最新一条永远在下沿，超出一屏由 ScrollView 向上滚
+        scrollToBottom()
     }
 
     private fun rebuildRows() {
         val list = subtitleList ?: return
+        // 上一次的整列滑动动画可能还没结束，先归零——否则 translationY 会卡在
+        // 位移值上把内容整体顶出视口（实测卡在 204px，底部最新一条被裁掉）
+        list.animate().cancel()
+        list.translationY = 0f
+        sliding = false
         list.removeAllViews()
         rows.clear()
         val density = resources.displayMetrics.density
@@ -289,7 +321,11 @@ class SubtitleOverlayService : Service() {
         val p = params ?: return
         val d = resources.displayMetrics.density
         val chrome = (8 * 2 + 12 * 2 + 44 + 8) * d
-        val want = (contentH + chrome).toInt()
+        // 自动贴合最多长到 FIT_MAX_ROWS 条的高度：再多窗口就不长了，交给 ScrollView 内部滚动。
+        // 不封顶的话窗口会一直长到屏幕底，永远轮不到滚动。
+        val capContent = (bodySp * d * 1.6f * 2 * FIT_MAX_ROWS +
+            LINE_ROW_GAP_DP * d * (FIT_MAX_ROWS - 1)).toInt()
+        val want = (contentH.coerceAtMost(capContent) + chrome).toInt()
             .coerceIn((MIN_HEIGHT_DP * d).toInt(), resources.displayMetrics.heightPixels - p.y)
         if (abs(want - p.height) > d * 2) {
             p.height = want
@@ -297,38 +333,22 @@ class SubtitleOverlayService : Service() {
         }
     }
 
-    /** 字幕区可用高度：直接按窗口参数算，不信 View 的测量值（真机上 measure 经常是 0）。 */
-    private fun subtitleBoxHeight(): Int {
-        val p = params ?: return 0
-        val d = resources.displayMetrics.density
-        val rootPad = (8 * 2 * d).toInt()
-        val cardPad = (12 * 2 * d).toInt()
-        val topBar = (44 * d).toInt()
-        val gap = (8 * d).toInt()
-        return p.height - rootPad - cardPad - topBar - gap
+    /** 滚到内容最底部（ScrollView 自己会收敛到合法范围）——EyeOpener 同款。 */
+    private fun scrollToBottom() {
+        subtitleScroll?.post { subtitleScroll?.scrollTo(0, subtitleList?.height ?: 0) }
     }
 
-    /**
-     * 内容比字幕区高就丢掉最旧的一行。
-     * 字幕区没有滚动条、也不向上溢出——旧行到顶就被挤掉，这是刻意的（听课时只看最新几句）。
-     */
-    private fun trimToFit() {
-        if (subtitleList == null) return
-        if (trimming || lines.size <= 1) return
-        val d = resources.displayMetrics.density
-        val avail = subtitleBoxHeight()
-        if (avail <= 0) return
-        // 用与 updateRowContents 相同的写死高度算，不依赖真实测量（measure 常为 0）
-        val rowH = (bodySp * d * 1.6f * 2).toInt()
-        val gap = (LINE_ROW_GAP_DP * d).toInt()
-        val total = rows.size * rowH + gap * (rows.size - 1).coerceAtLeast(0)
-        if (total > avail) {
-            trimming = true
-            lines.removeAt(0)
-            rebuildRows()
-            updateRowContents()
-            handler.postDelayed({ trimming = false; trimToFit() }, 32)
-        }
+    /** 触摸点是不是落在字幕滚动区里：落在里面就整段交给 ScrollView，不去拖窗口。 */
+    private fun isInsideScrollArea(
+        rawX: Float,
+        rawY: Float
+    ): Boolean {
+        val scroll = subtitleScroll ?: return false
+        if (scroll.width <= 0 || scroll.height <= 0) return false
+        val loc = IntArray(2)
+        scroll.getLocationOnScreen(loc)
+        return rawX >= loc[0] && rawX <= loc[0] + scroll.width &&
+            rawY >= loc[1] && rawY <= loc[1] + scroll.height
     }
 
     /** 一行＝4dp 蓝绿渐变侧边条＋文本（EyeOpener 同款）。 */
@@ -351,17 +371,19 @@ class SubtitleOverlayService : Service() {
         return Row(rowRoot, tv, bar)
     }
 
+    /** 新一条落位：只让「最新那一行」淡入上浮，不整列位移。
+        整列 translationY 动画会被随后的 removeAllViews 打断并卡住（实测卡 204px）。 */
     private fun slideUp() {
         val list = subtitleList ?: return
         list.post {
-            if (sliding) return@post
-            val shift = (rows.lastOrNull()?.root?.height ?: 0).takeIf { it > 0 }?.toFloat()
-                ?: (24 * resources.displayMetrics.density)
-            sliding = true
-            list.translationY = shift
-            list.animate().translationY(0f).setDuration(200)
+            val row = rows.lastOrNull()?.root ?: return@post
+            val lift = 10 * resources.displayMetrics.density
+            row.alpha = 0.2f
+            row.translationY = lift
+            row.animate().alpha(1f).translationY(0f)
+                .setDuration(180)
                 .setInterpolator(DecelerateInterpolator())
-                .withEndAction { sliding = false }.start()
+                .start()
         }
     }
 
@@ -415,7 +437,7 @@ class SubtitleOverlayService : Service() {
         val cardView = container.findViewById<LinearLayout>(R.id.zlk_card)
         val top = container.findViewById<RelativeLayout>(R.id.zlk_top_area)
         val handle = container.findViewById<View>(R.id.zlk_resize_handle)
-        val scroll = container.findViewById<android.view.ViewGroup>(R.id.zlk_subtitle_scroll)
+        val scroll = container.findViewById<android.widget.ScrollView>(R.id.zlk_subtitle_scroll)
         val list = container.findViewById<LinearLayout>(R.id.zlk_subtitle_list)
 
         card = cardView
@@ -430,6 +452,15 @@ class SubtitleOverlayService : Service() {
         scroll.clipToPadding = true
         list.clipChildren = true
         list.clipToPadding = true
+
+        // 视口高度变化（缩放 / 收放功能区）后重新贴底，保证最新一条始终在下沿
+        scroll.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+            if (bottom - top != oldBottom - oldTop) scrollToBottom()
+        }
+        // 内容高度变化（新一条上屏）后同样贴底 —— EyeOpener 原样
+        list.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+            if (bottom - top != oldBottom - oldTop) scrollToBottom()
+        }
 
         container.findViewById<View>(R.id.zlk_btn_settings).setOnClickListener { toggleSettings() }
         container.findViewById<View>(R.id.zlk_btn_back).setOnClickListener { goApp() }
@@ -606,8 +637,10 @@ class SubtitleOverlayService : Service() {
         var resizing = false
         var mayResize = false
         var inControls = false
+        // 本次手势是不是落在字幕滚动区：是就整段交给 ScrollView，不拖窗口、不拦截
+        var scrollOwnsGesture = false
 
-        rootView.shouldIntercept = { dragging || resizing }
+        rootView.shouldIntercept = { !scrollOwnsGesture && (dragging || resizing) }
         rootView.touchObserver = { event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -622,25 +655,30 @@ class SubtitleOverlayService : Service() {
                     val h = rootView.height
                     mayResize = !inControls && w > 0 && h > 0 &&
                         event.x >= w - resizeSize && event.y >= h - resizeSize
+                    scrollOwnsGesture = !inControls && !mayResize &&
+                        isInsideScrollArea(event.rawX, event.rawY)
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val dx = event.rawX - startRawX
-                    val dy = event.rawY - startRawY
-                    if (!dragging && !resizing && !inControls && dx * dx + dy * dy > threshold * threshold) {
-                        if (mayResize) resizing = true else dragging = true
-                    }
-                    if (resizing) {
-                        layoutParams.width = (startW + dx.toInt()).coerceIn(minW, metric.widthPixels)
-                        val compact = topArea?.visibility != View.VISIBLE
-                        val floor = if (compact) (COMPACT_HEIGHT_DP * density).toInt() else minH
-                        layoutParams.height = (startH + dy.toInt()).coerceIn(floor, metric.heightPixels - layoutParams.y)
-                    } else if (dragging) {
-                        layoutParams.x = startX + dx.toInt()
-                        layoutParams.y = startY + dy.toInt()
-                    }
-                    if (dragging || resizing) {
-                        clamp(layoutParams, metric.widthPixels, metric.heightPixels, minW, minH)
-                        runCatching { windowManager.updateViewLayout(rootView, layoutParams) }
+                    // 字幕区的手势不参与拖窗：交给 ScrollView 上下滚
+                    if (!scrollOwnsGesture) {
+                        val dx = event.rawX - startRawX
+                        val dy = event.rawY - startRawY
+                        if (!dragging && !resizing && !inControls && dx * dx + dy * dy > threshold * threshold) {
+                            if (mayResize) resizing = true else dragging = true
+                        }
+                        if (resizing) {
+                            layoutParams.width = (startW + dx.toInt()).coerceIn(minW, metric.widthPixels)
+                            val compact = topArea?.visibility != View.VISIBLE
+                            val floor = if (compact) (COMPACT_HEIGHT_DP * density).toInt() else minH
+                            layoutParams.height = (startH + dy.toInt()).coerceIn(floor, metric.heightPixels - layoutParams.y)
+                        } else if (dragging) {
+                            layoutParams.x = startX + dx.toInt()
+                            layoutParams.y = startY + dy.toInt()
+                        }
+                        if (dragging || resizing) {
+                            clamp(layoutParams, metric.widthPixels, metric.heightPixels, minW, minH)
+                            runCatching { windowManager.updateViewLayout(rootView, layoutParams) }
+                        }
                     }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
@@ -655,6 +693,7 @@ class SubtitleOverlayService : Service() {
                             .apply()
                     }
                     dragging = false; resizing = false; mayResize = false
+                    scrollOwnsGesture = false
                 }
             }
         }
