@@ -3,7 +3,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { ErrorBoundary } from './ErrorBoundary'
 import {
   Archive, ArrowDownUp, BookOpen, Check, ChevronLeft, ChevronRight,
-  FileImage, FilePlus2, FileText, Folder, GraduationCap, Grid2X2, MessageCircle,
+  FileImage, FilePlus2, FileText, Folder, FolderOpen, GraduationCap, Grid2X2, MessageCircle,
   Home, Info, Library, List, Menu, Mic, MoreHorizontal, NotebookPen, Plus, Power, QrCode, Search, Settings2,
   Upload, X, Trash2, RotateCcw, Star, StarOff, Pin, PinOff,
 } from 'lucide-react'
@@ -15,6 +15,7 @@ import type { DocumentRecord, NoteRecord, ShelfRecord } from './lib/storage'
 import { nativeBuildInfo, clearWebCache } from './lib/buildInfo'
 import { createCourseDocumentCover, createDocumentCover } from './lib/covers'
 import { isImageFile, isTextFile, resolveMime, PICKER_EXTENSIONS } from './lib/filetypes'
+import { resolveRoute, type Route } from './lib/route'
 import { yuketang, describeYuketangError, YuketangError, type RainState } from './services/yuketang'
 import { nextRainState, type RainEvent } from './lib/yuketangState'
 import { RainProgress } from './RainProgress'
@@ -109,6 +110,8 @@ function App() {
   const [toast, setToast] = useState('')
   const [busy, setBusy] = useState(false)
   const [importMenu, setImportMenu] = useState(false)
+  // 手机全盘文档（Android 11+ 需「所有文件访问权限」）：开了就能像 WPS 一样直接列手机里的文件
+  const [localDocs, setLocalDocs] = useState<{ open: boolean; loading: boolean; denied: boolean; files: { name: string; path: string; size: number; mtime: number; ext: string }[] }>({ open: false, loading: false, denied: false, files: [] })
   const importing = useRef(false)
   const [importLabel, setImportLabel] = useState('')
   const [trashTarget, setTrashTarget] = useState<DocumentRecord | null>(null)
@@ -165,10 +168,41 @@ function App() {
     }
   }, [page, modal, importMenu, selectedDocument])
 
+  // 原生扫盘结果回到这里（Kotlin 侧扫完调用 window.__localDocs）
+  useEffect(() => {
+    const host = window as unknown as { __localDocs?: (json: string, denied: boolean) => void }
+    host.__localDocs = (json, denied) => {
+      let files: { name: string; path: string; size: number; mtime: number; ext: string }[] = []
+      try { files = JSON.parse(json) as typeof files } catch { files = [] }
+      setLocalDocs({ open: true, loading: false, denied, files })
+    }
+    return () => { delete host.__localDocs }
+  }, [])
+
+  /** 「手机里的文档」：有全盘权限就直接扫，没有就跳系统设置让用户开一次。 */
+  const scanLocalDocs = () => {
+    const bridge = (window as unknown as { LocalFiles?: { hasAccess: () => boolean; requestAccess: () => void; scan: () => void; importPaths: (paths: string) => void } }).LocalFiles
+    if (!bridge) { void pickFiles(); return }
+    if (!bridge.hasAccess()) {
+      bridge.requestAccess()
+      setToast('去设置里打开「所有文件访问权限」，回来再点一次就行')
+      return
+    }
+    setLocalDocs({ open: true, loading: true, denied: false, files: [] })
+    bridge.scan()
+  }
+
+  /** 选中后交给原生复制，800ms 内的 pending 轮询会自动把它们导进书架。 */
+  const importLocalDocs = (paths: string[]) => {
+    const bridge = (window as unknown as { LocalFiles?: { importPaths: (paths: string) => void } }).LocalFiles
+    if (!bridge || !paths.length) return
+    setLocalDocs(state => ({ ...state, open: false }))
+    bridge.importPaths(JSON.stringify(paths))
+  }
+
   const pickFiles = async () => {
     const bridge = (window as unknown as { LibraryImport?: { pick: () => void } }).LibraryImport
-    if (bridge) { bridge.pick(); return }
-    if ('__TAURI_INTERNALS__' in window) {
+    if (bridge) { bridge.pick(); return }    if ('__TAURI_INTERNALS__' in window) {
       try {
         const [{ open }, { readFile }] = await Promise.all([
           import('@tauri-apps/plugin-dialog'),
@@ -508,7 +542,7 @@ function App() {
           {page === 'home' && <HomePage documents={filteredDocuments} shelves={shelves} search={search} onSearch={setSearch} onImport={() => setImportMenu(true)} onOpen={document => void openDocument(document)} onToggleStar={document => void toggleDocumentFlag(document, 'starredAt')} onLongPress={(document, x, y) => setTileMenu({ document, x, y })} onNavigate={setPage} />}
           {page === 'shelf' && <section><PageHeading title={selectedShelf ? shelves.find(shelf => shelf.id === selectedShelf)?.name ?? '我的书架' : '我的书架'} subtitle="按主题整理你的阅读资料" actions={<button className="button button-secondary" onClick={() => { setDraftName(''); setModal('shelf') }}><Plus size={16} />新建书架</button>} /><div className="shelf-grid">{shelves.map((shelf, index) => <button key={shelf.id} className={`shelf-card ${selectedShelf === shelf.id ? 'selected' : ''}`} onClick={() => setSelectedShelf(selectedShelf === shelf.id ? null : shelf.id)}><div className={`shelf-cover shelf-art-${index % 6}`}><span>{shelf.name.slice(0, 1)}</span><div className="shelf-books"><i /><i /><i /></div></div><b>{shelf.name}</b><small>{liveDocuments.filter(document => document.shelfIds.includes(shelf.id)).length} 份资料</small><button className="shelf-remove" aria-label={`删除${shelf.name}`} onClick={event => { event.stopPropagation(); if (!window.confirm(`删除书架「${shelf.name}」？书架里的资料不会被删除。`)) return; void deleteShelf(shelf.id).then(reload); if (selectedShelf === shelf.id) setSelectedShelf(null) }}><MoreHorizontal size={17} /></button></button>)}</div>{selectedShelf && <div className="shelf-filter-label"><span>书架内资料</span><button onClick={() => setSelectedShelf(null)}>清除筛选 <X size={14} /></button></div>}<DocumentCollection documents={filteredDocuments} mode={viewMode} onMode={setViewMode} onOpen={document => void openDocument(document)} onToggleStar={document => void toggleDocumentFlag(document, 'starredAt')} onLongPress={(document, x, y) => setTileMenu({ document, x, y })} emptyTitle={selectedShelf ? '这个书架还没有资料' : '还没有资料'} emptyAction={() => pickFiles()} /></section>}
           {page === 'documents' && <DocumentsShelf documents={filteredDocuments} mode={viewMode} onMode={setViewMode} onOpen={document => void openDocument(document)} onToggleStar={document => void toggleDocumentFlag(document, 'starredAt')} onLongPress={(document, x, y) => setTileMenu({ document, x, y })} search={search} onImport={() => pickFiles()} onBatchTrash={batchMoveToTrash} />}
-          {page === 'import' && <ImportPage busy={busy} onBack={() => setPage('home')} onLocalImport={() => pickFiles()} />}
+          {page === 'import' && <ImportPage busy={busy} onBack={() => setPage('home')} onLocalImport={() => pickFiles()} onScanDevice={scanLocalDocs} canScanDevice={Boolean((window as unknown as { LocalFiles?: unknown }).LocalFiles)} />}
           {page === 'courses' && <CoursesPage courses={courseNames} documents={liveDocuments} onBack={() => setPage('import')} onCreate={() => { setDraftName(''); setModal('course') }} onSelect={setSelectedCourse} selectedCourse={selectedCourse} onImport={() => pickFiles()} onOpen={document => void openDocument(document)} onRainImport={async (file, course) => { if (!await importFiles([file], course)) throw new Error("保存失败") }} />}
           {page === 'notes' && <NotesPage notes={filteredNotes} documents={liveDocuments} onCreate={() => { setSelectedNote(null); setDraftNoteTitle(''); setDraftNoteContent(''); setModal('note') }} onEdit={note => { setSelectedNote(note); setDraftNoteTitle(note.title); setDraftNoteContent(note.content); setModal('note') }} onDelete={note => { if (window.confirm(`删除笔记「${note.title}」？删除后不能恢复。`)) void deleteNote(note.id).then(reload) }} onExport={exportNote} />}
           {page === 'record' && <ErrorBoundary label="课堂录音"><Recorder /></ErrorBoundary>}
@@ -517,7 +551,14 @@ function App() {
           {page === 'settings' && <ProfilePage documents={liveDocuments} noteCount={notes.length} shelfCount={shelves.length} trashCount={documents.filter(document => document.deletedAt).length} onNavigate={setPage} onOpen={document => void openDocument(document)} />}
         </div>
       </main>
-      {importMenu && <div className="import-menu-backdrop" onClick={event => { if (event.target === event.currentTarget) setImportMenu(false) }}><div className="import-menu" role="dialog" aria-modal="true"><div className="import-menu-title"><b>导入资料</b><button className="icon-button" aria-label="关闭导入" onClick={() => setImportMenu(false)}><X size={20} /></button></div><button className="import-menu-option" disabled={busy} onClick={() => pickFiles()}><Upload size={21} /><span><b>本地上传</b><small>选择文件，也可直接拖拽到窗口</small></span><ChevronRight size={18} /></button></div></div>}
+      {importMenu && <div className="import-menu-backdrop" onClick={event => { if (event.target === event.currentTarget) setImportMenu(false) }}><div className="import-menu" role="dialog" aria-modal="true"><div className="import-menu-title"><b>导入资料</b><button className="icon-button" aria-label="关闭导入" onClick={() => setImportMenu(false)}><X size={20} /></button></div>{Boolean((window as unknown as { LocalFiles?: unknown }).LocalFiles) && <button className="import-menu-option" disabled={busy} onClick={() => { setImportMenu(false); scanLocalDocs() }}><FolderOpen size={21} /><span><b>手机里的文档</b><small>直接列出手机存储里的文件，不用一个个找</small></span><ChevronRight size={18} /></button>}<button className="import-menu-option" disabled={busy} onClick={() => pickFiles()}><Upload size={21} /><span><b>本地上传</b><small>选择文件，也可直接拖拽到窗口</small></span><ChevronRight size={18} /></button></div></div>}
+      {localDocs.open && <div className="import-menu-backdrop local-docs-backdrop" onClick={event => { if (event.target === event.currentTarget) setLocalDocs(state => ({ ...state, open: false })) }}><div className="import-menu local-docs-menu" role="dialog" aria-modal="true">
+        <div className="import-menu-title"><b>手机里的文档</b><button className="icon-button" aria-label="关闭" onClick={() => setLocalDocs(state => ({ ...state, open: false }))}><X size={20} /></button></div>
+        {localDocs.loading && <p className="local-docs-note">正在扫描手机存储…</p>}
+        {localDocs.denied && <div className="local-docs-note"><p>系统还没给「所有文件访问权限」，给了才能直接列文件。</p><button className="button button-primary" onClick={() => (window as unknown as { LocalFiles?: { requestAccess: () => void } }).LocalFiles?.requestAccess()}>去设置里打开</button></div>}
+        {!localDocs.loading && !localDocs.denied && localDocs.files.length === 0 && <p className="local-docs-note">没扫到文档。照片、PDF、Word、Excel、PPT、txt 都在扫描范围里。</p>}
+        {localDocs.files.length > 0 && <ul className="local-docs-list">{localDocs.files.map(file => <li key={file.path}><button onClick={() => importLocalDocs([file.path])}><b>{file.name}</b><small>{humanSize(file.size)} · {new Date(file.mtime).toLocaleDateString('zh-CN')}</small></button></li>)}</ul>}
+      </div></div>}
       {trashTarget && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setTrashTarget(null) }}><div className="modal confirm-modal" role="dialog" aria-modal="true"><div className="modal-heading"><div><h2>移入最近删除？</h2><p>《{trashTarget.name}》会从书架移除，可在「我 → 最近删除」里恢复。</p></div><button className="icon-button" aria-label="取消" onClick={() => setTrashTarget(null)}><X size={18} /></button></div><div className="confirm-actions"><button className="button button-secondary" onClick={() => setTrashTarget(null)}>取消</button><button className="button button-danger" onClick={() => void moveToTrash(trashTarget)}><Trash2 size={15} />移入删除</button></div></div></div>}
       {busy && importLabel && <div className="import-progress-toast" role="status"><Loading size="sm" /><span>正在导入<b>{importLabel}</b></span></div>}
       {tileMenu && <><button className="context-scrim" aria-label="关闭菜单" onClick={() => setTileMenu(null)} onContextMenu={event => { event.preventDefault(); setTileMenu(null) }} /><div className="context-menu" style={{ left: Math.max(10, Math.min(tileMenu.x - 55, window.innerWidth - 160)), top: Math.max(10, Math.min(tileMenu.y - 20, window.innerHeight - 230)) }}>
@@ -566,11 +607,19 @@ function HomePage({ documents, shelves, search, onSearch, onImport, onOpen, onTo
   </section>
 }
 
-function ImportPage({ busy, onBack, onLocalImport }: { busy: boolean; onBack: () => void; onLocalImport: () => void }) {
-  return <section className="import-page"><button className="back-link" onClick={onBack}><ChevronLeft size={17} />返回书架</button><PageHeading title="导入资料" subtitle="添加到本机书架" /><div className="import-options"><button className="import-option" onClick={onLocalImport} disabled={busy}><span className="import-option-icon blue"><Upload size={22} /></span><span><b>从设备选择</b><small>{busy ? '正在导入…' : 'PDF、Office、图片和其他文件'}</small></span><ChevronRight size={19} /></button></div></section>
+function ImportPage({ busy, onBack, onLocalImport, onScanDevice, canScanDevice }: { busy: boolean; onBack: () => void; onLocalImport: () => void; onScanDevice: () => void; canScanDevice: boolean }) {
+  return <section className="import-page"><button className="back-link" onClick={onBack}><ChevronLeft size={17} />返回书架</button><PageHeading title="导入资料" subtitle="添加到本机书架" /><div className="import-options">
+    {canScanDevice && <button className="import-option" onClick={onScanDevice} disabled={busy}><span className="import-option-icon blue"><FolderOpen size={22} /></span><span><b>手机里的文档</b><small>直接列出手机存储里的 PDF、Office、txt、图片</small></span><ChevronRight size={19} /></button>}
+    <button className="import-option" onClick={onLocalImport} disabled={busy}><span className="import-option-icon blue"><Upload size={22} /></span><span><b>从设备选择</b><small>{busy ? '正在导入…' : 'PDF、Office、图片和其他文件'}</small></span><ChevronRight size={19} /></button>
+  </div></section>
 }
 
 function flagOrder(document: DocumentRecord) { return document.pinnedAt ? 2 : document.starredAt ? 1 : 0 }
+
+function humanSize(bytes: number) {
+  if (bytes >= 1048576) return `${(bytes / 1048576).toFixed(1)} MB`
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`
+}
 
 function DocumentsShelf({ documents, mode, onMode, onOpen, onToggleStar, onLongPress, search, onImport, onBatchTrash }: { documents: DocumentRecord[]; mode: ViewMode; onMode: (mode: ViewMode) => void; onOpen: (document: DocumentRecord) => void; onToggleStar: (document: DocumentRecord) => void; onLongPress: (document: DocumentRecord, x: number, y: number) => void; search: string; onImport: () => void; onBatchTrash: (documents: DocumentRecord[]) => Promise<void> }) {
   const [activeCourse, setActiveCourse] = useState('全部')
@@ -966,6 +1015,16 @@ function Reader({ document, shelves, notes, url, onClose, onTrash, onToggleShelf
   const [confirmTrash, setConfirmTrash] = useState(false)
   const [inspectorOpen, setInspectorOpen] = useState(false)
   const [readerPanelTab, setReaderPanelTab] = useState<'page' | 'all' | 'outline'>('page')
+  // W3 入口分派：Office/压缩包不进阅读器，改名的 Office 按魔数纠偏
+  const [route, setRoute] = useState<Route | null>(null)
+  useEffect(() => {
+    let alive = true
+    setRoute(null)
+    void resolveRoute(document.blob, document.name)
+      .then(next => { if (alive) setRoute(next) })
+      .catch(() => { if (alive) setRoute({ target: 'external', reason: '分派失败', by: 'error' }) })
+    return () => { alive = false }
+  }, [document.blob, document.name])
   // 侧栏以前写死「还没有笔记」，写完笔记也看不见，这里按当前资料过滤真实笔记
   const documentNotes = notes.filter(note => note.documentId === document.id)
   const [finished, setFinished] = useState(document.progress >= 100)
@@ -1003,11 +1062,11 @@ function Reader({ document, shelves, notes, url, onClose, onTrash, onToggleShelf
   const textType = !imageType && !pdfType && isTextFile(document.name, document.blob.type)
   useEffect(() => () => URL.revokeObjectURL(url), [url])
   useEffect(() => {
-    if (!textType) return
+    if (!(textType || (route?.target === 'viewer' && route.plugin === 'text'))) return
     void document.blob.text().then(setText).catch(() => setText('此格式暂不支持预览，请在设备上使用对应应用打开。'))
-  }, [document, textType])
+  }, [document, textType, route])
 
-  return <div className={`reader-shell${pdfType ? ' is-pdf' : ''}`}><header className="reader-topbar"><button className="icon-button" aria-label="返回" onClick={onClose}><ChevronLeft size={21} /></button><span className="reader-title"><b>{document.name}</b><small>{document.extension.toUpperCase()} · {formatSize(document.size)}</small></span><button className="button button-secondary reader-note" aria-label="写笔记" onClick={onNewNote}><NotebookPen size={16} />写笔记</button><button className="button button-secondary reader-finish" onClick={() => { const next = !finished; setFinished(next); onProgress(next ? 100 : 0) }}>{finished ? "已读完" : "标记读完"}</button><button className="icon-button inspector-toggle" aria-label="显示笔记与目录" onClick={() => setInspectorOpen(!inspectorOpen)}><Info size={18} /></button><button className="icon-button" aria-label="移入最近删除" title="移入最近删除" onClick={() => setConfirmTrash(true)}><MoreHorizontal size={20} /></button></header><div className="reader-body"><aside className="reader-rail"><button className="active" title="笔记"><FileText size={18} /></button><button title="阅读目录" disabled><List size={18} /></button></aside><div className="reader-content">{pdfType ? <ErrorBoundary label="PDF 阅读器"><PdfReader blob={document.blob} documentId={document.id} onProgress={onProgress} /></ErrorBoundary> : imageType ? (imageFailed ? <div className="format-container"><div className="reader-panel-empty">这张图片本机打不开</div><button className="button button-secondary" onClick={() => void openExternal()}>其他应用打开</button></div> : <img src={url} alt={document.name} onError={() => setImageFailed(true)} />) : textType ? <pre>{text || '正在读取文件…'}</pre> : <div className="format-container"><FormatReader file={document.blob} extension={document.extension} url={url} documentId={document.id} onExternal={() => void openExternal()} /><button className="button button-secondary" onClick={() => void openExternal()}>其他应用打开</button></div>}</div><aside className={`reader-inspector ${inspectorOpen ? 'inspector-open' : ''}`}><div className="reader-panel-tabs" role="tablist" aria-label="阅读侧栏">{([['page', '本页笔记'], ['all', '全部笔记'], ['outline', '目录']] as const).map(([id, label]) => <button key={id} role="tab" aria-selected={readerPanelTab === id} className={readerPanelTab === id ? 'active' : ''} onClick={() => setReaderPanelTab(id)}>{label}</button>)}<button className="reader-panel-collapse" aria-label="收起侧栏" onClick={() => setInspectorOpen(false)}>‹‹</button></div>{readerPanelTab === 'outline' ? <div className="reader-panel-content"><div className="reader-outline-current"><span>当前阅读</span><b>{document.name.replace(/\.[^.]+$/, '')}</b></div><div className="reader-panel-empty">这份课件没有目录</div></div> : <div className="reader-panel-content"><div className="reader-note-page">阅读进度 {Math.round(document.progress || 0)}%</div><button className="reader-note-card" onClick={onNewNote}><span className="reader-note-mark" /><b>为这一页添加笔记</b></button><div className="reader-note-empty">{documentNotes.length ? '' : (readerPanelTab === 'page' ? '这一页还没有笔记' : '还没有笔记')}</div>{documentNotes.length > 0 && <div className="reader-note-list">{documentNotes.map(note => <div className="reader-note-item" key={note.id}><b>{note.title || '未命名笔记'}</b><small>{note.content.slice(0, 80)}</small></div>)}</div>}<button className="reader-note-compose" onClick={onNewNote}>写下你的疑问或经验…<span>➤</span></button><button className="reader-panel-info" onClick={() => setReaderPanelTab('all')}>{document.name}<small>{formatSize(document.size)} · {formatDate(document.importedAt)}</small></button><div className="reader-shelf-controls"><span>所属书架</span><div>{document.shelfIds.map(id => { const shelf = shelves.find(item => item.id === id); return shelf ? <button key={id} onClick={() => onToggleShelf(id)}>{shelf.name} <X size={11} /></button> : null })}</div>{shelves.some(shelf => !document.shelfIds.includes(shelf.id)) && <select value="" aria-label="加入书架" onChange={event => event.target.value && onToggleShelf(event.target.value)}><option value="" disabled>加入书架…</option>{shelves.filter(shelf => !document.shelfIds.includes(shelf.id)).map(shelf => <option key={shelf.id} value={shelf.id}>{shelf.name}</option>)}</select>}</div><button className="inspector-action comment-placeholder" disabled><MessageCircle size={16} />课程评论区<small>预留</small></button></div>}</aside></div>{confirmTrash && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setConfirmTrash(false) }}><div className="modal confirm-modal" role="dialog" aria-modal="true"><div className="modal-heading"><div><h2>移入最近删除？</h2><p>《{document.name}》会从书架移除，最近删除里还能找回。</p></div><button className="icon-button" aria-label="取消" onClick={() => setConfirmTrash(false)}><X size={18} /></button></div><div className="confirm-actions"><button className="button button-secondary" onClick={() => setConfirmTrash(false)}>取消</button><button className="button button-danger" onClick={() => { setConfirmTrash(false); onTrash() }}><Trash2 size={15} />移入删除</button></div></div></div>}</div>
+  return <div className={`reader-shell${pdfType ? ' is-pdf' : ''}`}><header className="reader-topbar"><button className="icon-button" aria-label="返回" onClick={onClose}><ChevronLeft size={21} /></button><span className="reader-title"><b>{document.name}</b><small>{document.extension.toUpperCase()} · {formatSize(document.size)}</small></span><button className="button button-secondary reader-note" aria-label="写笔记" onClick={onNewNote}><NotebookPen size={16} />写笔记</button><button className="button button-secondary reader-finish" onClick={() => { const next = !finished; setFinished(next); onProgress(next ? 100 : 0) }}>{finished ? "已读完" : "标记读完"}</button><button className="icon-button inspector-toggle" aria-label="显示笔记与目录" onClick={() => setInspectorOpen(!inspectorOpen)}><Info size={18} /></button><button className="icon-button" aria-label="移入最近删除" title="移入最近删除" onClick={() => setConfirmTrash(true)}><MoreHorizontal size={20} /></button></header><div className="reader-body"><aside className="reader-rail"><button className="active" title="笔记"><FileText size={18} /></button><button title="阅读目录" disabled><List size={18} /></button></aside><div className="reader-content">{!route ? <div className="format-container"><Loading size="sm" variant="dots" /> 正在识别文件格式…</div> : route.target === 'external' ? <div className="format-container"><FormatReader file={document.blob} extension={document.extension} url={url} documentId={document.id} onExternal={() => void openExternal()} /><button className="button button-secondary" onClick={() => void openExternal()}>其他应用打开</button></div> : route.plugin === 'pdf' ? <ErrorBoundary label="PDF 阅读器"><PdfReader blob={document.blob} documentId={document.id} onProgress={onProgress} /></ErrorBoundary> : route.plugin === 'image' ? (imageFailed ? <div className="format-container"><div className="reader-panel-empty">这张图片本机打不开</div><button className="button button-secondary" onClick={() => void openExternal()}>其他应用打开</button></div> : <img src={url} alt={document.name} onError={() => setImageFailed(true)} />) : <pre>{text || '正在读取文件…'}</pre>}</div><aside className={`reader-inspector ${inspectorOpen ? 'inspector-open' : ''}`}><div className="reader-panel-tabs" role="tablist" aria-label="阅读侧栏">{([['page', '本页笔记'], ['all', '全部笔记'], ['outline', '目录']] as const).map(([id, label]) => <button key={id} role="tab" aria-selected={readerPanelTab === id} className={readerPanelTab === id ? 'active' : ''} onClick={() => setReaderPanelTab(id)}>{label}</button>)}<button className="reader-panel-collapse" aria-label="收起侧栏" onClick={() => setInspectorOpen(false)}>‹‹</button></div>{readerPanelTab === 'outline' ? <div className="reader-panel-content"><div className="reader-outline-current"><span>当前阅读</span><b>{document.name.replace(/\.[^.]+$/, '')}</b></div><div className="reader-panel-empty">这份课件没有目录</div></div> : <div className="reader-panel-content"><div className="reader-note-page">阅读进度 {Math.round(document.progress || 0)}%</div><button className="reader-note-card" onClick={onNewNote}><span className="reader-note-mark" /><b>为这一页添加笔记</b></button><div className="reader-note-empty">{documentNotes.length ? '' : (readerPanelTab === 'page' ? '这一页还没有笔记' : '还没有笔记')}</div>{documentNotes.length > 0 && <div className="reader-note-list">{documentNotes.map(note => <div className="reader-note-item" key={note.id}><b>{note.title || '未命名笔记'}</b><small>{note.content.slice(0, 80)}</small></div>)}</div>}<button className="reader-note-compose" onClick={onNewNote}>写下你的疑问或经验…<span>➤</span></button><button className="reader-panel-info" onClick={() => setReaderPanelTab('all')}>{document.name}<small>{formatSize(document.size)} · {formatDate(document.importedAt)}</small></button><div className="reader-shelf-controls"><span>所属书架</span><div>{document.shelfIds.map(id => { const shelf = shelves.find(item => item.id === id); return shelf ? <button key={id} onClick={() => onToggleShelf(id)}>{shelf.name} <X size={11} /></button> : null })}</div>{shelves.some(shelf => !document.shelfIds.includes(shelf.id)) && <select value="" aria-label="加入书架" onChange={event => event.target.value && onToggleShelf(event.target.value)}><option value="" disabled>加入书架…</option>{shelves.filter(shelf => !document.shelfIds.includes(shelf.id)).map(shelf => <option key={shelf.id} value={shelf.id}>{shelf.name}</option>)}</select>}</div><button className="inspector-action comment-placeholder" disabled><MessageCircle size={16} />课程评论区<small>预留</small></button></div>}</aside></div>{confirmTrash && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setConfirmTrash(false) }}><div className="modal confirm-modal" role="dialog" aria-modal="true"><div className="modal-heading"><div><h2>移入最近删除？</h2><p>《{document.name}》会从书架移除，最近删除里还能找回。</p></div><button className="icon-button" aria-label="取消" onClick={() => setConfirmTrash(false)}><X size={18} /></button></div><div className="confirm-actions"><button className="button button-secondary" onClick={() => setConfirmTrash(false)}>取消</button><button className="button button-danger" onClick={() => { setConfirmTrash(false); onTrash() }}><Trash2 size={15} />移入删除</button></div></div></div>}</div>
 }
 
 export default App

@@ -75,7 +75,7 @@ async function main() {
 
     try {
       let ready = ''
-      for (let i = 0; i < 16; i++) {
+      for (let i = 0; i < 40; i++) {
         try { ready = String(await cdp.evaluate(`document.getElementById('log')?.textContent || ''`)) } catch { /* 导航中 */ }
         if (ready.includes('ready.')) break
         await sleep(500)
