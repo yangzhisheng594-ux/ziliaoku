@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>W1 小样 · Open File Viewer 三格式验证</title>
+    <style>
+      body { font-family: system-ui, sans-serif; margin: 0; padding: 16px; background: #f7f7f8; color: #111; }
+      h1 { font-size: 18px; margin: 0 0 12px; }
+      .row { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+      button { padding: 8px 12px; border: 1px solid #ccc; background: #fff; border-radius: 6px; cursor: pointer; }
+      button.on { border-color: #2e7be9; color: #2e7be9; }
+      #log { font: 12px monospace; background: #fff; border: 1px solid #e5e5e5; padding: 8px; margin-bottom: 12px; min-height: 60px; white-space: pre-wrap; }
+      #box { background: #fff; border: 1px solid #e5e5e5; min-height: 400px; }
+    </style>
+  </head>
+  <body>
+    <h1>W1 小样 · Open File Viewer 三格式验证</h1>
+    <div class="row">
+      <button id="b-pdf">PDF</button>
+      <button id="b-png">图片</button>
+      <button id="b-txt">TXT</button>
+      <button id="b-md">MD</button>
+      <button id="b-csv">CSV</button>
+      <button id="b-docx">DOCX（应走交接卡）</button>
+    </div>
+    <div id="log">等待操作…</div>
+    <div id="box"></div>
+    <script type="module" src="/samples/viewer.ts"></script>
+  </body>
+</html>
