@@ -1,0 +1,130 @@
+/* 悬浮字幕窗口：整页透明，只有卡片有底色。
+   尺寸参考 EyeOpener 的实机观感——宽度足够一行放下 20 字，高度两行正文 + 一条状态。 */
+
+.sub-root {
+  width: 100%;
+  height: 100%;
+  padding: 6px;
+  display: flex;
+  font-family: var(--wr-font-ui);
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.sub-card {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  padding: 10px 14px 12px;
+  border-radius: var(--wr-radius-l, 20px);
+  background: rgba(20, 20, 22, 0.84);
+  /* 压在浅色 PPT 上时靠这圈极淡的内描边把边缘勾出来，不用阴影 */
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+  color: #fff;
+  overflow: hidden;
+  transition: background 160ms ease;
+}
+
+.sub-card.is-done {
+  background: rgba(20, 20, 22, 0.74);
+}
+
+.sub-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 18px;
+  flex: 0 0 auto;
+  cursor: grab;
+}
+
+.sub-head:active {
+  cursor: grabbing;
+}
+
+.sub-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.28);
+  flex: 0 0 auto;
+}
+
+.sub-dot.is-live {
+  background: #ff5a52;
+  box-shadow: 0 0 0 3px rgba(255, 90, 82, 0.18);
+  animation: sub-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes sub-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+
+.sub-state {
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  color: rgba(255, 255, 255, 0.62);
+  white-space: nowrap;
+}
+
+.sub-grip {
+  margin-left: auto;
+  color: rgba(255, 255, 255, 0.24);
+  flex: 0 0 auto;
+}
+
+.sub-close {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.55);
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+
+.sub-close:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+}
+
+.sub-prev {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: rgba(255, 255, 255, 0.42);
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.sub-text {
+  margin: 0;
+  font-size: 20px;
+  line-height: 1.5;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  /* 长句最多三行，再多就压掉上面的内容，绝不能撑破窗口 */
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.sub-text.is-empty {
+  font-size: 14px;
+  font-weight: 400;
+  color: rgba(255, 255, 255, 0.4);
+}

@@ -7,9 +7,11 @@ import 'misans/lib/Normal/MiSans-Medium.min.css'
 import './theme.css'
 import './index.css'
 import App from './App.tsx'
+import { SubtitleOverlay } from './SubtitleOverlay.tsx'
 // 手机端专用层：必须最后加载，前面十几个历史样式文件一律不动
 import './Mobile.css'
 import { clearWebCache, nativeBuildInfo } from './lib/buildInfo'
+import { currentWindowLabel } from './lib/subtitleBridge'
 
 // 安卓原生把系统栏高度（dp）通过这个钩子传进来；浏览器里没有桥时用 theme.css 的兜底值。
 window.__safeInsets = (top: number, bottom: number) => {
@@ -30,10 +32,14 @@ window.visualViewport?.addEventListener('resize', syncKeyboardInset)
 window.visualViewport?.addEventListener('scroll', syncKeyboardInset)
 syncKeyboardInset()
 
+// 悬浮字幕是同一份前端资源的第二个窗口。它不是「又一个主界面」：
+// 不初始化数据库、不加载整套 App，只画一条字幕，省显存也省启动时间。
+const overlayOnly = currentWindowLabel() === 'subtitle'
+
 // 覆盖安装后的自检：安装包已经是新版，但界面还停在旧版本 = WebView 缓存了旧 index.html。
 // 只自动清一次（带 localStorage 标记），清完重载即恢复；仍不一致就由「我」页的诊断行暴露。
 const installed = nativeBuildInfo()
-if (installed && installed.versionName && installed.versionName !== __APP_VERSION__) {
+if (!overlayOnly && installed && installed.versionName && installed.versionName !== __APP_VERSION__) {
   const key = `zlk-cache-reset-${installed.versionName}-${__APP_VERSION__}`
   if (!localStorage.getItem(key)) {
     localStorage.setItem(key, '1')
@@ -43,6 +49,6 @@ if (installed && installed.versionName && installed.versionName !== __APP_VERSIO
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    {overlayOnly ? <SubtitleOverlay /> : <App />}
   </StrictMode>,
 )

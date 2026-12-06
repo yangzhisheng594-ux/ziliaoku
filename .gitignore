@@ -55,3 +55,8 @@ Thumbs.db
 
 # sidecar 构建信息（打包时生成）
 src-tauri/connector/build_info.py
+
+# 安卓构建产物：模型 227MB 与运行时配置，不进仓库
+/src-tauri/gen/android/app/src/main/assets/asr/
+/src-tauri/gen/android/app/src/main/assets/spk/
+/src-tauri/gen/android/app/src/main/assets/tauri.conf.json
