@@ -118,6 +118,6 @@ node scripts/loop/loop.mjs # 全部门禁，任一不绿不出包
 
 ## 许可证
 
-本项目代码以 [MIT](LICENSE) 发布，Copyright (c) 2026 杨志胜。
+本项目代码以 [MIT](LICENSE) 发布，Copyright (c) 2026 yangzhisheng594-ux。
 
 第三方组件（内嵌的雨课堂 CLI、sherpa-onnx 与随包分发的模型、各 npm/crate 依赖）各自保留原许可证，逐项见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。未引入 GPL / AGPL 代码。

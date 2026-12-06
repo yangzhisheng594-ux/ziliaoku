@@ -51,7 +51,7 @@
     "vitest": "^5.1.2"
   },
   "description": "资料哭（ZILIAOKU）— 大学生个人学习工作台：录课、实时转写、资料库、雨课堂、真题",
-  "author": "杨志胜 <yangzhisheng594@gmail.com>",
+  "author": "yangzhisheng594-ux <yangzhisheng594@gmail.com>",
   "license": "MIT",
   "repository": {
     "type": "git",

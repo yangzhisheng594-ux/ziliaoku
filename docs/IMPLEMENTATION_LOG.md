@@ -77,7 +77,7 @@ T Java_com_k2fsa_sherpa_onnx_SpeakerEmbeddingManager_verify
    | `docxjs` | 只做纯文本/图片提取，丢标题层级和表格，排版没法看 |
 
    `FormatReader.tsx` 换 `import('mammoth/mammoth.browser')` 的 `convertToHtml({ arrayBuffer })`，产物套 `.docx-html`，`LibraryRefresh.css` 补 h1–h4 / p / ul / ol / table / img 整套排版；真空内容给明确提示而不是白屏。
-   离线实测三份真实文件：`个人品牌课程实践报告-杨志胜.docx` 3817 字、`动物生理学试卷A卷.docx` 4659 字、`微生物学第一章绪论题库500题.docx` 37223 字，全部成功。
+   离线实测三份真实文件：`个人品牌课程实践报告-yangzhisheng594-ux.docx` 3817 字、`动物生理学试卷A卷.docx` 4659 字、`微生物学第一章绪论题库500题.docx` 37223 字，全部成功。
 
 5. **移动端**。14 个 CSS 文件叠了十几轮补丁，断点都是"缩字号"式，没有重排信息架构。新增 `src/Mobile.css`，**最后加载、只在 ≤760px 与 pointer:coarse 生效**，老文件一字不删（桌面还要用）。参照 GoodNotes：
    - 阅读器 `fixed; inset:0` 全屏，顶栏只留返回/标题/完成，左侧竖排图标栏隐藏；
