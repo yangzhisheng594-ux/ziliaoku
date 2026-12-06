@@ -7,7 +7,7 @@
  *
  * 所以出包之后必须回头验一次包内容，而不是相信构建脚本「跑完了」。
  */
-import { existsSync, openSync, readSync, closeSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, openSync, readSync, closeSync, readdirSync, statSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const DELIVERY_DIR = 'D:\\资料哭'
@@ -52,12 +52,31 @@ export async function apkContentGate() {
   if (!mainJs) problems.push('缺主 js（assets/assets/index-*.js）')
   if (!hasAsr) problems.push('缺离线模型（assets/asr/）')
 
+  // 真正的根因防线（2026-12-06 白屏事故）：Tauri 把前端编译期内嵌进 libapp_lib.so，
+  // 安卓运行时从 so 里取前端，APK 的 assets 目录只是幌子。so 若是旧的，装上去照样白屏。
+  // 这里直接验「即将打包的 so」内嵌的主 js == 当前 dist 的主 js，旧 hash 残留即红。
+  const root = join(import.meta.dirname, '..', '..')
+  const soPath = join(root, 'src-tauri/gen/android/app/src/main/jniLibs/arm64-v8a/libapp_lib.so')
+  const htmlPath = join(root, 'src-tauri/gen/android/app/src/main/assets/index.html')
+  let soDetail = 'so 未检查'
+  if (existsSync(soPath) && existsSync(htmlPath)) {
+    const expected = (readFileSync(htmlPath, 'utf8').match(/index-[A-Za-z0-9_-]+\.js/) || [])[0]
+    const soText = readFileSync(soPath).toString('latin1')
+    const embedded = [...new Set((soText.match(/index-[A-Za-z0-9_-]+\.js/g) || []))]
+    if (!expected) problems.push('assets/index.html 里找不到主 js 引用')
+    else if (!embedded.includes(expected)) problems.push(`so 内嵌的不是当前前端（应 ${expected}，实 ${embedded.join(',') || '无'}）—— rust 没重编，装上必白屏`)
+    else if (embedded.length > 1) problems.push(`so 里残留旧前端 hash：${embedded.join(',')}`)
+    soDetail = `so 内嵌 ${embedded.join(',') || '无'}`
+  } else {
+    problems.push('找不到 jniLibs/libapp_lib.so 或 assets/index.html，无法验证内嵌前端')
+  }
+
   const name = apk.split('\\').pop()
   return {
     status: problems.length ? 'fail' : 'pass',
     detail: problems.length
       ? `${name}（${sizeMb}MB）前端没打进包：${problems.join('、')} —— 装上就是白屏`
-      : `${name}（${sizeMb}MB）index.html + 主 js + 离线模型都在，pdf worker ${hasPdfWorker ? '在' : '缺（按需加载，可接受）'}`,
+      : `${name}（${sizeMb}MB）index.html + 主 js + 离线模型都在，${soDetail}，pdf worker ${hasPdfWorker ? '在' : '缺（按需加载，可接受）'}`,
     metrics: { sizeMb, mainJs: mainJs?.[0] ?? null },
   }
 }
