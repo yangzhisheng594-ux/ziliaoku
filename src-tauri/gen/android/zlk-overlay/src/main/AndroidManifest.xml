@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- 悬浮字幕服务：归在 specialUse 下，property 里写清用途 -->
+    <application>
+        <service
+            android:name="com.ziliaoku.overlay.SubtitleOverlayService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="floating_subtitle_overlay" />
+        </service>
+    </application>
+</manifest>

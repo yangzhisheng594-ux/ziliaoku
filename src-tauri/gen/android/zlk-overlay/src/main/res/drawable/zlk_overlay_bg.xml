@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 悬浮字幕窗体背景：纯半透明黑 + 20dp 圆角，无描边（EyeOpener 源码原参数） -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="#A6000000" />
+            <corners android:radius="20dp" />
+        </shape>
+    </item>
+</layer-list>

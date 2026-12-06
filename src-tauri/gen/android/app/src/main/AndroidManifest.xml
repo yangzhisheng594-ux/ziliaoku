@@ -76,16 +76,8 @@
             android:resource="@xml/file_paths" />
         </provider>
 
-        <!-- 悬浮字幕服务：归在 specialUse 下（不是定位、不是播放媒体），
-             必须在 property 里写清楚用途，否则 Play 审核和部分国产 ROM 会拦。 -->
-        <service
-            android:name=".SubtitleOverlayService"
-            android:exported="false"
-            android:foregroundServiceType="specialUse">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="floating_subtitle_overlay" />
-        </service>
+        <!-- 悬浮字幕服务已下沉到独立模块 :zlk-overlay，
+             其 <service> 声明在 zlk-overlay/src/main/AndroidManifest.xml 里自动合并 -->
 
         <!-- 录音前台服务：锁屏/切后台继续采音，避免录音被系统静音 -->
         <service

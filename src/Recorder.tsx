@@ -1219,7 +1219,7 @@ export function Recorder({ initialOpenId }: { initialOpenId?: string } = {}) {
     {hint && <p role="status" className="recorder-hint live-hint">{hint}</p>}
     {error && <p role="alert" className="rain-error">{error}</p>}
 
-    <div className="live-transcript" ref={transcriptEndRef}>
+    <div className="live-transcript" style={subtitleOn ? { visibility: 'hidden' } : undefined} ref={transcriptEndRef}>
       <div className="live-flow" aria-live="polite">
         {lines.map(line => {
           const speaker = line.speaker

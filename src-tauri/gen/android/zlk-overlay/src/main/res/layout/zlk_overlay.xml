@@ -1,0 +1,153 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    悬浮字幕窗体。
+    结构与尺寸照搬 EyeOpener-Translator（Apache-2.0）的 floating_subtitle_layout.xml：
+    根 padding 8dp → 内层 #A6000000/20dp 圆角 padding 12dp → 顶部「36×3 拖动条 + 右侧
+    三组 22dp 图标 / 11sp 文字按钮」→ 字幕滚动区 weight 占满 → 右下 28dp 装饰弧。
+    差异只有两处：删掉译文行与错误条（我们单行），并给卡片加了 id 供设置面板挂载。
+-->
+<com.ziliaoku.overlay.OverlayRootLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/zlk_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:elevation="0dp"
+    android:outlineProvider="none"
+    android:padding="8dp">
+
+    <LinearLayout
+        android:id="@+id/zlk_card"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:background="@drawable/zlk_overlay_bg"
+        android:paddingStart="12dp"
+        android:paddingEnd="12dp"
+        android:paddingTop="12dp"
+        android:paddingBottom="12dp">
+
+        <!-- 顶部条：拖动示意条（居中）+ 右侧动作按钮组。
+             高度写死 44dp（22 图标 + 2 间距 + 11sp 文字 + 余量）：wrap_content 在真机上
+             会被量成 3dp，导致字幕区顶到按钮下面去。 -->
+        <RelativeLayout
+            android:id="@+id/zlk_top_area"
+            android:layout_width="match_parent"
+            android:layout_height="44dp">
+
+            <View
+                android:id="@+id/zlk_drag_handle"
+                android:layout_width="36dp"
+                android:layout_height="3dp"
+                android:layout_alignParentTop="true"
+                android:layout_centerHorizontal="true"
+                android:background="@drawable/zlk_handle_bar" />
+
+            <LinearLayout
+                android:id="@+id/zlk_top_actions"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_alignParentEnd="true"
+                android:layout_centerVertical="true"
+                android:orientation="horizontal">
+
+                <LinearLayout
+                    android:id="@+id/zlk_btn_settings"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:gravity="center"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="8dp"
+                    android:clickable="true"
+                    android:focusable="true">
+                    <ImageView
+                        android:layout_width="22dp"
+                        android:layout_height="22dp"
+                        android:src="@drawable/ic_zlk_settings"
+                        android:contentDescription="@null" />
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:text="@string/zlk_btn_settings"
+                        android:textColor="#FFFFFF"
+                        android:textSize="11sp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/zlk_btn_back"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:gravity="center"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="8dp"
+                    android:clickable="true"
+                    android:focusable="true">
+                    <ImageView
+                        android:layout_width="22dp"
+                        android:layout_height="22dp"
+                        android:src="@drawable/ic_zlk_back"
+                        android:contentDescription="@null" />
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:text="@string/zlk_btn_back"
+                        android:textColor="#FFFFFF"
+                        android:textSize="11sp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/zlk_btn_cancel"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:gravity="center"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="0dp"
+                    android:clickable="true"
+                    android:focusable="true">
+                    <ImageView
+                        android:layout_width="22dp"
+                        android:layout_height="22dp"
+                        android:src="@drawable/ic_zlk_close"
+                        android:contentDescription="@null" />
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:text="@string/zlk_btn_cancel"
+                        android:textColor="#FFFFFF"
+                        android:textSize="11sp" />
+                </LinearLayout>
+            </LinearLayout>
+        </RelativeLayout>
+
+        <!-- 字幕区：从下往上堆，最新贴底。
+             不用 ScrollView —— 内容超高度时它会向上溢出画到顶部按钮上（真机实测 clip 不生效），
+             改由代码按可用高度动态丢掉最旧的行，永不溢出。 -->
+        <FrameLayout
+            android:id="@+id/zlk_subtitle_scroll"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:layout_marginTop="8dp"
+            android:minHeight="20dp">
+            <LinearLayout
+                android:id="@+id/zlk_subtitle_list"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:gravity="bottom"
+                android:orientation="vertical">
+            </LinearLayout>
+        </FrameLayout>
+    </LinearLayout>
+
+    <!-- 缩放示意弧：贴右下角，纯视觉，不参与交互（真实热区 48dp 在代码里） -->
+    <View
+        android:id="@+id/zlk_resize_handle"
+        android:layout_width="28dp"
+        android:layout_height="28dp"
+        android:layout_gravity="bottom|end"
+        android:background="@drawable/zlk_resize_arc" />
+</com.ziliaoku.overlay.OverlayRootLayout>

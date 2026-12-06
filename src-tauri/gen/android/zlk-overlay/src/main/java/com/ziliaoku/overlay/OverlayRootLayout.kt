@@ -1,4 +1,4 @@
-package com.ziliaoku.app
+package com.ziliaoku.overlay
 
 import android.content.Context
 import android.util.AttributeSet
@@ -8,6 +8,7 @@ import android.widget.FrameLayout
 
 /**
  * 浮窗根容器：旁路观察触摸事件，用于识别轻点与拖动/缩放。
+ *
  * 参考 EyeOpener-Translator (Apache-2.0, github.com/zt-Fang/EyeOpener-Translator)
  * 的 OverlayRootLayout：子 view（按钮/文本）会消费事件，根容器在 dispatch 里
  * 先观察完整手势，再决定是否拦截，保证「按钮可点」与「整窗可拖」互不抢事件。

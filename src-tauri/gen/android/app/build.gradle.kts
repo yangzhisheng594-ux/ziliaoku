@@ -84,6 +84,8 @@ rust {
 }
 
 dependencies {
+    // 悬浮字幕独立模块：App 只认 OverlayBridge 接口，UI 全在模块里，可整包抽走
+    implementation(project(":zlk-overlay"))
     // 本机离线语音识别（sherpa-onnx JNI + Kotlin API），模型在 src/main/assets/asr
     // 注意：libs/sherpa-onnx.aar 里的 libsherpa-onnx-jni.so 是【动态链接】onnxruntime 的，
     // 必须同时把 libs/libonnxruntime-arm64.so 放进 jniLibs/arm64-v8a/libonnxruntime.so，

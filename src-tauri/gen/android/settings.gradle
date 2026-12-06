@@ -1,3 +1,5 @@
 include ':app'
+include ':zlk-overlay'
+project(':zlk-overlay').projectDir = new File(rootDir, 'zlk-overlay')
 
 apply from: 'tauri.settings.gradle'
