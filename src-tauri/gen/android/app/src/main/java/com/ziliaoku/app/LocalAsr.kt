@@ -174,6 +174,8 @@ class LocalAsr(private val activity: Activity, private val webViewProvider: () -
     pcmFile = File(directory, "rec-$stamp.pcm")
     paused = false
     running = true
+    // 先把前台服务拉起来再开麦：锁屏/切后台时系统不会把采音线程当后台进程掐掉
+    RecordForegroundService.start(activity)
     pending.clear()
     emit("state", "listening" to true)
     val decode = Thread({ runDecode() }, "ziliaoku-local-asr-decode")
@@ -358,6 +360,8 @@ class LocalAsr(private val activity: Activity, private val webViewProvider: () -
   }
 
   private fun finishSession(keepAudio: Boolean) {
+    // 不管走哪条分支，录音结束了前台服务都要收，否则通知栏会一直挂着「正在录音」
+    RecordForegroundService.stop(activity)
     if (!running) {
       if (!keepAudio) { audioFile?.delete() }
       emit("state", "listening" to false)

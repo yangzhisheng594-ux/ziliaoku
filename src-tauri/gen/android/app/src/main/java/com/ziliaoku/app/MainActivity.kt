@@ -1,6 +1,7 @@
 package com.ziliaoku.app
 
 import android.os.Bundle
+import android.os.Build
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.OnBackPressedCallback
 import android.Manifest
@@ -256,6 +257,58 @@ class MainActivity : TauriActivity() {
   }
 
   /**
+   * 后台运行桥：录音要锁屏不断，得让用户把电池优化关掉、通知放行。
+   * 只做「查状态 + 跳系统页」，不静默申请、不做任何写操作。
+   */
+  inner class PowerBridge {
+    /** "1" = 已被系统排除在电池优化外（不会被掐），"0" = 还被管着 */
+    @JavascriptInterface fun batteryIgnored(): String {
+      val manager = getSystemService(POWER_SERVICE) as android.os.PowerManager
+      return if (manager.isIgnoringBatteryOptimizations(packageName)) "1" else "0"
+    }
+
+    /** 弹系统原生的「允许后台运行」对话框；国产 ROM 若拦了，退回应用详情页 */
+    @JavascriptInterface fun requestIgnoreBattery() {
+      runOnUiThread {
+        val direct = runCatching {
+          startActivity(
+            Intent(
+              Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+              Uri.parse("package:$packageName")
+            )
+          )
+        }.isSuccess
+        if (!direct) {
+          runCatching {
+            startActivity(
+              Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:$packageName")
+              )
+            )
+          }.onFailure {
+            Toast.makeText(this@MainActivity, "请到系统设置里把「资料哭」的电池优化关掉", Toast.LENGTH_LONG).show()
+          }
+        }
+      }
+    }
+
+    /** 通知是否放行：录音状态靠常驻通知展示，被禁了用户会以为没在录 */
+    @JavascriptInterface fun notificationsEnabled(): String {
+      val allowed = if (Build.VERSION.SDK_INT >= 33) {
+        checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+      } else true
+      return if (allowed) "1" else "0"
+    }
+
+    @JavascriptInterface fun requestNotifications() {
+      if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+        runOnUiThread { requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 4212) }
+      }
+    }
+  }
+
+  /**
    * 悬浮字幕桥。前端只管调 update(json)，具体怎么画、画在哪由 SubtitleOverlayService 决定。
    * 这里刻意不做任何渲染，也不持有 View——录音过程中页面会被重建，桥跟着 Activity 走，窗口不能跟着走。
    */
@@ -378,6 +431,8 @@ class MainActivity : TauriActivity() {
     webView.addJavascriptInterface(FilesBridge(), "LocalFiles")
     // 悬浮字幕：WebView 里的 DOM 出不了自己的窗口，必须由原生服务往系统层画
     webView.addJavascriptInterface(SubtitleBridge(), "ZlkSubtitle")
+    // 后台运行：录音锁屏不断，靠电池优化白名单 + 通知放行
+    webView.addJavascriptInterface(PowerBridge(), "ZlkPower")
     onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
       override fun handleOnBackPressed() {
         webView.evaluateJavascript("window.libraryBack ? window.libraryBack() : true") { handled ->

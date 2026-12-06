@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
-import { Clock, Check, BookOpen, NotebookPen, Library, History, ChevronLeft, ChevronRight, Trash2, Repeat2 } from 'lucide-react'
+import { Clock, Check, BookOpen, NotebookPen, Library, History, ChevronLeft, ChevronRight, Trash2, Repeat2, ShieldCheck } from 'lucide-react'
 import type { DocumentRecord } from './lib/storage'
 import { nativeBuildInfo, clearWebCache } from './lib/buildInfo'
-export function ProfilePage({ documents, noteCount, shelfCount, trashCount, onNavigate, onOpen }: { documents: DocumentRecord[]; noteCount:number; shelfCount:number; trashCount:number; onNavigate:(page:'notes'|'shelf'|'trash'|'review')=>void; onOpen:(doc:DocumentRecord)=>void }) {
+export function ProfilePage({ documents, noteCount, shelfCount, trashCount, onNavigate, onOpen }: { documents: DocumentRecord[]; noteCount:number; shelfCount:number; trashCount:number; onNavigate:(page:'notes'|'shelf'|'trash'|'review'|'privacy')=>void; onOpen:(doc:DocumentRecord)=>void }) {
   const [filter,setFilter] = useState<'reading'|'finished'|'history'|'time'|null>(null)
   useEffect(() => {
     const back = (event: Event) => { if (filter) { event.preventDefault(); setFilter(null) } }
@@ -41,6 +41,7 @@ export function ProfilePage({ documents, noteCount, shelfCount, trashCount, onNa
     </div>
     <div className="me-group me-list">
       <button onClick={()=>onNavigate('trash')}><span className="personal-symbol grey"><Trash2/></span><span className="me-list-text"><b>最近删除</b><small>{trashCount ? `${trashCount} 份，可恢复或彻底删除` : '删除的资料会保留在这里'}</small></span><ChevronRight size={18}/></button>
+      <button onClick={()=>onNavigate('privacy')}><span className="personal-symbol grey"><ShieldCheck/></span><span className="me-list-text"><b>隐私政策</b><small>数据只存本机，录音不上传</small></span><ChevronRight size={18}/></button>
     </div>
     <div className={`personal-version${build && build.versionName !== __APP_VERSION__ ? ' stale' : ''}`}>
       资料哭 · 界面 {__APP_VERSION__}

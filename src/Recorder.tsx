@@ -118,6 +118,8 @@ export function Recorder({ initialOpenId }: { initialOpenId?: string } = {}) {
   const [stopping, setStopping] = useState(false)
   const [elapsed, setElapsed] = useState(0)
   const [error, setError] = useState('')
+  // 后台录音引导：安卓上电池优化没关 / 通知没放行时各提示一次，关掉应用也不重复烦人
+  const [powerTip, setPowerTip] = useState<'none' | 'battery' | 'notify'>('none')
   const [engine, setEngine] = useState<EngineStatus | null>(null)
   const [statusLoading, setStatusLoading] = useState(false)
   const [speakerNames, setSpeakerNames] = useState<Record<string, string>>(loadSpeakerNames)
@@ -254,6 +256,29 @@ export function Recorder({ initialOpenId }: { initialOpenId?: string } = {}) {
     }, 150)
     return () => window.clearTimeout(timer)
   }, [initialOpenId])
+
+  const closePowerTip = useCallback((kind: 'battery' | 'notify' = 'battery') => {
+    try { localStorage.setItem(`zlk-power-tip-${kind}`, '1') } catch { /* 隐私模式下写不了就算了 */ }
+    setPowerTip('none')
+  }, [])
+
+  // 安卓：进录音页看一眼后台限制。电池优化没关先提示；关了就再查通知
+  useEffect(() => {
+    if (!isAndroid) return
+    const power = (window as {
+      ZlkPower?: { batteryIgnored?: () => string; notificationsEnabled?: () => string }
+    }).ZlkPower
+    if (!power) return
+    try {
+      if (localStorage.getItem('zlk-power-tip-battery') !== '1' && power.batteryIgnored?.() === '0') {
+        setPowerTip('battery')
+        return
+      }
+      if (localStorage.getItem('zlk-power-tip-notify') !== '1' && power.notificationsEnabled?.() === '0') {
+        setPowerTip('notify')
+      }
+    } catch { /* 桥调用失败不影响录音 */ }
+  }, [])
 
   const applyEngine = useCallback((status: EngineStatus | null) => {
     setEngine(status)
@@ -1217,6 +1242,22 @@ export function Recorder({ initialOpenId }: { initialOpenId?: string } = {}) {
       </header>
 
       {error && <p role="alert" className="rain-error">{error}</p>}
+      {powerTip === 'battery' && <div className="power-tip" role="status">
+        <b>锁屏也能继续录</b>
+        <p>系统现在会管着「资料哭」的后台，锁屏或切到微信可能把录音掐掉。把电池优化关掉就稳了。</p>
+        <div className="power-tip-actions">
+          <button className="button button-primary" onClick={() => { (window as { ZlkPower?: { requestIgnoreBattery?: () => void } }).ZlkPower?.requestIgnoreBattery?.(); closePowerTip('battery') }}>去设置</button>
+          <button className="button" onClick={() => closePowerTip('battery')}>先不用</button>
+        </div>
+      </div>}
+      {powerTip === 'notify' && <div className="power-tip" role="status">
+        <b>打开通知</b>
+        <p>录音时通知栏会显示「正在录音」，方便你随时确认麦克风在工作。关掉通知就看不到这个状态了。</p>
+        <div className="power-tip-actions">
+          <button className="button button-primary" onClick={() => { (window as { ZlkPower?: { requestNotifications?: () => void } }).ZlkPower?.requestNotifications?.(); closePowerTip('notify') }}>去开启</button>
+          <button className="button" onClick={() => closePowerTip('notify')}>先不用</button>
+        </div>
+      </div>}
       {hint && <p role="status" className="recorder-hint">{hint}</p>}
 
       {draft && <div className="recorder-draft" role="status">

@@ -14,6 +14,7 @@ import {
 import type { DocumentRecord, NoteRecord, ReviewStatus, ShelfRecord } from './lib/storage'
 import { QuizPage } from './QuizPage'
 import { ReviewPage } from './ReviewPage'
+import { PrivacyPage } from './PrivacyPage'
 import { ensureSeed } from './lib/localStore'
 import { nativeBuildInfo, clearWebCache } from './lib/buildInfo'
 import { createCourseDocumentCover, createDocumentCover } from './lib/covers'
@@ -40,7 +41,7 @@ import { FormatReader } from './FormatReader'
 import { ProfilePage } from './ProfilePage'
 import { Recorder } from './Recorder'
 
-type Page = 'home' | 'shelf' | 'documents' | 'courses' | 'notes' | 'settings' | 'import' | 'trash' | 'record' | 'quiz' | 'review'
+type Page = 'home' | 'shelf' | 'documents' | 'courses' | 'notes' | 'settings' | 'import' | 'trash' | 'record' | 'quiz' | 'review' | 'privacy'
 type ViewMode = 'cover' | 'grid' | 'list'
 
 const navItems: { id: Page; label: string; icon: typeof Home }[] = [
@@ -540,7 +541,7 @@ function App() {
     URL.revokeObjectURL(url)
   }
 
-  const pageTitle = page === 'record' ? '课堂录音' : page === 'home' ? '资料' : page === 'shelf' ? '分类' : page === 'documents' ? '资料库' : page === 'courses' ? '课程中心' : page === 'notes' ? '笔记' : page === 'trash' ? '最近删除' : page === 'import' ? '导入' : page === 'quiz' ? '真题' : page === 'review' ? '我的复习' : '我'
+  const pageTitle = page === 'record' ? '课堂录音' : page === 'home' ? '资料' : page === 'shelf' ? '分类' : page === 'documents' ? '资料库' : page === 'courses' ? '课程中心' : page === 'notes' ? '笔记' : page === 'trash' ? '最近删除' : page === 'import' ? '导入' : page === 'quiz' ? '真题' : page === 'review' ? '我的复习' : page === 'privacy' ? '隐私政策' : '我'
 
   // 阅读页用的 blob 地址按「当前打开的资料」建一次，换资料时再释放；以前每次渲染都新建一个，从不释放
   const readerUrl = useMemo(() => (selectedDocument ? URL.createObjectURL(selectedDocument.blob) : ''), [selectedDocument?.id, selectedDocument?.blob])
@@ -593,6 +594,7 @@ function App() {
               onNavigate={target => setPage(target as Page)}
             />
           </ErrorBoundary>}
+          {page === 'privacy' && <ErrorBoundary label="隐私政策"><PrivacyPage onBack={() => setPage('settings')} /></ErrorBoundary>}
           {page === 'trash' && <TrashPage documents={documents.filter(document => document.deletedAt)} onRestore={document => void restoreDocument(document)} onPurge={document => void purgeDocument(document)} onBack={() => setPage('settings')} />}
           </>}
           {page === 'settings' && <ProfilePage documents={liveDocuments} noteCount={notes.length} shelfCount={shelves.length} trashCount={documents.filter(document => document.deletedAt).length} onNavigate={setPage} onOpen={document => void openDocument(document)} />}
