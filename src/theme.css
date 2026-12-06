@@ -6,6 +6,7 @@
    ============================================================ */
 
 :root {
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
   /* 色 */
   --wr-accent: #2e7be9;
   --wr-accent-press: #2368cc;
@@ -25,13 +26,14 @@
      新代码只准引用变量，不要再写死 px。 */
   --wr-radius-xs: 8px;
   --wr-radius-s: 12px;
-  --wr-radius-m: 14px;
+  --wr-radius-m: 16px;
   --wr-radius-l: 20px;
   --wr-radius-xl: 28px;
   --wr-radius-pill: 999px;
 
-  /* 控件 */
-  --btn-h: 44px;
+  /* 控件 —— 主按钮从 44 提到 48：微信读书的按钮比 Material 高一头，
+     手指落在上面不用找位置；小按钮维持 34 不放大，否则一排就挤了。 */
+  --btn-h: 48px;
   --btn-h-sm: 34px;
   --wr-shadow: none;
 

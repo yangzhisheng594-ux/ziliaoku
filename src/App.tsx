@@ -2,16 +2,19 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { ErrorBoundary } from './ErrorBoundary'
 import {
-  Archive, ArrowDownUp, BookOpen, Check, ChevronLeft, ChevronRight,
+  Archive, ArrowDownUp, BookOpen, Check, ChevronLeft, ChevronRight, ClipboardList,
   FileImage, FilePlus2, FileText, Folder, FolderOpen, GraduationCap, Grid2X2, MessageCircle,
-  Home, Info, Library, List, Menu, Mic, MoreHorizontal, NotebookPen, Plus, Power, QrCode, Search, Settings2,
+  Home, Info, Library, List, Menu, Mic, MoreHorizontal, NotebookPen, Plus, Power, QrCode, Repeat2, Search, Settings2,
   Upload, X, Trash2, RotateCcw, Star, StarOff, Pin, PinOff,
 } from 'lucide-react'
 import {
   deleteDocument, deleteNote, deleteShelf, getDocuments, getNotes, getShelves, hashFile,
   loadDocumentBlob, putDocument, putNote, putShelf, replaceDocumentCover,
 } from './lib/storage'
-import type { DocumentRecord, NoteRecord, ShelfRecord } from './lib/storage'
+import type { DocumentRecord, NoteRecord, ReviewStatus, ShelfRecord } from './lib/storage'
+import { QuizPage } from './QuizPage'
+import { ReviewPage } from './ReviewPage'
+import { ensureSeed } from './lib/localStore'
 import { nativeBuildInfo, clearWebCache } from './lib/buildInfo'
 import { createCourseDocumentCover, createDocumentCover } from './lib/covers'
 import { isImageFile, isTextFile, resolveMime, PICKER_EXTENSIONS } from './lib/filetypes'
@@ -37,11 +40,13 @@ import { FormatReader } from './FormatReader'
 import { ProfilePage } from './ProfilePage'
 import { Recorder } from './Recorder'
 
-type Page = 'home' | 'shelf' | 'documents' | 'courses' | 'notes' | 'settings' | 'import' | 'trash' | 'record'
+type Page = 'home' | 'shelf' | 'documents' | 'courses' | 'notes' | 'settings' | 'import' | 'trash' | 'record' | 'quiz' | 'review'
 type ViewMode = 'cover' | 'grid' | 'list'
 
 const navItems: { id: Page; label: string; icon: typeof Home }[] = [
   { id: 'record', label: '课堂录音', icon: Mic },
+  { id: 'quiz', label: '真题', icon: ClipboardList },
+  { id: 'review', label: '我的复习', icon: Repeat2 },
   { id: 'home', label: '资料', icon: BookOpen },
   { id: 'shelf', label: '分类', icon: Library },
   { id: 'documents', label: '资料库', icon: Archive },
@@ -50,9 +55,11 @@ const navItems: { id: Page; label: string; icon: typeof Home }[] = [
 ]
 
 const RELEASE_NOTES = [
-  'Word、Excel、PPT 改为交给 WPS 打开，不再白屏',
-  'PDF、图片、TXT 仍在 App 内直接看',
-  '加密、损坏、超大文件会直接说清原因，不再卡死',
+  '新增「真题」：套题计时作答，整套交卷才出答案',
+  '新增「错题本」「收藏」，错题自动进「我的复习」',
+  '新增「我的复习」：已读 / 再看 / 再读 三态标记',
+  '导入前先确认，取消就不落库',
+  'Word、Excel、PPT 仍交给 WPS，PDF / 图片 / TXT 在 App 内直看',
 ]
 
 const coverColors = ['cover-blue', 'cover-green', 'cover-rose', 'cover-ink', 'cover-lilac', 'cover-mint']
@@ -60,8 +67,8 @@ const refreshedCourseCovers = new Set<string>()
 
 // 导航分组：同组换页滑动，跨组换页淡入淡出
 function navGroup(target: string) {
-  if (['home', 'shelf', 'documents', 'courses', 'import', 'trash'].includes(target)) return 'library'
-  if (target === 'record') return 'record'
+  if (['home', 'shelf', 'documents', 'courses', 'import', 'trash', 'review'].includes(target)) return 'library'
+  if (['record', 'quiz'].includes(target)) return 'record'
   return 'me'
 }
 
@@ -113,6 +120,15 @@ function App() {
   // 手机全盘文档（Android 11+ 需「所有文件访问权限」）：开了就能像 WPS 一样直接列手机里的文件
   const [localDocs, setLocalDocs] = useState<{ open: boolean; loading: boolean; denied: boolean; files: { name: string; path: string; size: number; mtime: number; ext: string }[] }>({ open: false, loading: false, denied: false, files: [] })
   const importing = useRef(false)
+  /**
+   * 导入前授权确认（DEV/04 Must）。用户在系统选择器里点了「打开」不等于同意落库：
+   * 这里先攒着，确认后才真正写进资料库；取消就当没选过。
+   * 用 ref + state 双份：ref 供 importFiles 判断这一轮是不是已确认，state 驱动弹窗。
+   */
+  const pendingImportRef = useRef<{ files: File[]; course?: string } | null>(null)
+  const [pendingImport, setPendingImport] = useState<{ files: File[]; course?: string } | null>(null)
+  // 「我的复习」点录音时要展开哪一条；进录音页后由 Recorder 消费一次
+  const [recorderOpenId, setRecorderOpenId] = useState('')
   const [importLabel, setImportLabel] = useState('')
   const [trashTarget, setTrashTarget] = useState<DocumentRecord | null>(null)
   const [tileMenu, setTileMenu] = useState<{ document: DocumentRecord; x: number; y: number } | null>(null)
@@ -139,6 +155,10 @@ function App() {
   useEffect(() => {
     if (localStorage.getItem('ziliaoku-last-version') !== __APP_VERSION__) setShowUpdate(true)
   }, [])
+
+  // 题库种子只写一次（localStore 里用模块级 Promise 兜 StrictMode 双挂载）。
+  // 以前 ensureSeed 从来没被调用过，所以「真题」进去是空的——不是没数据，是根本没种下去。
+  useEffect(() => { void ensureSeed().catch(() => undefined) }, [])
 
   useEffect(() => {
     const back = () => {
@@ -326,6 +346,15 @@ function App() {
 
   const importFiles = async (files: FileList | File[] | null, courseOverride?: string) => {
     if (!files?.length || importing.current) return false
+    // 第一道：还没确认过就先弹确认单，一个字节都不写库
+    if (!pendingImportRef.current) {
+      const list = Array.from(files)
+      const payload = { files: list, course: courseOverride }
+      pendingImportRef.current = payload
+      setPendingImport(payload)
+      return false
+    }
+    pendingImportRef.current = null
     importing.current = true
     setImportMenu(false)
     setBusy(true)
@@ -455,6 +484,12 @@ function App() {
     setToast(flag === 'starredAt' ? (value ? '已加星标' : '已取消星标') : (value ? '已置顶' : '已取消置顶'))
   }
 
+  /** 我的复习：资料侧三态标记。再点一次同一个状态就是取消，恢复成没标过。 */
+  const markDocumentReview = async (document: DocumentRecord, status: ReviewStatus | null) => {
+    await putDocument({ ...document, reviewStatus: status, reviewedAt: status ? Date.now() : null })
+    await reload()
+  }
+
   const restoreDocument = async (document: DocumentRecord) => {
     await putDocument({ ...document, deletedAt: null })
     await reload()
@@ -477,7 +512,9 @@ function App() {
     const shelfIds = fresh.shelfIds.includes(shelfId)
       ? fresh.shelfIds.filter(id => id !== shelfId)
       : [...fresh.shelfIds, shelfId]
-    const updated = { ...fresh, shelfIds }
+    // blob 必须跟着当前打开的这一份走：列表记录里的 blob 恒为空占位（真身在本机 bin 文件里），
+    // 直接用 fresh 会把阅读器已经读出来的二进制换掉，PDF 立刻变成「0 字节」。
+    const updated = { ...fresh, shelfIds, blob: selectedDocument.blob.size ? selectedDocument.blob : fresh.blob }
     await putDocument(updated)
     setSelectedDocument(updated)
     await reload()
@@ -487,7 +524,7 @@ function App() {
   const updateReadingProgress = async (progress: number) => {
     if (!selectedDocument) return
     const fresh = documents.find(item => item.id === selectedDocument.id) ?? selectedDocument
-    const updated = { ...fresh, progress }
+    const updated = { ...fresh, progress, blob: selectedDocument.blob.size ? selectedDocument.blob : fresh.blob }
     await putDocument(updated)
     setSelectedDocument(current => (current && current.id === updated.id ? updated : current))
     await reload()
@@ -503,7 +540,7 @@ function App() {
     URL.revokeObjectURL(url)
   }
 
-  const pageTitle = page === 'record' ? '课堂录音' : page === 'home' ? '资料' : page === 'shelf' ? '分类' : page === 'documents' ? '资料库' : page === 'courses' ? '课程中心' : page === 'notes' ? '笔记' : page === 'trash' ? '最近删除' : page === 'import' ? '导入' : '我'
+  const pageTitle = page === 'record' ? '课堂录音' : page === 'home' ? '资料' : page === 'shelf' ? '分类' : page === 'documents' ? '资料库' : page === 'courses' ? '课程中心' : page === 'notes' ? '笔记' : page === 'trash' ? '最近删除' : page === 'import' ? '导入' : page === 'quiz' ? '真题' : page === 'review' ? '我的复习' : '我'
 
   // 阅读页用的 blob 地址按「当前打开的资料」建一次，换资料时再释放；以前每次渲染都新建一个，从不释放
   const readerUrl = useMemo(() => (selectedDocument ? URL.createObjectURL(selectedDocument.blob) : ''), [selectedDocument?.id, selectedDocument?.blob])
@@ -545,7 +582,17 @@ function App() {
           {page === 'import' && <ImportPage busy={busy} onBack={() => setPage('home')} onLocalImport={() => pickFiles()} onScanDevice={scanLocalDocs} canScanDevice={Boolean((window as unknown as { LocalFiles?: unknown }).LocalFiles)} />}
           {page === 'courses' && <CoursesPage courses={courseNames} documents={liveDocuments} onBack={() => setPage('import')} onCreate={() => { setDraftName(''); setModal('course') }} onSelect={setSelectedCourse} selectedCourse={selectedCourse} onImport={() => pickFiles()} onOpen={document => void openDocument(document)} onRainImport={async (file, course) => { if (!await importFiles([file], course)) throw new Error("保存失败") }} />}
           {page === 'notes' && <NotesPage notes={filteredNotes} documents={liveDocuments} onCreate={() => { setSelectedNote(null); setDraftNoteTitle(''); setDraftNoteContent(''); setModal('note') }} onEdit={note => { setSelectedNote(note); setDraftNoteTitle(note.title); setDraftNoteContent(note.content); setModal('note') }} onDelete={note => { if (window.confirm(`删除笔记「${note.title}」？删除后不能恢复。`)) void deleteNote(note.id).then(reload) }} onExport={exportNote} />}
-          {page === 'record' && <ErrorBoundary label="课堂录音"><Recorder /></ErrorBoundary>}
+          {page === 'record' && <ErrorBoundary label="课堂录音"><Recorder initialOpenId={recorderOpenId} /></ErrorBoundary>}
+          {page === 'quiz' && <ErrorBoundary label="真题"><QuizPage /></ErrorBoundary>}
+          {page === 'review' && <ErrorBoundary label="我的复习">
+            <ReviewPage
+              documents={liveDocuments}
+              onMark={(document, status) => void markDocumentReview(document, status)}
+              onOpenDocument={document => void openDocument(document)}
+              onOpenRecording={id => { setRecorderOpenId(id); setPage('record') }}
+              onNavigate={target => setPage(target as Page)}
+            />
+          </ErrorBoundary>}
           {page === 'trash' && <TrashPage documents={documents.filter(document => document.deletedAt)} onRestore={document => void restoreDocument(document)} onPurge={document => void purgeDocument(document)} onBack={() => setPage('settings')} />}
           </>}
           {page === 'settings' && <ProfilePage documents={liveDocuments} noteCount={notes.length} shelfCount={shelves.length} trashCount={documents.filter(document => document.deletedAt).length} onNavigate={setPage} onOpen={document => void openDocument(document)} />}
@@ -567,6 +614,17 @@ function App() {
         <button onClick={() => { const doc = tileMenu.document; setTileMenu(null); void toggleDocumentFlag(doc, 'pinnedAt') }}>{tileMenu.document.pinnedAt ? <><PinOff size={16} />取消置顶</> : <><Pin size={16} />置顶</>}</button>
         <button className="danger" onClick={() => { const doc = tileMenu.document; setTileMenu(null); setTrashTarget(doc) }}><Trash2 size={16} />删除</button>
       </div></>}
+      {pendingImport && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) { pendingImportRef.current = null; setPendingImport(null) } }}><div className="modal import-confirm-modal" role="dialog" aria-modal="true">
+        <div className="modal-heading"><div><h2>导入这 {pendingImport.files.length} 个文件？</h2><p>导入后会存进这台设备的资料库，不上传任何服务器。</p></div><button className="icon-button" aria-label="取消" onClick={() => { pendingImportRef.current = null; setPendingImport(null) }}><X size={18} /></button></div>
+        <ul className="import-confirm-list">
+          {pendingImport.files.slice(0, 5).map(file => <li key={file.name}>{file.name}<small>{Math.round(file.size / 1024)} KB</small></li>)}
+          {pendingImport.files.length > 5 && <li className="more">还有 {pendingImport.files.length - 5} 个…</li>}
+        </ul>
+        <div className="modal-footer">
+          <button className="button button-secondary" onClick={() => { pendingImportRef.current = null; setPendingImport(null) }}>取消</button>
+          <button className="button button-primary" onClick={() => { const payload = pendingImport; setPendingImport(null); if (payload) void importFiles(payload.files, payload.course) }}><Check size={16} />确认导入</button>
+        </div>
+      </div></div>}
       {modal && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setModal(null) }}><div className={`modal ${modal === 'note' ? 'note-modal' : ''}`} role="dialog" aria-modal="true">
         <div className="modal-heading"><div><h2>{modal === 'shelf' ? '新建书架' : modal === 'course' ? '添加课程' : selectedNote?.id ? '编辑笔记' : '新建笔记'}</h2><p>{modal === 'shelf' ? '为一组资料建立一个新书架。' : modal === 'course' ? '课程名称会用于整理导入的课件。' : '笔记内容只保存在本机。'}</p></div><button className="icon-button" aria-label="关闭" onClick={() => setModal(null)}><X size={18} /></button></div>
         {modal === 'note' ? <><input className="note-title-input" autoFocus value={draftNoteTitle} onChange={event => setDraftNoteTitle(event.target.value)} placeholder="笔记标题" /><textarea className="note-content-input" value={draftNoteContent} onChange={event => setDraftNoteContent(event.target.value)} placeholder="记录想法、摘录和待办…" /><div className="modal-footer"><span>Markdown · 点「保存笔记」才存到本机</span><button className="button button-primary" onClick={() => void saveNote()}><Check size={16} />保存笔记</button></div></> : <><label className="field-label">名称<input autoFocus value={draftName} onChange={event => setDraftName(event.target.value)} onKeyDown={event => event.key === 'Enter' && (modal === 'shelf' ? void createShelf() : addCourse())} placeholder={modal === 'shelf' ? '例如：阅读清单' : '例如：现代文学导论'} /></label><div className="modal-footer"><button className="button button-secondary" onClick={() => setModal(null)}>取消</button><button className="button button-primary" onClick={() => modal === 'shelf' ? void createShelf() : addCourse()}><Plus size={16} />{modal === 'shelf' ? '创建书架' : '添加课程'}</button></div></>}
@@ -574,7 +632,7 @@ function App() {
       {showSelfCheck && build && <div className="modal-backdrop"><div className="modal selfcheck-modal" role="dialog" aria-modal="true"><div className="modal-heading"><div><h2>版本自检</h2><p>先确认你用的是这次装的包</p></div><button className="icon-button" aria-label="关闭" onClick={() => { localStorage.setItem('zlk-selfcheck', build.versionName); setShowSelfCheck(false) }}><X size={18} /></button></div><ul className="update-notes"><li>界面版本：{__APP_VERSION__}</li><li>安装包版本：{build.versionName}</li><li>包名：{build.packageName}</li></ul>{build.versionName !== __APP_VERSION__ ? <p className="selfcheck-bad">安装包已经是 {build.versionName}，界面还停在 {__APP_VERSION__}，说明读的是旧缓存：点「清缓存并重启」即可。</p> : <p className="selfcheck-ok">界面与安装包一致，可以正常使用。</p>}<div className="modal-footer">{build.versionName !== __APP_VERSION__ && <button className="button button-secondary" onClick={() => clearWebCache()}>清缓存并重启</button>}<button className="button button-primary" onClick={() => { localStorage.setItem('zlk-selfcheck', build.versionName); setShowSelfCheck(false) }}><Check size={16} />我知道了</button></div></div></div>}
       {showUpdate && <div className="modal-backdrop"><div className="modal update-modal" role="dialog" aria-modal="true"><div className="modal-heading"><div><h2>更新到 {__APP_VERSION__}</h2><p>本次新增功能</p></div><button className="icon-button" aria-label="关闭" onClick={() => { localStorage.setItem('ziliaoku-last-version', __APP_VERSION__); setShowUpdate(false) }}><X size={18} /></button></div><ul className="update-notes">{RELEASE_NOTES.map(note => <li key={note}>{note}</li>)}</ul><div className="modal-footer"><span>音频、笔记、资料只存本机</span><button className="button button-primary" onClick={() => { localStorage.setItem('ziliaoku-last-version', __APP_VERSION__); setShowUpdate(false) }}><Check size={16} />知道了</button></div></div></div>}
       {toast && <div className="toast"><Check size={16} />{toast}</div>}
-      <nav className="mobile-tabbar"><button className={['home', 'shelf', 'documents', 'courses', 'import'].includes(page) ? 'active' : ''} onClick={() => setPage('home')}><ShelfNavIcon kind="book" /><span>书架</span></button><button className={page === 'record' ? 'active' : ''} onClick={() => setPage('record')}><Mic size={20} /><span>录音</span></button><button className={['settings', 'notes', 'trash'].includes(page) ? 'active' : ''} onClick={() => setPage('settings')}><ShelfNavIcon kind="person" /><span>我</span></button></nav>
+      <nav className="mobile-tabbar"><button className={['home', 'shelf', 'documents', 'courses', 'import'].includes(page) ? 'active' : ''} onClick={() => setPage('home')}><ShelfNavIcon kind="book" /><span>书架</span></button><button className={page === 'quiz' ? 'active' : ''} onClick={() => setPage('quiz')}><ClipboardList size={20} /><span>真题</span></button><button className={page === 'record' ? 'active' : ''} onClick={() => setPage('record')}><Mic size={20} /><span>录音</span></button><button className={['settings', 'notes', 'trash'].includes(page) ? 'active' : ''} onClick={() => setPage('settings')}><ShelfNavIcon kind="person" /><span>我</span></button></nav>
     </div>
   )
 }
@@ -734,6 +792,28 @@ function TrashPage({ documents, onRestore, onPurge, onBack }: { documents: Docum
 
 function EmptyState({ title, action, label = '导入资料', icon = 'upload', hint }: { title: string; action: () => void; label?: string; icon?: 'upload' | 'note'; hint?: string }) {
   return <div className="empty-state"><span className="empty-icon"><Folder size={23} /></span><b>{title}</b>{hint && <p>{hint}</p>}<button className="button button-secondary" onClick={action}>{icon === 'upload' ? <Upload size={15} /> : <FilePlus2 size={15} />}{label}</button></div>
+}
+
+/**
+ * 本学期课表占位。
+ *
+ * 教务系统的课表接口还没接通（各校用强智/青果/正方，一家一套加密），
+ * 与其空着，不如把接上之后能给什么写清楚：用户看到的是路线图，不是一个「暂无数据」。
+ * 真实课表上线后整块替换成周视图，别在这个组件里堆逻辑。
+ */
+function TimetablePreview() {
+  return <section className="timetable-soon">
+    <div className="timetable-soon-head">
+      <span className="timetable-soon-tag">敬请期待</span>
+      <h3>本学期课表</h3>
+      <p>课表还没接进来。接上后，这一周的课会按天排在这里。</p>
+    </div>
+    <ul className="timetable-soon-list">
+      <li><b>课前提醒</b><span>第几节、哪个教室，到点前提醒一次</span></li>
+      <li><b>到点开录</b><span>点一下就录，录完自动挂到这门课，不用每次手选课程</span></li>
+      <li><b>缺勤自己算</b><span>请假、调课记一笔，期末直接看还差几次</span></li>
+    </ul>
+  </section>
 }
 
 export function CoursesPage({ courses, documents, onBack, onCreate, onSelect, selectedCourse, onImport, onOpen, onRainImport }: { courses: string[]; documents: DocumentRecord[]; onBack: () => void; onCreate: () => void; onSelect: (course: string) => void; selectedCourse: string; onImport: () => void; onOpen: (document: DocumentRecord) => void; onRainImport: (file: File, course: string) => Promise<void> }) {
@@ -963,6 +1043,7 @@ export function CoursesPage({ courses, documents, onBack, onCreate, onSelect, se
 
   const semesterGroups = rainCourses.reduce<Record<string, typeof rainCourses>>((groups, course) => { const key = course.semester_label || '未注明学期'; (groups[key] ??= []).push(course); return groups }, {})
   return <section><button className="back-link" onClick={onBack}><ChevronLeft size={17} />返回导入</button><PageHeading title="课程中心" subtitle="已按最新学期、主修优先筛选有课件课程" actions={<button className="button button-secondary" onClick={onImport}><Upload size={16} />导入本地课件</button>} />
+    <TimetablePreview />
     <div className="rain-panel">
       <div className="rain-panel-head"><div className="rain-brand"><span className="rain-brand-icon"><GraduationCap size={19} /></span><span><b>长江雨课堂</b><small>微信确认即完成电脑端授权</small></span></div>{supported === false ? <span className="rain-status">Windows 桌面端</span> : connectionState === 'connected' ? <span className="rain-account-actions"><span className="rain-status online">已连接{profileName ? ` · ${profileName}` : ''}</span><button className="text-button" onClick={() => void switchAccount()} disabled={busyItem === 'account' || batchRunning || checkingVersions}>{busyItem === 'account' ? '切换中…' : '切换账号'}</button></span> : <span className={`rain-status ${connectionState === 'offline' ? 'offline' : ''}`}>{connectionState === 'waiting_scan' ? '等待微信确认' : connectionState === 'connecting' ? '正在获取二维码' : connectionState === 'error' ? '连接失败' : connectionState === 'offline' ? '雨课堂未连接' : connectionState === 'disconnected' ? '未登录' : '检查连接中'}</span>}</div>
       {supported === false ? <div className="rain-unavailable"><QrCode size={22} /><span><b>扫码导入在电脑版可用</b><small>电脑上存好的课件，手机也能接着读。</small></span></div> : supported === null ? <RainProgress stage={0} detail="正在唤醒雨课堂连接" /> : connectionState === 'connected' ? <div className="rain-picker">

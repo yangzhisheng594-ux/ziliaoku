@@ -271,6 +271,62 @@ fn rain_connector_restart(_app: tauri::AppHandle) -> Result<bool, String> {
   Ok(false)
 }
 
+/// 悬浮字幕窗口：录音所有平台共用同一套前端界面，桌面上用一个独立的无边框置顶窗口承载。
+///
+/// 几个容易踩的点：
+/// - 只 show 不重设置顶，会被其他置顶窗口（PPT 放映、播放器）盖住；
+/// - 隐藏而不是 close，重建 WebView 要几百毫秒，录音中途重建会丢一段字幕；
+/// - 首次显示时自己定位到主屏顶部居中，否则默认坐标可能落在屏幕外。
+///
+/// 只在桌面存在：安卓的 set_always_on_top / primary_monitor 都没有对应实现，
+/// 手机端由原生 SubtitleOverlayService 走 WindowManager，不经过这里。
+#[cfg(desktop)]
+#[tauri::command]
+fn subtitle_window(app: tauri::AppHandle, show: bool) -> Result<bool, String> {
+  let window = app
+    .get_webview_window("subtitle")
+    .ok_or_else(|| "悬浮字幕窗口不存在".to_string())?;
+  if show {
+    window.set_always_on_top(true).map_err(|error| error.to_string())?;
+    if !window.is_visible().unwrap_or(false) {
+      // 只在第一次显示时归位，之后用户拖到哪就是哪
+      if let Ok(Some(monitor)) = window.primary_monitor() {
+        let size = monitor.size();
+        let scale = monitor.scale_factor();
+        let width = 760.0_f64;
+        let x = (size.width as f64 / scale - width) / 2.0;
+        let y = 72.0;
+        let _ = window.set_position(tauri::LogicalPosition::new(x.max(0.0), y));
+      }
+    }
+    window.show().map_err(|error| error.to_string())?;
+  } else {
+    window.hide().map_err(|error| error.to_string())?;
+  }
+  Ok(show)
+}
+
+#[cfg(not(desktop))]
+#[tauri::command]
+fn subtitle_window(_app: tauri::AppHandle, _show: bool) -> Result<bool, String> {
+  Ok(false)
+}
+
+/// 悬浮字幕窗口是否已经显示：前端刷新时用它恢复开关状态。
+#[cfg(desktop)]
+#[tauri::command]
+fn subtitle_visible(app: tauri::AppHandle) -> bool {
+  app.get_webview_window("subtitle")
+    .and_then(|window| window.is_visible().ok())
+    .unwrap_or(false)
+}
+
+#[cfg(not(desktop))]
+#[tauri::command]
+fn subtitle_visible(_app: tauri::AppHandle) -> bool {
+  false
+}
+
 /// 把已复制到应用缓存的文件流式移入资料库目录，全程不经过 JS，避免大文件卡死。
 #[tauri::command]
 fn import_cached_file(app: tauri::AppHandle, id: String, source_path: String) -> Result<String, String> {
@@ -312,11 +368,23 @@ pub fn run() {
             tauri_plugin_sql::Migration { version: 10, description: "create_download_tasks", sql: "CREATE TABLE download_tasks (id TEXT PRIMARY KEY, course_id TEXT REFERENCES courses(id) ON DELETE SET NULL, classroom_id TEXT, file_name TEXT NOT NULL, status TEXT NOT NULL, progress REAL NOT NULL DEFAULT 0, error TEXT, created_at INTEGER NOT NULL);", kind: tauri_plugin_sql::MigrationKind::Up },
             tauri_plugin_sql::Migration { version: 11, description: "add_document_cover_path", sql: "ALTER TABLE documents ADD COLUMN cover_path TEXT;", kind: tauri_plugin_sql::MigrationKind::Up },
             tauri_plugin_sql::Migration { version: 12, description: "add_document_star_and_pin", sql: "ALTER TABLE documents ADD COLUMN starred_at INTEGER; ALTER TABLE documents ADD COLUMN pinned_at INTEGER;", kind: tauri_plugin_sql::MigrationKind::Up },
+            // 我的复习：资料侧的复习标记。只加列不建新表——一条资料只有一个状态，单独开表反而多一次 join。
+            // 三态用字符串存（read / again / reread），空值表示还没标过。
+            tauri_plugin_sql::Migration { version: 13, description: "add_document_review_status", sql: "ALTER TABLE documents ADD COLUMN review_status TEXT; ALTER TABLE documents ADD COLUMN reviewed_at INTEGER;", kind: tauri_plugin_sql::MigrationKind::Up },
           ],
         )
         .build(),
     )
-    .invoke_handler(tauri::generate_handler![rain_import_supported, rain_connector_alive, rain_connector_restart, import_cached_file])
+    .invoke_handler(tauri::generate_handler![rain_import_supported, rain_connector_alive, rain_connector_restart, import_cached_file, subtitle_window, subtitle_visible])
+    // 悬浮字幕是一个常驻的隐藏窗口，它会让「最后一个窗口关闭才退出」永远等不到。
+    // 主窗口一关就是用户要走，直接整体退出，sidecar 由下面的 RunEvent::Exit 收尾。
+    .on_window_event(|window, event| {
+      if window.label() == "main" {
+        if let tauri::WindowEvent::CloseRequested { .. } = event {
+          window.app_handle().exit(0);
+        }
+      }
+    })
     .setup(|app| {
       #[cfg(target_os = "windows")]
       {

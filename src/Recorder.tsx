@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, Copy, Flag, Mic, Pause, Play, RefreshCw, Square, Trash2, X } from 'lucide-react'
+import { Captions, Check, Copy, Flag, Mic, Pause, Play, RefreshCw, Square, Trash2, X } from 'lucide-react'
 import {
   acceptAudio, DEFAULT_SPEAKER_NAMES, flushAsr, getEngineStatus, isSpeakerId, newSessionId, newTranscriptLine,
   resampleTo16k, resetAsr, SPEAKER_IDS, toPcm16,
@@ -16,6 +16,10 @@ import {
   type Mark, type Recording, type RecordingDraft, type TranscriptEntry,
 } from './lib/localStore'
 import { parseTranscriptLines } from './lib/transcript'
+import {
+  overlayPermissionGranted, pushSubtitleLine, pushSubtitleState, requestOverlayPermission,
+  setSubtitleVisible, subtitleSupported,
+} from './lib/subtitleBridge'
 
 /** 跑在哪种壳里：安卓原生包 / Windows 桌面包 / 浏览器预览。决定走本机引擎还是系统语音服务。 */
 type Platform = 'android' | 'desktop' | 'web'
@@ -107,7 +111,7 @@ function loadMode(): RecordMode {
   return RECORD_MODES.some(mode => mode.id === saved) ? (saved as RecordMode) : 'class'
 }
 
-export function Recorder() {
+export function Recorder({ initialOpenId }: { initialOpenId?: string } = {}) {
   const [recordings, setRecordings] = useState<Recording[]>([])
   const [recording, setRecording] = useState(false)
   const [paused, setPaused] = useState(false)
@@ -209,6 +213,16 @@ export function Recorder() {
   const lastDraftAudioAtRef = useRef(0)
   const draftBlobRef = useRef<Blob | undefined>(undefined)
   const audioRef = useRef<HTMLAudioElement>(null)
+  /* ── 逐句回放 ──
+     播放时按当前时间点亮对应那一句，并且跟着往下滚。
+     用户自己往上翻看前面的内容时不能被强行拽回去，所以滚轮一动就暂停跟随 4 秒。 */
+  const [activeLine, setActiveLine] = useState(-1)
+  const linesListRef = useRef<HTMLOListElement>(null)
+  const followRef = useRef(true)
+  const followTimer = useRef(0)
+  // 程序滚动也会触发 scroll 事件，用时间戳把这两种区分开
+  const programScrollAt = useRef(0)
+  useEffect(() => () => window.clearTimeout(followTimer.current), [])
   const [audioUrl, setAudioUrlState] = useState('')
   const audioUrlRef = useRef('')
   const setAudioUrl = useCallback((url: string) => {
@@ -216,11 +230,30 @@ export function Recorder() {
     audioUrlRef.current = url
     setAudioUrlState(url)
   }, [])
+  /* ── 悬浮字幕 ──
+     默认关：不是每个教室都希望屏幕上多一块东西，第一次用由用户自己打开。
+     开关状态记在本机，下次录音沿用；关掉时立刻收窗口，不等到录音结束。 */
+  const [subtitleOn, setSubtitleOn] = useState(false)
+  const subtitleOnRef = useRef(false)
+  subtitleOnRef.current = subtitleOn
+  const subtitleReady = subtitleSupported()
+  // 安卓没有「显示在其他应用上层」授权时点不开，需要先跳设置页
+  const overlayNeedsPermission = () => subtitleReady && !overlayPermissionGranted()
 
   const load = useCallback(async () => {
     const rows = await getAll<Recording>('recordings')
     setRecordings(rows.sort((a, b) => b.createdAt - a.createdAt))
   }, [])
+
+  // 从「我的复习」点某条录音跳进来：直接展开那一条并滚到中间，别让用户自己再找一遍
+  useEffect(() => {
+    if (!initialOpenId) return
+    setOpenId(initialOpenId)
+    const timer = window.setTimeout(() => {
+      document.querySelector(`[data-rec-id="${initialOpenId}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    }, 150)
+    return () => window.clearTimeout(timer)
+  }, [initialOpenId])
 
   const applyEngine = useCallback((status: EngineStatus | null) => {
     setEngine(status)
@@ -301,6 +334,14 @@ export function Recorder() {
   const setPartialText = useCallback((text: string) => {
     partialRef.current = text
     setPartial(text)
+    if (!subtitleOnRef.current) return
+    const last = linesRef.current[linesRef.current.length - 1]
+    if (text) {
+      void pushSubtitleLine({ prev: last?.text ?? '', text, done: false })
+    } else if (last) {
+      // 这一句刚定稿：把定稿原文留在悬浮窗上，等下一句起头再替换，避免每次定稿都闪一下空屏
+      void pushSubtitleLine({ prev: '', text: last.text, done: true })
+    }
   }, [])
 
   // 实时分片：攒约 0.3 秒（16k 下约 5000 点）送一次，串行发送保证顺序；识别结果立即上屏。
@@ -750,6 +791,43 @@ export function Recorder() {
     audioContextRef.current = null
   }
 
+  /* 悬浮字幕开关。安卓首次要授权「显示在其他应用上层」，没授权就先跳系统设置页，
+     回来再点一次即可；桌面直接开第二个置顶窗口，不需要任何授权。 */
+  const toggleSubtitle = async () => {
+    if (!subtitleReady) {
+      setHint(isAndroid ? '这台手机不支持系统级悬浮窗' : '当前环境不支持悬浮字幕')
+      return
+    }
+    if (!subtitleOn) {
+      if (overlayNeedsPermission()) {
+        requestOverlayPermission()
+        setHint('去设置里允许「显示在其他应用上层」，回来再点一次「字幕」')
+        return
+      }
+      const opened = await setSubtitleVisible(true)
+      if (!opened) {
+        setHint('悬浮字幕没打开，录音不受影响')
+        return
+      }
+      setSubtitleOn(true)
+      subtitleOnRef.current = true
+      void pushSubtitleState({ recording: recordingRef.current, engineReady: engineReadyRef.current || nativeState === 'listening' })
+      // 已经说了半句才打开：立刻把当前进度补上，不用等下一句
+      const last = linesRef.current[linesRef.current.length - 1]
+      if (last || partialRef.current) {
+        void pushSubtitleLine({
+          prev: '',
+          text: partialRef.current || last?.text || '',
+          done: !partialRef.current,
+        })
+      }
+      return
+    }
+    setSubtitleOn(false)
+    subtitleOnRef.current = false
+    void setSubtitleVisible(false)
+  }
+
   const pause = () => {
     if (stoppingRef.current) return
     if (isAndroid) {
@@ -965,7 +1043,55 @@ export function Recorder() {
     if (!audio) return
     audio.currentTime = offsetMs / 1000
     void audio.play().catch(() => undefined)
+    followRef.current = true
+    window.clearTimeout(followTimer.current)
   }
+
+  /** 播放进度 → 当前说到第几句。录音时那段 34 帧回填的缓冲不在时间轴上，所以只用 offsetMs 比较。 */
+  const syncActiveLine = (lines: TranscriptEntry[] | undefined, ms: number) => {
+    if (!lines?.length) return -1
+    let index = -1
+    for (let position = 0; position < lines.length; position += 1) {
+      if (lines[position].offsetMs <= ms + 60) index = position
+      else break
+    }
+    return index
+  }
+
+  const onAudioTime = () => {
+    const audio = audioRef.current
+    if (!audio) return
+    const record = recordings.find(item => item.id === openId)
+    const index = syncActiveLine(record?.lines, audio.currentTime * 1000)
+    setActiveLine(index)
+    if (!followRef.current || index < 0) return
+    const node = linesListRef.current?.children[index] as HTMLElement | undefined
+    if (!node) return
+    // 只在真的跑出可视区才滚：每句都滚会让整块内容一直在动，看不进去
+    const box = linesListRef.current
+    if (!box) return
+    const top = node.offsetTop
+    const bottom = top + node.offsetHeight
+    if (top < box.scrollTop || bottom > box.scrollTop + box.clientHeight) {
+      programScrollAt.current = Date.now()
+      box.scrollTo({ top: Math.max(0, top - box.clientHeight / 2 + node.offsetHeight / 2), behavior: 'smooth' })
+    }
+  }
+
+  const onLinesScroll = () => {
+    if (Date.now() - programScrollAt.current < 600) return
+    followRef.current = false
+    window.clearTimeout(followTimer.current)
+    // 看完前面的想继续跟着听，4 秒不动就自动接回来
+    followTimer.current = window.setTimeout(() => { followRef.current = true }, 4000)
+  }
+
+  // 换了一条录音：高亮和跟随都归零，否则会拿上一条的句子位置去点亮这一条
+  useEffect(() => {
+    setActiveLine(-1)
+    followRef.current = true
+    programScrollAt.current = 0
+  }, [openId])
 
   const startRename = (speaker: SpeakerId) => { setRenaming(speaker); setRenameValue(speakerNames[speaker] ?? '') }
   const commitRename = () => {
@@ -1015,16 +1141,26 @@ export function Recorder() {
     : nativeState === 'missing' || nativeState === 'unavailable'
       ? '只能录音'
       : engineState === 'loading' ? '本机识别加载中' : engineLabel
+  // 计时器拆位渲染：秒位换 key 会重新挂载，触发一次极轻的上滑进场；冒号单独做呼吸。
+  const timerSecTotal = Math.floor(elapsed / 1000)
+  const timerHour = Math.floor(timerSecTotal / 3600)
+  const timerMin = Math.floor((timerSecTotal % 3600) / 60)
+  const timerSec = timerSecTotal % 60
+  const pad2 = (value: number) => String(value).padStart(2, '0')
   const liveView = recording ? createPortal(<section className="recorder-page is-live" data-mime={mimeRef.current}>
     <header className="live-head">
       <div className="live-head-main">
         <span className={`recorder-dot live${paused ? ' paused' : ''}`} />
         <div>
           <h1>{stopping ? '正在保存' : paused ? '已暂停' : '正在转写'}</h1>
-          <p><span className="live-mode">{MODE_LABEL[mode]}</span>{new Date(startedAt.current).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })} 开始 · {isAndroid ? (engineState === 'loading' ? '本机识别加载中 · 正在录音' : `${androidEngineText} · 不分说话人`) : engineReadyRef.current ? '本地引擎 · 离线可用' : '本地引擎未就绪 · 仅录音'}</p>
         </div>
       </div>
-      <strong className="live-timer">{formatDuration(elapsed)}</strong>
+      <strong className={`live-timer${paused ? ' is-paused' : ''}`} aria-label={formatDuration(elapsed)}>
+        {timerHour > 0 && <><span className="tm-part">{pad2(timerHour)}</span><span className="tm-colon">:</span></>}
+        <span className="tm-part">{pad2(timerMin)}</span>
+        <span className="tm-colon">:</span>
+        <span className="tm-sec" key={timerSec}>{pad2(timerSec)}</span>
+      </strong>
     </header>
     {hint && <p role="status" className="recorder-hint live-hint">{hint}</p>}
     {error && <p role="alert" className="rain-error">{error}</p>}
@@ -1046,7 +1182,10 @@ export function Recorder() {
     </div>
 
     <footer className="live-bar">
-      <button className="live-tool" onClick={addMark} disabled={paused || stopping}><Flag size={18} /><span>{markCount ? `标记 ${markCount}` : '标记'}</span></button>
+      <div className="live-tools">
+        <button className="live-tool" onClick={addMark} disabled={paused || stopping}><Flag size={18} /><span>{markCount ? `标记 ${markCount}` : '标记'}</span></button>
+        {subtitleReady && <button className={`live-tool${subtitleOn ? ' is-on' : ''}`} onClick={() => void toggleSubtitle()} disabled={stopping} aria-pressed={subtitleOn} title={subtitleOn ? '关闭悬浮字幕（录音继续）' : '在其他应用上层显示实时字幕'}><Captions size={18} /><span>{subtitleOn ? '字幕开' : '字幕'}</span></button>}
+      </div>
       <button className="live-main" onClick={pause} disabled={stopping || saveFailed} aria-label={paused ? '继续录音' : '暂停录音'}>{paused ? <Play size={26} /> : <Pause size={26} />}</button>
       {saveFailed
         ? <button className="live-tool live-stop" onClick={() => { if (pendingSaveRef.current) void commitRecording(pendingSaveRef.current) }}><RefreshCw size={18} /><span>重试保存</span></button>
@@ -1055,6 +1194,15 @@ export function Recorder() {
   </section>, document.body) : null
 
   const engineReady = Boolean(engine && engine.ok && engine.asr && engine.speaker && engine.ocr)
+
+  // 录音状态一变就同步给悬浮窗：字幕窗口只负责显示，不自己判断录没在录
+  useEffect(() => {
+    if (!subtitleOn) return
+    void pushSubtitleState({
+      recording,
+      engineReady: engineReady || engineReadyRef.current || nativeState === 'listening',
+    })
+  }, [subtitleOn, recording, paused, engineReady, nativeState])
 
   return <>
     {liveView}
@@ -1089,19 +1237,19 @@ export function Recorder() {
       <div className="recorder-list"><div className="recorder-subhead"><b>录音记录</b><small>{recordings.length} 条</small></div>
         {recordings.length ? recordings.map(record => <div className={`recorder-swipe${swipeId === record.id && swipeDragging ? ' is-dragging' : ''}`} key={record.id} onPointerDown={event => onSwipeDown(event, record.id)} onPointerMove={onSwipeMove} onPointerUp={onSwipeUp} onPointerCancel={onSwipeUp}>
           <div className="recorder-swipe-actions"><button className="recorder-swipe-delete" onClick={() => deleteRecording(record)}><Trash2 size={18} /><span>删除</span></button></div>
-          <article className={`recorder-item${openId === record.id ? ' active' : ''}`} style={{ transform: swipeId === record.id ? `translateX(${swipeDx}px)` : 'translateX(0)' }}>
+          <article className={`recorder-item${openId === record.id ? ' active' : ''}`} data-rec-id={record.id} style={{ transform: swipeId === record.id ? `translateX(${swipeDx}px)` : 'translateX(0)' }}>
           <button className="recorder-item-main" onClick={() => { if (swipeId === record.id) { resetSwipe(); return } open(record) }}><span className="recorder-item-icon"><Mic size={17} /></span><span><b>{record.title}</b><small>{new Date(record.createdAt).toLocaleString('zh-CN')} · {formatDuration(record.durationMs)} · {record.marks.length} 个标记{record.blob ? '' : ' · 无音频'}</small></span></button>
           <button className="icon-button" aria-label="删除录音" title="删除录音" onClick={() => { if (swipeId === record.id) { resetSwipe(); return } setSwipeId(record.id); setSwipeDx(-92); swipeDxRef.current = -92 }}><Trash2 size={16} /></button>
           {openId === record.id && <div className="recorder-detail">
             {record.blob ? <>
-              <audio ref={audioRef} src={audioUrl} controls preload="metadata" onLoadedMetadata={() => setAudioDuration(audioRef.current?.duration ?? null)} />
+              <audio ref={audioRef} src={audioUrl} controls preload="metadata" onTimeUpdate={onAudioTime} onLoadedMetadata={() => setAudioDuration(audioRef.current?.duration ?? null)} />
               {audioDuration !== null && !Number.isFinite(audioDuration) && <p className="recorder-audio-note">这段音频是浏览器读不到总时长的格式，播放器会显示 0:00，点时间戳跳转可能不准。</p>}
             </> : <p className="recorder-audio-note">这条录音只留了文稿与时间点，没有音频文件。</p>}
             <label className="field-label">标题<input value={draftTitle} onChange={e => setDraftTitle(e.target.value)} /></label>
             {record.lines?.length ? <>
               <div className="field-label">文稿（点时间戳跳到音频对应位置）
                 {isAndroid && <small className="recorder-note">{ANDROID_SPEAKER_NOTE}</small>}
-                <ol className="recorder-lines">{record.lines.map((line, index) => <li key={index}>
+                <ol className="recorder-lines" ref={linesListRef} onScroll={onLinesScroll}>{record.lines.map((line, index) => <li key={index} className={index === activeLine ? 'is-active' : ''}>
                   <button className="recorder-stamp" onClick={() => jump(line.offsetMs)} disabled={!record.blob}>{formatDuration(line.offsetMs)}</button>
                   <span>{line.speaker !== 'unknown' ? `${record.speakerNames?.[line.speaker] ?? speakerNames[line.speaker] ?? line.speaker}：` : ''}{line.text}</span>
                 </li>)}</ol>

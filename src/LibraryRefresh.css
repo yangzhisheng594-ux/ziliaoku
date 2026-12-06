@@ -7,6 +7,15 @@
 .shelf-nav-icon .nav-fill { fill: currentColor; stroke: currentColor; }.shelf-nav-icon .nav-detail { stroke: #fff; }.shelf-nav-icon.nav-planet .nav-detail { stroke: currentColor; fill: none; }.mobile-tabbar button.active .nav-fill { fill: currentColor; }.mobile-tabbar button.active .nav-detail { stroke: white; }.mobile-tabbar button.active .nav-planet .nav-detail { stroke: #209bce; fill: none; }
 .cover-decoration { display: none; }.document-cover:not(.has-real-cover) { background: #f1eee8; color: #3f3d38; box-shadow: 1px 2px 5px #0000000d; }.cover-topline { color: #85827b; }.cover-title { font-weight: 500; }.cover-footer { color: #85827b; }
 @keyframes menu-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+/* 手机里的文档：扫盘结果列表 */
+.local-docs-menu { width: 460px; max-height: min(78vh, 680px); display: flex; flex-direction: column; padding-bottom: 8px; }
+.local-docs-note { margin: 10px 0 4px; font-size: 13px; line-height: 1.7; color: #7d8188; display: grid; gap: 12px; justify-items: start; }
+.local-docs-list { list-style: none; margin: 4px 0 0; padding: 0; overflow-y: auto; flex: 1 1 auto; min-height: 0; }
+.local-docs-list li + li { border-top: 1px solid #f4f4f4; }
+.local-docs-list button { width: 100%; display: flex; flex-direction: column; gap: 4px; padding: 12px 2px; background: none; border: 0; text-align: left; cursor: pointer; color: #35383d; }
+.local-docs-list button:hover b { color: #249dd2; }
+.local-docs-list b { font-size: 14px; font-weight: 500; word-break: break-all; transition: color .12s; }
+.local-docs-list small { font-size: 11.5px; color: #92969d; }
 @media(max-width:760px) {
   .app-shell,.main-area { background: #f7f8f9; }.page-content { padding-left: 22px; padding-right: 22px; }
   .mobile-tabbar { height: calc(74px + env(safe-area-inset-bottom)); }.mobile-tabbar button { color: #777b81; font-size: 12px; gap: 7px; }.mobile-tabbar button svg { width: 29px; height: 29px; stroke-width: 1.65; }.mobile-tabbar button.active { color: #249dd2; }.mobile-tabbar button.active span { font-weight: 400; }
@@ -23,14 +32,14 @@
 /* mobile reference pass: calm white shelf, rounded geometry, full icons */
 @media (max-width:760px) {
   .app-shell,.main-area,.page-content { background:#fff; }
-  .page-content { padding:18px 20px calc(92px + env(safe-area-inset-bottom)); }
+  .page-content { padding:34px 20px calc(92px + var(--safe-bottom, 0px)); }
   .mobile-home-search { height:46px; margin:0 0 25px; background:#f3f4f6; border:0; border-radius: 24px; padding:0 16px; }
   .mobile-home-search input { font-size:14px; color:#202124; }.mobile-home-search button { font-size:14px; color:#202124; }
   .shelf-home-heading { margin:0 0 13px; }.shelf-home-heading h1 { font-size:28px; line-height:1.2; color:#24262a; }.shelf-home-heading > .shelf-add { width:40px; height:40px; border-radius: 24px; background:#f5f6f7; color:#30343a; }
   .book-sort-tabs { border-bottom:1px solid #f1f1f1; padding:0 0 14px; margin-bottom:20px; }.book-sort-tabs button { color:#858990; font-size:15px; padding:0 10px; }.book-sort-tabs button:first-child { padding-left:0; }.book-sort-tabs button.active { color:#1b9bd1; font-weight:600; }
   .weread-book-grid { grid-template-columns:repeat(3,minmax(0,1fr)); gap:26px 17px; }.document-cover,.mode-cover .document-cover { aspect-ratio:.68; border-radius: 12px; padding:8px; overflow:hidden; }.document-cover:not(.has-real-cover) { background:#f4f5f6; box-shadow:none; }.cover-title { font-size:12px; line-height:1.45; padding-top:30%; }.cover-topline,.cover-footer { font-size:8px; }.document-info { padding-top:8px; gap:3px; }.document-info b,.mode-cover .document-info b { color:#2d3035; font-size:12px; line-height:1.35; font-weight:500; }.document-info span { color:#a0a3a8; font-size:10px; }
   .book-add-tile { border:1px solid #eceef0; border-radius: 12px; color:#b7bbc0; background:#fff; aspect-ratio:.68; }
-  .mobile-tabbar { height:calc(76px + env(safe-area-inset-bottom)); padding:6px 18px max(8px,env(safe-area-inset-bottom)); background:#fff; border-top:1px solid #f0f1f2; }.mobile-tabbar button { min-width:60px; color:#74787d; gap:4px; font-size:11px; }.mobile-tabbar button svg { width:29px; height:29px; }.mobile-tabbar button.active { color:#129bcd; }.mobile-tabbar button.active .nav-fill { fill:currentColor; }
+  .mobile-tabbar { height:calc(76px + var(--safe-bottom, 0px)); padding:6px 18px calc(var(--safe-bottom, 0px) + 8px); background:#fff; border-top:1px solid #f0f1f2; }.mobile-tabbar button { min-width:60px; color:#74787d; gap:4px; font-size:11px; }.mobile-tabbar button svg { width:29px; height:29px; }.mobile-tabbar button.active { color:#129bcd; }.mobile-tabbar button.active .nav-fill { fill:currentColor; }
   .page-heading h1 { font-size:24px; }.page-heading p { display:none; }
 }
 .personal-page header { display:flex; align-items:center; gap:18px; padding:18px 0 28px; }.personal-page header img { width:68px; height:68px; object-fit:contain; }.personal-page h1 { font-size:26px; }.personal-time,.personal-grid button { border:0; background:#fff; border-radius: 24px; text-align:left; padding:23px 18px; color:#262a30; }.personal-time { display:flex; align-items:center; gap:14px; width:100%; margin-bottom:16px; }.personal-time > span:last-child { margin-left:auto; font-size:14px; color:#747980; }.personal-time b,.personal-grid b { font-size:18px; font-weight:550; }.personal-grid { display:grid; grid-template-columns:1fr 1fr; gap:14px; }.personal-grid button { display:grid; grid-template-columns:36px 1fr; gap:9px 11px; align-items:center; }.personal-grid small { grid-column:2; color:#969ba2; font-size:13px; }.personal-symbol { width:34px; height:34px; border-radius:50%; color:#fff; display:grid; place-items:center; }.personal-symbol svg { width:19px; height:19px; stroke-width:2.5; }.personal-symbol.coral { background:#f38789; }.personal-symbol.green { background:#43cda8; }.personal-symbol.blue { background:#55bfe5; }.personal-symbol.purple { background:#b295e9; }.personal-version { text-align:center; color:#a0a5aa; font-size:12px; padding:30px; }.profile-document { width:100%; display:flex; gap:12px; align-items:center; background:white; padding:18px 4px; border:0; border-bottom:1px solid #eee; text-align:left; }
@@ -86,3 +95,5 @@
 .pdf-password-card input:focus { border-color:#8fb9a1; box-shadow:0 0 0 3px rgba(143,185,161,.18); }
 .pdf-password-card small { color:#b4553f; font-size:12px; }
 .pdf-password-card .button { width:100%; justify-content:center; }
+
+@media (max-width: 760px) { .mobile-tabbar { height: calc(68px + var(--safe-bottom, 0px)) !important; padding: 6px 18px calc(var(--safe-bottom, 0px) + 8px) !important; } }

@@ -22,7 +22,13 @@ android {
         applicationId = "com.ziliaoku.app"
         minSdk = 24
         targetSdk = 37
-        versionCode = tauriProperties.getProperty("tauri.android.versionCode", "2").toInt()
+        // 版本号按 docs/10 规范：主×1000 + 次×100 + 修订（1.0.0 → 1000），不用 Tauri 默认的 ×1e6
+        versionCode = run {
+            val parts = tauriProperties.getProperty("tauri.android.versionName", "0.2.0").split('.')
+            (parts.getOrNull(0)?.toIntOrNull() ?: 0) * 1000 +
+                (parts.getOrNull(1)?.toIntOrNull() ?: 0) * 100 +
+                (parts.getOrNull(2)?.toIntOrNull() ?: 0)
+        }
         versionName = tauriProperties.getProperty("tauri.android.versionName", "0.2.0")
         // 只出 arm64：多带三份 sherpa/onnxruntime 的 .so 会白白多出十几 MB
         ndk { abiFilters += listOf("arm64-v8a") }

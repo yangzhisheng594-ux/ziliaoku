@@ -1,0 +1,120 @@
+/* 我的复习：一个列表 + 三个标记按钮，不引入卡片阴影和多层嵌套。 */
+
+.review {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-width: 860px;
+  padding-bottom: calc(24px + var(--safe-bottom, 0px));
+}
+
+.review-head h1 { margin: 0; font-size: var(--wr-fs-page); font-weight: 600; color: var(--wr-text); letter-spacing: -0.01em; }
+.review-head small { display: block; margin-top: 4px; font-size: var(--wr-fs-cap); color: var(--wr-text-3); }
+
+.review-wrong {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 14px 16px;
+  border: 1px solid var(--wr-line);
+  border-radius: var(--wr-radius-m);
+  background: var(--wr-page);
+  color: var(--wr-text-3);
+  text-align: left;
+  cursor: pointer;
+}
+.review-wrong-icon {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--wr-accent-weak);
+  color: var(--wr-accent);
+}
+.review-wrong span:nth-child(2) { flex: 1; min-width: 0; }
+.review-wrong b { display: block; font-size: var(--wr-fs-body); font-weight: 500; color: var(--wr-text); }
+.review-wrong small { display: block; margin-top: 3px; font-size: var(--wr-fs-cap); color: var(--wr-text-3); line-height: 1.6; }
+
+.review-filters { display: flex; gap: 6px; overflow-x: auto; }
+.review-filters button {
+  flex: 0 0 auto;
+  height: 34px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--wr-radius-pill);
+  background: var(--wr-surface);
+  color: var(--wr-text-2);
+  font-size: var(--wr-fs-small);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.review-filters button.active { background: var(--wr-accent-weak); color: var(--wr-accent); font-weight: 500; }
+
+.review-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.review-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--wr-line);
+  border-radius: var(--wr-radius-m);
+  background: var(--wr-page);
+}
+
+.review-open {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  color: var(--wr-text);
+}
+.review-icon {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: var(--wr-surface);
+  color: var(--wr-text-2);
+}
+.review-main { flex: 1; min-width: 0; }
+.review-main b {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--wr-fs-body);
+  font-weight: 400;
+  color: var(--wr-text);
+}
+.review-main small { display: block; margin-top: 2px; font-size: var(--wr-fs-cap); color: var(--wr-text-3); }
+
+.review-marks { display: flex; gap: 4px; flex: 0 0 auto; }
+.review-marks button {
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--wr-line);
+  border-radius: 8px;
+  background: var(--wr-page);
+  color: var(--wr-text-3);
+  font-size: 11px;
+  cursor: pointer;
+}
+.review-marks button.active { border-color: var(--wr-accent); background: var(--wr-accent-weak); color: var(--wr-accent); }
+
+.review-empty { padding: 40px 12px; text-align: center; font-size: var(--wr-fs-small); color: var(--wr-text-3); }
+
+@media (max-width: 560px) {
+  .review-item { flex-wrap: wrap; }
+  .review-marks { width: 100%; justify-content: flex-end; }
+}

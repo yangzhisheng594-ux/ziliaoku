@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
-import { Clock, Check, BookOpen, NotebookPen, Library, History, ChevronLeft, ChevronRight, Trash2 } from 'lucide-react'
+import { Clock, Check, BookOpen, NotebookPen, Library, History, ChevronLeft, ChevronRight, Trash2, Repeat2 } from 'lucide-react'
 import type { DocumentRecord } from './lib/storage'
 import { nativeBuildInfo, clearWebCache } from './lib/buildInfo'
-export function ProfilePage({ documents, noteCount, shelfCount, trashCount, onNavigate, onOpen }: { documents: DocumentRecord[]; noteCount:number; shelfCount:number; trashCount:number; onNavigate:(page:'notes'|'shelf'|'trash')=>void; onOpen:(doc:DocumentRecord)=>void }) {
+export function ProfilePage({ documents, noteCount, shelfCount, trashCount, onNavigate, onOpen }: { documents: DocumentRecord[]; noteCount:number; shelfCount:number; trashCount:number; onNavigate:(page:'notes'|'shelf'|'trash'|'review')=>void; onOpen:(doc:DocumentRecord)=>void }) {
   const [filter,setFilter] = useState<'reading'|'finished'|'history'|'time'|null>(null)
   useEffect(() => {
     const back = (event: Event) => { if (filter) { event.preventDefault(); setFilter(null) } }
@@ -33,6 +33,7 @@ export function ProfilePage({ documents, noteCount, shelfCount, trashCount, onNa
       <div className="me-review-head"><b>复习进度</b><small>{documents.length ? Math.round(documents.reduce((sum,d)=>sum+(d.progress||0),0)/documents.length) : 0}%</small></div>
       <div className="me-review-track"><i style={{ width: `${documents.length ? documents.reduce((sum,d)=>sum+(d.progress||0),0)/documents.length : 0}%` }} /></div>
       <div className="me-review-note">{reading.length} 本在读 · {finished.length} 本读完</div>
+      <button className="me-review-go" onClick={()=>onNavigate('review')}><Repeat2 size={16}/><span>我的复习</span><ChevronRight size={17}/></button>
     </div>
     <div className="me-group me-duo">
       <button onClick={()=>onNavigate('shelf')}><span className="personal-symbol teal"><Library/></span><span className="me-duo-text"><b>书架</b><small>{shelfCount} 个书架</small></span></button>

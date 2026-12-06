@@ -29,6 +29,9 @@ export type Recording = {
    * 只有安卓本机录音才有；分说话人时拿它跑聚类，跑完由原生侧删掉。
    */
   pcmPath?: string
+  /** 我的复习标记：已读 / 再看 / 再读。可选，旧记录没有就是没标过。 */
+  reviewStatus?: 'read' | 'again' | 'reread' | null
+  reviewedAt?: number | null
 }
 
 /** 录音中定期落盘的草稿：正常结束会删掉，只有崩溃/断电时它才会留下来。

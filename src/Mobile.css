@@ -172,7 +172,7 @@
   .page-settings .page-content,
   .page-import .page-content,
   .page-courses .page-content {
-    padding-top: max(20px, env(safe-area-inset-top));
+    padding-top: max(38px, env(safe-area-inset-top));
   }
   /* 资料库顶栏是显示的，它已经垫过安全区，内容区不能再垫一次（原来双倍留白） */
   .page-documents .page-content { padding-top: 18px; }

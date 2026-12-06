@@ -1,5 +1,9 @@
 import { resolveMime } from './filetypes'
 
+/** 我的复习：资料侧三态标记。read=已读、again=再看一遍、reread=再读一遍。 */
+export type ReviewStatus = 'read' | 'again' | 'reread'
+export const REVIEW_LABELS: Record<ReviewStatus, string> = { read: '已读', again: '再看', reread: '再读' }
+
 export type DocumentRecord = {
   id: string
   name: string
@@ -14,6 +18,9 @@ export type DocumentRecord = {
   deletedAt: number | null
   starredAt: number | null
   pinnedAt: number | null
+  /** 我的复习里的手动标记；没标过是 null，不要用 progress 推 */
+  reviewStatus?: ReviewStatus | null
+  reviewedAt?: number | null
   blob: Blob
   cover: Blob | null
 }
@@ -27,8 +34,9 @@ const VERSION = 1
 // 在模块顶层求值一次，会把整个 App 永久钉死在 IndexedDB 分支上 —— 表现就是书架突然变空。
 // 改成每次调用时判断，注入晚一点也能自动走回 SQLite。
 const isNative = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
-type NativeDocumentRow = Omit<DocumentRecord, 'blob' | 'shelfIds' | 'importedAt' | 'lastReadAt' | 'deletedAt' | 'starredAt' | 'pinnedAt'> & {
-  imported_at: number; last_read_at: number | null; deleted_at: number | null; starred_at: number | null; pinned_at: number | null; blob_path: string; cover_path: string | null
+type NativeDocumentRow = Omit<DocumentRecord, 'blob' | 'shelfIds' | 'importedAt' | 'lastReadAt' | 'deletedAt' | 'starredAt' | 'pinnedAt' | 'reviewStatus' | 'reviewedAt'> & {
+  imported_at: number; last_read_at: number | null; deleted_at: number | null; starred_at: number | null; pinned_at: number | null
+  review_status: string | null; reviewed_at: number | null; blob_path: string; cover_path: string | null
 }
 type NativeShelfRow = { id: string; name: string; created_at: number }
 type NativeNoteRow = { id: string; title: string; content: string; updated_at: number; document_id: string | null }
@@ -79,6 +87,7 @@ export async function getDocuments(): Promise<DocumentRecord[]> {
   return Promise.all(rows.map(async row => ({
     ...row, importedAt: row.imported_at, lastReadAt: row.last_read_at, deletedAt: row.deleted_at,
     starredAt: row.starred_at ?? null, pinnedAt: row.pinned_at ?? null,
+    reviewStatus: (row.review_status as ReviewStatus | null) ?? null, reviewedAt: row.reviewed_at ?? null,
     shelfIds: shelves.filter(item => item.document_id === row.id).map(item => item.shelf_id),
     blob: new Blob([], { type: resolveMime(row.name, null) }),
     cover: row.cover_path ? await fs.readFile(row.cover_path, { baseDir: path.BaseDirectory.AppLocalData }).then(bytes => new Blob([bytes.slice().buffer as ArrayBuffer])).catch(() => null) : null,
@@ -127,10 +136,10 @@ export async function putDocument(record: DocumentRecord) {
     await fs.writeFile(coverPath, new Uint8Array(await record.cover.arrayBuffer()), { baseDir: path.BaseDirectory.AppLocalData })
   }
   await db.execute(
-    `INSERT INTO documents (id, name, extension, size, hash, imported_at, last_read_at, progress, course, blob_path, deleted_at, cover_path, starred_at, pinned_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
-     ON CONFLICT(id) DO UPDATE SET name=$2, extension=$3, size=$4, hash=$5, imported_at=$6, last_read_at=$7, progress=$8, course=$9, blob_path=$10, deleted_at=$11, cover_path=$12, starred_at=$13, pinned_at=$14`,
-    [record.id, record.name, record.extension, record.size, record.hash, record.importedAt, record.lastReadAt, record.progress, record.course, filePath, record.deletedAt, coverPath, record.starredAt ?? null, record.pinnedAt ?? null],
+    `INSERT INTO documents (id, name, extension, size, hash, imported_at, last_read_at, progress, course, blob_path, deleted_at, cover_path, starred_at, pinned_at, review_status, reviewed_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+     ON CONFLICT(id) DO UPDATE SET name=$2, extension=$3, size=$4, hash=$5, imported_at=$6, last_read_at=$7, progress=$8, course=$9, blob_path=$10, deleted_at=$11, cover_path=$12, starred_at=$13, pinned_at=$14, review_status=$15, reviewed_at=$16`,
+    [record.id, record.name, record.extension, record.size, record.hash, record.importedAt, record.lastReadAt, record.progress, record.course, filePath, record.deletedAt, coverPath, record.starredAt ?? null, record.pinnedAt ?? null, record.reviewStatus ?? null, record.reviewedAt ?? null],
   )
   await db.execute('DELETE FROM shelf_documents WHERE document_id=$1', [record.id])
   for (const shelfId of record.shelfIds) await db.execute('INSERT OR IGNORE INTO shelf_documents (shelf_id, document_id) VALUES ($1,$2)', [shelfId, record.id])

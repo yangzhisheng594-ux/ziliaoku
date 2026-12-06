@@ -17,6 +17,7 @@ import android.content.Intent
 import android.net.Uri
 import android.webkit.JavascriptInterface
 import android.provider.OpenableColumns
+import android.provider.Settings
 import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
@@ -60,9 +61,17 @@ class MainActivity : TauriActivity() {
           "csv" -> "text/csv"
           else -> android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: "application/octet-stream"
         }
-        val view = Intent(Intent.ACTION_VIEW)
-          .setDataAndType(uri, mime)
-          .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        val grant = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        val view = Intent(Intent.ACTION_VIEW).apply {
+          setDataAndType(uri, mime)
+          addFlags(grant)
+          // 只加 flag 不够：授权必须挂在 clipData 上才跟着 Intent 一起传。
+          // 缺这一句，WPS 收到 content:// 读不了，会弹「当前应用未给予WPS文件打开权限」。
+          clipData = android.content.ClipData.newRawUri(file.name, uri)
+          putExtra(Intent.EXTRA_STREAM, uri)
+        }
+        // 再显式授给 WPS：它跑在独立进程，部分 ROM 不认 Intent 上带的临时授权
+        try { grantUriPermission("cn.wps.moffice_eng", uri, grant) } catch (_: Exception) { /* 没装 WPS */ }
         // 装了 WPS 就直接交给它（微信同款）；它不接这个类型再回退到系统选择器
         try {
           startActivity(Intent(view).setPackage("cn.wps.moffice_eng"))
@@ -78,12 +87,15 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface fun acknowledge(id: String) { synchronized(incoming) { incoming.remove(id)?.file?.delete() } }
     @JavascriptInterface fun discard(id: String) { acknowledge(id) }
     @JavascriptInterface fun pick() { runOnUiThread {
-      val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+      // 用 ACTION_GET_CONTENT 而不是 ACTION_OPEN_DOCUMENT：
+      // 后者在国产 ROM 上会默认停在「图片」分类，看着就像只能选照片。
+      // GET_CONTENT 打开的是「最近文件」混排列表，文档、PDF、照片都在一屏，能直接挑。
+      val picker = Intent(Intent.ACTION_GET_CONTENT).apply {
         type = "*/*"
         addCategory(Intent.CATEGORY_OPENABLE)
         putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-        // 直接定位到内部存储根目录，用户可以完整浏览所有目录，而不是只能看“最近”
-        putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI, android.provider.DocumentsContract.buildRootUri("com.android.externalstorage.documents", "primary"))
+        // 让文件管理器显示「内部存储」入口，能自己翻目录
+        putExtra("android.content.extra.SHOW_ADVANCED", true)
       }
       launchActivityForResult(picker) { result -> result?.data?.let { acceptFiles(it) } }
     } }
@@ -110,6 +122,98 @@ class MainActivity : TauriActivity() {
         webViewRef?.reload()
       }
     }
+  }
+
+  /**
+   * 全盘文档：Android 11+ 想要「打开 app 就能看到手机里所有文档」，只有一条路——
+   * 申请 MANAGE_EXTERNAL_STORAGE（所有文件访问权限），由用户自己在系统设置里开一次。
+   * 开了就走这里直接扫盘列文件；不开就退回系统选择器，一次给一个文件。
+   */
+  inner class FilesBridge {
+    private val docExtensions = setOf(
+      "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx",
+      "txt", "md", "markdown", "csv", "tsv", "epub", "odt", "odp", "ods", "rtf", "zip",
+    )
+
+    @JavascriptInterface fun hasAccess(): Boolean =
+      android.os.Build.VERSION.SDK_INT < 30 || android.os.Environment.isExternalStorageManager()
+
+    @JavascriptInterface fun requestAccess() { runOnUiThread {
+      if (android.os.Build.VERSION.SDK_INT < 30) return@runOnUiThread
+      try {
+        startActivity(Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, android.net.Uri.parse("package:$packageName")))
+      } catch (_: Exception) {
+        try { startActivity(Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) } catch (_: Exception) {}
+      }
+    } }
+
+    /** 扫描结果通过 window.__localDocs(json, denied) 回给前端；扫描在后台线程，不卡界面。 */
+    @JavascriptInterface fun scan() { Thread {
+      if (android.os.Build.VERSION.SDK_INT >= 30 && !android.os.Environment.isExternalStorageManager()) {
+        reply("[]", true)
+        return@Thread
+      }
+      val found = mutableListOf<File>()
+      val root = android.os.Environment.getExternalStorageDirectory()
+      fun walk(dir: File, depth: Int) {
+        if (depth > 8 || found.size >= 800) return
+        val children = dir.listFiles() ?: return
+        for (child in children) {
+          if (found.size >= 800) return
+          val name = child.name
+          if (name.startsWith(".")) continue
+          if (child.isDirectory) {
+            // Android/data、Android/obb 是别的 app 私有区，扫了也没用还慢
+            if (name.equals("Android", ignoreCase = true)) continue
+            walk(child, depth + 1)
+          } else {
+            val ext = name.substringAfterLast('.', "").lowercase()
+            if (ext in docExtensions && child.length() > 0) found.add(child)
+          }
+        }
+      }
+      try { walk(root, 0) } catch (_: Exception) { /* 个别目录没权限，跳过继续 */ }
+      val result = JSONArray()
+      found.sortedByDescending { it.lastModified() }.take(800).forEach { file ->
+        result.put(JSONObject()
+          .put("name", file.name)
+          .put("path", file.absolutePath)
+          .put("size", file.length())
+          .put("mtime", file.lastModified())
+          .put("ext", file.extension.lowercase()))
+      }
+      reply(result.toString(), false)
+    }.start() }
+
+    private fun reply(json: String, denied: Boolean) {
+      webViewRef?.post {
+        webViewRef?.evaluateJavascript("window.__localDocs && window.__localDocs(${JSONObject.quote(json)}, $denied)", null)
+      }
+    }
+
+    /** 把选中的原始路径复制进导入暂存区，之后走和分享导入同一条 pending 轮询。 */
+    @JavascriptInterface fun importPaths(pathsJson: String) { Thread {
+      try {
+        val array = JSONArray(pathsJson)
+        for (index in 0 until array.length()) {
+          val source = File(array.getString(index))
+          if (!source.isFile || source.length() == 0L) continue
+          val id = java.util.UUID.randomUUID().toString()
+          val directory = File(cacheDir, "imports/$id").apply { mkdirs() }
+          val file = File(directory, source.name.replace(Regex("[/\\\\]"), "_").takeLast(180))
+          val digest = java.security.MessageDigest.getInstance("SHA-256")
+          source.inputStream().use { input ->
+            java.security.DigestInputStream(input, digest).use { hashed ->
+              file.outputStream().use { output -> hashed.copyTo(output) }
+            }
+          }
+          val hash = digest.digest().joinToString("") { "%02x".format(it) }
+          val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase())
+            ?: "application/octet-stream"
+          synchronized(incoming) { incoming[id] = PendingImport(file, mime, hash) }
+        }
+      } catch (_: Exception) { /* 单个文件读不了就跳过 */ }
+    }.start() }
   }
 
   private fun acceptFiles(data: Intent) {
@@ -150,6 +254,44 @@ class MainActivity : TauriActivity() {
       }
     }.start()
   }
+
+  /**
+   * 悬浮字幕桥。前端只管调 update(json)，具体怎么画、画在哪由 SubtitleOverlayService 决定。
+   * 这里刻意不做任何渲染，也不持有 View——录音过程中页面会被重建，桥跟着 Activity 走，窗口不能跟着走。
+   */
+  inner class SubtitleBridge {
+    @JavascriptInterface fun supported(): String = "1"
+
+    @JavascriptInterface fun canDraw(): String =
+      if (SubtitleOverlayService.canDraw(this@MainActivity)) "1" else "0"
+
+    /** 跳「显示在其他应用上层」的系统设置页。国产 ROM 的入口名字不一样，但 Intent 是标准的。 */
+    @JavascriptInterface fun requestPermission() {
+      runOnUiThread {
+        runCatching {
+          startActivity(
+            Intent(
+              Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+              Uri.parse("package:$packageName")
+            )
+          )
+        }.onFailure {
+          Toast.makeText(this@MainActivity, "请到系统设置里手动开启「显示在其他应用上层」", Toast.LENGTH_LONG).show()
+        }
+      }
+    }
+
+    /** payload = { state?: {recording, engineReady}, prev?: string, text?: string, done?: boolean } */
+    @JavascriptInterface fun update(payload: String) {
+      if (!SubtitleOverlayService.canDraw(this@MainActivity)) return
+      SubtitleOverlayService.push(this@MainActivity, payload)
+    }
+
+    @JavascriptInterface fun close() {
+      SubtitleOverlayService.hide(this@MainActivity)
+    }
+  }
+
   /**
    * WebView 默认不允许网页拿麦克风：不实现 onPermissionRequest 时 getUserMedia 一定抛
    * NotAllowedError，前端只能统一报「被其他应用占用」——用户看到的假故障就是这么来的。
@@ -233,6 +375,9 @@ class MainActivity : TauriActivity() {
     }
     ViewCompat.requestApplyInsets(rootView)
     webView.addJavascriptInterface(ImportBridge(), "LibraryImport")
+    webView.addJavascriptInterface(FilesBridge(), "LocalFiles")
+    // 悬浮字幕：WebView 里的 DOM 出不了自己的窗口，必须由原生服务往系统层画
+    webView.addJavascriptInterface(SubtitleBridge(), "ZlkSubtitle")
     onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
       override fun handleOnBackPressed() {
         webView.evaluateJavascript("window.libraryBack ? window.libraryBack() : true") { handled ->

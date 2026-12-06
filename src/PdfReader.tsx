@@ -7,6 +7,23 @@ import { Loading } from './Loading'
 pdfjs.GlobalWorkerOptions.workerSrc = worker
 
 type ReaderMode = 'single' | 'double' | 'scroll'
+
+/**
+ * 把 pdf.js 的英文异常翻成人话。
+ * 起因：资料库里混进了 0 字节的 PDF，阅读页直接把 "InvalidPDFException: The PDF file is empty"
+ * 甩在脸上，用户不知道是自己文件坏了还是 App 坏了。
+ */
+function pdfErrorText(raw: string) {
+  const name = raw.match(/\b([A-Za-z]*Exception)\b/)?.[1] ?? ''
+  if (name === 'InvalidPDFException') {
+    if (/empty|zero bytes/i.test(raw)) return '这个 PDF 是空文件（0 字节）。多半是下载或拷贝时没写完，回到原始位置重新导一次。'
+    return '这个 PDF 打不开，文件可能已经损坏。试试用 WPS 打开确认。'
+  }
+  if (name === 'PasswordException') return '这份 PDF 设了打开密码。'
+  if (name === 'MissingPDFException') return '找不到这个 PDF 文件，可能已经被删掉或移走了。'
+  if (/Worker|fetch|NetworkError/i.test(raw)) return 'PDF 解析线程没起来，重启一下 App 再打开。'
+  return `这个 PDF 打不开：${raw}`
+}
 type Box = { x: number; y: number; w: number; h: number }
 const FILL_KEY = 'ziliaoku-reader-fill'
 const MODES: ReaderMode[] = ['single', 'double', 'scroll']
@@ -434,7 +451,7 @@ export function PdfReader({ blob, documentId, onProgress }: { blob: Blob; docume
     return () => window.removeEventListener('keydown', onKey)
   }, [page, pdf, mode, go])
 
-  if (error) return <div className="pdf-reader"><p role="alert">无法预览 PDF：{error}</p></div>
+  if (error) return <div className="pdf-reader"><p role="alert">{pdfErrorText(error)}</p></div>
   const pageProps: PageProps | null = pdf ? { pdf, documentId, tool: activeTool, color, strokeWidth } : null
   const spread = mode === 'double' && pdf ? [page, page + 1].filter(index => index <= pdf.numPages) : []
   const doubleWidth = Math.round(((box.w - 4) / 2 - 6) * zoom / 100)

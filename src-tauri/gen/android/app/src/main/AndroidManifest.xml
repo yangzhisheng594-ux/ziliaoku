@@ -1,8 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- 手机版课堂录音：录音 + 系统语音识别都依赖麦克风 -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- 所有文件访问权限：开了之后能像 WPS 那样直接列出手机里的全部文档，不用每次走系统选择器。
+         只在用户于设置里手动开启后生效；不开则退回系统选择器，功能不受影响。 -->
+    <uses-permission
+        android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:ignore="ScopedStorage" />
+    <!-- 悬浮字幕：把实时字幕画到雨课堂/微信/浏览器上面。
+         这个权限只能在系统设置里由用户手动开启，代码里只负责检测和引导。 -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- 悬浮窗必须由前台服务承载，否则切到别的应用后进程被回收，字幕就凭空消失 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- Android 11+ 包可见性：不声明就查不到系统 RecognitionService，isRecognitionAvailable 会误判为 false -->
     <queries>
@@ -57,5 +70,16 @@
             android:name="android.support.FILE_PROVIDER_PATHS"
             android:resource="@xml/file_paths" />
         </provider>
+
+        <!-- 悬浮字幕服务：归在 specialUse 下（不是定位、不是播放媒体），
+             必须在 property 里写清楚用途，否则 Play 审核和部分国产 ROM 会拦。 -->
+        <service
+            android:name=".SubtitleOverlayService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="floating_subtitle_overlay" />
+        </service>
     </application>
 </manifest>
