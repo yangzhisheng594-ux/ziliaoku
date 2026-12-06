@@ -134,7 +134,7 @@ function App() {
   const [recorderOpenId, setRecorderOpenId] = useState('')
   const [importLabel, setImportLabel] = useState('')
   const [trashTarget, setTrashTarget] = useState<DocumentRecord | null>(null)
-  const [tileMenu, setTileMenu] = useState<{ document: DocumentRecord; x: number; y: number } | null>(null)
+  const [tileMenu, setTileMenu] = useState<{ document: DocumentRecord; x: number; y: number; at: number } | null>(null)
   // 侧栏/底栏换页动效：同一组内滑动，跨组淡入淡出
   const prevGroup = useRef(navGroup(page))
   const pageAnim = useMemo(() => {
@@ -591,9 +591,9 @@ function App() {
         <input ref={fileInput} className="visually-hidden" type="file" multiple onChange={event => void importFiles(event.target.files)} />
         <div className={`page-content ${pageAnim}`} key={page}>
           {booting ? <Skeleton variant="grid" rows={8} /> : <>
-          {page === 'home' && <HomePage documents={filteredDocuments} shelves={shelves} search={search} onSearch={setSearch} onImport={() => setImportMenu(true)} onOpen={document => void openDocument(document)} onToggleStar={document => void toggleDocumentFlag(document, 'starredAt')} onLongPress={(document, x, y) => setTileMenu({ document, x, y })} onNavigate={setPage} />}
-          {page === 'shelf' && <section><PageHeading title={selectedShelf ? shelves.find(shelf => shelf.id === selectedShelf)?.name ?? '我的书架' : '我的书架'} actions={<button className="button button-secondary" onClick={() => { setDraftName(''); setModal('shelf') }}><Plus size={16} />新建书架</button>} /><div className="shelf-grid">{shelves.map((shelf, index) => <button key={shelf.id} className={`shelf-card ${selectedShelf === shelf.id ? 'selected' : ''}`} onClick={() => setSelectedShelf(selectedShelf === shelf.id ? null : shelf.id)}><div className={`shelf-cover shelf-art-${index % 6}`}><span>{shelf.name.slice(0, 1)}</span><div className="shelf-books"><i /><i /><i /></div></div><b>{shelf.name}</b><small>{liveDocuments.filter(document => document.shelfIds.includes(shelf.id)).length} 份资料</small><button className="shelf-remove" aria-label={`删除${shelf.name}`} onClick={event => { event.stopPropagation(); if (!window.confirm(`删除书架「${shelf.name}」？书架里的资料不会被删除。`)) return; void deleteShelf(shelf.id).then(reload); if (selectedShelf === shelf.id) setSelectedShelf(null) }}><MoreHorizontal size={17} /></button></button>)}</div>{selectedShelf && <div className="shelf-filter-label"><span>书架内资料</span><button onClick={() => setSelectedShelf(null)}>清除筛选 <X size={14} /></button></div>}<DocumentCollection documents={filteredDocuments} mode={viewMode} onMode={setViewMode} onOpen={document => void openDocument(document)} onToggleStar={document => void toggleDocumentFlag(document, 'starredAt')} onLongPress={(document, x, y) => setTileMenu({ document, x, y })} emptyTitle={selectedShelf ? '这个书架还没有资料' : '还没有资料'} emptyAction={() => pickFiles()} /></section>}
-          {page === 'documents' && <DocumentsShelf documents={filteredDocuments} mode={viewMode} onMode={setViewMode} onOpen={document => void openDocument(document)} onToggleStar={document => void toggleDocumentFlag(document, 'starredAt')} onLongPress={(document, x, y) => setTileMenu({ document, x, y })} search={search} onImport={() => pickFiles()} onBatchTrash={batchMoveToTrash} />}
+          {page === 'home' && <HomePage documents={filteredDocuments} shelves={shelves} search={search} onSearch={setSearch} onImport={() => setImportMenu(true)} onOpen={document => void openDocument(document)} onToggleStar={document => void toggleDocumentFlag(document, 'starredAt')} onLongPress={(document, x, y) => setTileMenu({ document, x, y, at: Date.now() })} onMenuClose={() => setTileMenu(null)} onNavigate={setPage} />}
+          {page === 'shelf' && <section><PageHeading title={selectedShelf ? shelves.find(shelf => shelf.id === selectedShelf)?.name ?? '我的书架' : '我的书架'} actions={<button className="button button-secondary" onClick={() => { setDraftName(''); setModal('shelf') }}><Plus size={16} />新建书架</button>} /><div className="shelf-grid">{shelves.map((shelf, index) => <button key={shelf.id} className={`shelf-card ${selectedShelf === shelf.id ? 'selected' : ''}`} onClick={() => setSelectedShelf(selectedShelf === shelf.id ? null : shelf.id)}><div className={`shelf-cover shelf-art-${index % 6}`}><span>{shelf.name.slice(0, 1)}</span><div className="shelf-books"><i /><i /><i /></div></div><b>{shelf.name}</b><small>{liveDocuments.filter(document => document.shelfIds.includes(shelf.id)).length} 份资料</small><button className="shelf-remove" aria-label={`删除${shelf.name}`} onClick={event => { event.stopPropagation(); if (!window.confirm(`删除书架「${shelf.name}」？书架里的资料不会被删除。`)) return; void deleteShelf(shelf.id).then(reload); if (selectedShelf === shelf.id) setSelectedShelf(null) }}><MoreHorizontal size={17} /></button></button>)}</div>{selectedShelf && <div className="shelf-filter-label"><span>书架内资料</span><button onClick={() => setSelectedShelf(null)}>清除筛选 <X size={14} /></button></div>}<DocumentCollection documents={filteredDocuments} mode={viewMode} onMode={setViewMode} onOpen={document => void openDocument(document)} onToggleStar={document => void toggleDocumentFlag(document, 'starredAt')} onLongPress={(document, x, y) => setTileMenu({ document, x, y, at: Date.now() })} emptyTitle={selectedShelf ? '这个书架还没有资料' : '还没有资料'} emptyAction={() => pickFiles()} /></section>}
+          {page === 'documents' && <DocumentsShelf documents={filteredDocuments} mode={viewMode} onMode={setViewMode} onOpen={document => void openDocument(document)} onToggleStar={document => void toggleDocumentFlag(document, 'starredAt')} onLongPress={(document, x, y) => setTileMenu({ document, x, y, at: Date.now() })} onMenuClose={() => setTileMenu(null)} search={search} onImport={() => pickFiles()} onBatchTrash={batchMoveToTrash} />}
           {page === 'import' && <ImportPage busy={busy} onBack={() => setPage('home')} onLocalImport={() => pickFiles()} onScanDevice={scanLocalDocs} canScanDevice={Boolean((window as unknown as { LocalFiles?: unknown }).LocalFiles)} />}
           {page === 'courses' && <CoursesPage courses={courseNames} documents={liveDocuments} onBack={() => setPage('import')} onCreate={() => { setDraftName(''); setModal('course') }} onSelect={setSelectedCourse} selectedCourse={selectedCourse} onImport={() => pickFiles()} onOpen={document => void openDocument(document)} onRainImport={async (file, course) => { if (!await importFiles([file], course)) throw new Error("保存失败") }} />}
           {page === 'notes' && <NotesPage notes={filteredNotes} documents={liveDocuments} onCreate={() => { setSelectedNote(null); setDraftNoteTitle(''); setDraftNoteContent(''); setModal('note') }} onEdit={note => { setSelectedNote(note); setDraftNoteTitle(note.title); setDraftNoteContent(note.content); setModal('note') }} onDelete={note => { if (window.confirm(`删除笔记「${note.title}」？删除后不能恢复。`)) void deleteNote(note.id).then(reload) }} onExport={exportNote} />}
@@ -625,7 +625,7 @@ function App() {
       {trashTarget && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setTrashTarget(null) }}><div className="modal confirm-modal" role="dialog" aria-modal="true"><div className="modal-heading"><div><h2>移入最近删除？</h2><p>《{trashTarget.name}》会从书架移除，可在「我 → 最近删除」里恢复。</p></div><button className="icon-button" aria-label="取消" onClick={() => setTrashTarget(null)}><X size={18} /></button></div><div className="confirm-actions"><button className="button button-secondary" onClick={() => setTrashTarget(null)}>取消</button><button className="button button-danger" onClick={() => void moveToTrash(trashTarget)}><Trash2 size={15} />移入删除</button></div></div></div>}
       {busy && importLabel && <div className="import-progress-toast" role="status"><Loading size="sm" /><span>正在导入<b>{importLabel}</b></span></div>}
       {opening && <div className="opening-overlay" role="status" aria-live="polite"><div className="opening-card"><Loading size="lg" /><span>正在打开…</span></div></div>}
-      {tileMenu && <><button className="context-scrim" aria-label="关闭菜单" onClick={() => setTileMenu(null)} onContextMenu={event => { event.preventDefault(); setTileMenu(null) }} /><div className="context-menu" style={{ left: Math.max(10, Math.min(tileMenu.x - 55, window.innerWidth - 160)), top: Math.max(10, Math.min(tileMenu.y - 20, window.innerHeight - 230)) }}>
+      {tileMenu && <><button className="context-scrim" aria-label="关闭菜单" onClick={() => { if (Date.now() - tileMenu.at < 260) return; setTileMenu(null) }} onContextMenu={event => { event.preventDefault(); setTileMenu(null) }} /><div className="context-menu" onClickCapture={event => { if (Date.now() - tileMenu.at < 260) { event.preventDefault(); event.stopPropagation() } }} style={{ left: Math.max(10, Math.min(tileMenu.x - 55, window.innerWidth - 160)), top: Math.max(10, Math.min(tileMenu.y - 20, window.innerHeight - 230)) }}>
         <button onClick={() => { const doc = tileMenu.document; setTileMenu(null); void openDocument(doc) }}><BookOpen size={16} />打开</button>
         <button onClick={() => { const doc = tileMenu.document; setTileMenu(null); void toggleDocumentFlag(doc, 'starredAt') }}>{tileMenu.document.starredAt ? <><StarOff size={16} />取消收藏</> : <><Star size={16} />收藏</>}</button>
         <button onClick={() => { const doc = tileMenu.document; setTileMenu(null); void toggleDocumentFlag(doc, 'pinnedAt') }}>{tileMenu.document.pinnedAt ? <><PinOff size={16} />取消置顶</> : <><Pin size={16} />置顶</>}</button>
@@ -658,134 +658,241 @@ function PageHeading({ title, subtitle, actions }: { title: string; subtitle?: s
   return <div className="page-heading"><div><h1>{title}</h1>{subtitle && <p>{subtitle}</p>}</div>{actions}</div>
 }
 
-// 书架/资料库共用：长按浮起 → 克隆层跟手 → 其余卡片实时让位 → 松手回弹落位（手机桌面同款）
-function useGridReorder(enabled: boolean) {
+// 书架/资料库共用：第一段长按弹菜单，继续按住才进拖拽；浮层跟手，其余卡片按静态槽位让位（手机桌面同款）
+const MENU_HOLD_MS = 380
+const DRAG_HOLD_EXTRA_MS = 520
+
+function useGridReorder(enabled: boolean, opts?: { onMenu?: (id: string, x: number, y: number) => void; onMenuClose?: () => void }) {
   const [order, setOrder] = useState<string[]>(() => { try { const v = JSON.parse(localStorage.getItem('ziliaoku-shelf-order') || '[]'); return Array.isArray(v) ? v : [] } catch { return [] } })
   const [dragId, setDragId] = useState<string | null>(null)
-  const press = useRef<{ id: string; x: number; y: number; timer: number; armed: boolean } | null>(null)
+  const press = useRef<{ id: string; x: number; y: number; pointerId: number; menuTimer: number; dragTimer: number; stage: 0 | 1 | 2 } | null>(null)
   const ghostRef = useRef<HTMLElement | null>(null)
-  const ghostStart = useRef({ x: 0, y: 0, left: 0, top: 0 })
+  const ghostStart = useRef({ x: 0, y: 0 })
+  const ghostTo = useRef({ x: 0, y: 0 })
+  const ghostRaf = useRef(0)
   const targetRef = useRef<string | null>(null)
   const suppressClick = useRef(false)
   const gridRef = useRef<HTMLDivElement | null>(null)
-  const prevRects = useRef<Map<string, DOMRect>>(new Map())
+  const slots = useRef<{ left: number; top: number }[]>([])
+  const visualOrder = useRef<string[]>([])
+  const shiftMap = useRef<Map<string, { dx: number; dy: number }>>(new Map())
+  const dragIdRef = useRef<string | null>(null)
+  const optsRef = useRef(opts)
+  optsRef.current = opts
 
-  const orderIndex = (id: string) => { const i = order.indexOf(id); return i < 0 ? Number.MAX_SAFE_INTEGER : i }
-  const persistOrder = (ids: string[]) => { setOrder(ids); localStorage.setItem('ziliaoku-shelf-order', JSON.stringify(ids)) }
+  const orderIndex = useMemo(() => (id: string) => { const i = order.indexOf(id); return i < 0 ? Number.MAX_SAFE_INTEGER : i }, [order])
+
   const tileOf = (id: string) => gridRef.current?.querySelector<HTMLElement>(`[data-doc-id="${id}"]`) ?? null
 
-  // 把 fromId 插到 toId 的位置；先把所有卡片当前坐标存下来，下一帧做 FLIP
-  const commitReorder = (fromId: string, toId: string) => {
-    const grid = gridRef.current
-    if (!grid) return
-    const ids = [...grid.querySelectorAll<HTMLElement>('[data-doc-id]')].map(el => el.dataset.docId || '').filter(Boolean)
-    const from = ids.indexOf(fromId); const to = ids.indexOf(toId)
-    if (from < 0 || to < 0 || from === to) return
-    const m = new Map<string, DOMRect>()
-    grid.querySelectorAll<HTMLElement>('[data-doc-id]').forEach(el => { const id = el.dataset.docId; if (id) m.set(id, el.getBoundingClientRect()) })
-    prevRects.current = m
-    ids.splice(from, 1); ids.splice(to, 0, fromId)
-    persistOrder(ids)
-  }
+  // 按住期间必须挡住浏览器滚动判定：不然手指一挪就被判成滑动，pointercancel 直接把拖拽掐了。
+  // touch-action 只能在手势开始前生效，所以用非 passive 的 touchmove 拦。
+  const blockScroll = (event: TouchEvent) => { if (event.cancelable) event.preventDefault() }
+  const lockScroll = () => document.addEventListener('touchmove', blockScroll, { passive: false })
+  const unlockScroll = () => document.removeEventListener('touchmove', blockScroll)
 
-  // 其余卡片从旧位置滑到新位置：这就是「让位」的动画
-  useLayoutEffect(() => {
-    const grid = gridRef.current; const prev = prevRects.current
-    if (!grid || prev.size === 0) return
-    grid.querySelectorAll<HTMLElement>('[data-doc-id]').forEach(el => {
-      const id = el.dataset.docId; if (!id || el.classList.contains('is-dragging')) return
-      const old = prev.get(id); if (!old) return
-      const now = el.getBoundingClientRect()
-      const dx = old.left - now.left; const dy = old.top - now.top
-      if (Math.abs(dx) > 1 || Math.abs(dy) > 1) el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'translate(0,0)' }], { duration: 220, easing: 'cubic-bezier(.2,.8,.2,1)' })
-    })
-    prevRects.current = new Map()
-  }, [order])
-
-  // 松手：克隆层从手指位置滑回槽位，落定后真身显形
-  const dropGhost = (toRect: DOMRect | null) => {
-    const g = ghostRef.current
+  const clearGhost = () => {
+    if (ghostRaf.current) { cancelAnimationFrame(ghostRaf.current); ghostRaf.current = 0 }
+    ghostRef.current?.remove()
     ghostRef.current = null
-    if (!g) { setDragId(null); press.current = null; return }
-    const finish = () => { g.remove(); setDragId(null); press.current = null }
-    if (!toRect) { g.style.transition = 'opacity .16s ease, transform .16s ease'; g.style.opacity = '0'; window.setTimeout(finish, 170); return }
-    const tx = toRect.left - ghostStart.current.left
-    const ty = toRect.top - ghostStart.current.top
-    g.style.transition = 'transform .22s cubic-bezier(.2,.8,.2,1)'
-    g.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(1)`
-    window.setTimeout(finish, 230)
+    targetRef.current = null
+    dragIdRef.current = null
+    if (gridRef.current) gridRef.current.style.touchAction = ''
+    setDragId(null)
   }
 
-  // 抬起后禁止浏览器把 touchmove 拿去滚页面（React pointer 事件拦不住滚动）
-  useEffect(() => {
-    const el = gridRef.current; if (!el || !enabled) return
-    const tm = (e: TouchEvent) => { if (press.current?.armed) e.preventDefault() }
-    el.addEventListener('touchmove', tm, { passive: false })
-    return () => el.removeEventListener('touchmove', tm)
-  }, [enabled])
+  const stopPress = () => {
+    const p = press.current
+    if (p) { window.clearTimeout(p.menuTimer); window.clearTimeout(p.dragTimer) }
+    press.current = null
+    unlockScroll()
+  }
 
-  const handleOpen = (document: DocumentRecord, open: (d: DocumentRecord) => void) => { if (suppressClick.current) { suppressClick.current = false; return } open(document) }
+  /** 让位位移只用「按下瞬间抓的静态槽位表」计算，绝不读动画中的实时 rect——那是上下拖时左右乱晃的根因。 */
+  const applyShift = () => {
+    const grid = gridRef.current
+    const shift = shiftMap.current
+    if (!grid || shift.size === 0) return
+    shiftMap.current = new Map()
+    shift.forEach(({ dx, dy }, id) => {
+      if (id === dragIdRef.current) return
+      const el = tileOf(id)
+      if (!el) return
+      el.style.transition = 'none'
+      el.style.transform = `translate3d(${dx}px, ${dy}px, 0)`
+      void el.offsetWidth
+      el.style.transition = 'transform 180ms cubic-bezier(.2, .9, .2, 1)'
+      el.style.transform = ''
+    })
+  }
 
-  const gridDown = (event: ReactPointerEvent) => {
-    if (!enabled) return
-    const wrap = (event.target as HTMLElement).closest('.document-tile-wrap') as HTMLElement | null
-    const id = wrap?.dataset.docId
-    if (!wrap || !id) return
-    if (press.current) window.clearTimeout(press.current.timer)
-    const x = event.clientX; const y = event.clientY
-    press.current = {
-      id, x, y, armed: false, timer: window.setTimeout(() => {
-        const p = press.current; if (!p) return
-        const el = tileOf(p.id); if (!el) return
-        const r = el.getBoundingClientRect()
-        const copy = el.cloneNode(true) as HTMLElement
-        copy.classList.add('zlk-drag-ghost')
-        copy.style.left = `${r.left}px`; copy.style.top = `${r.top}px`
-        copy.style.width = `${r.width}px`; copy.style.height = `${r.height}px`
-        document.body.appendChild(copy)
-        ghostRef.current = copy
-        ghostStart.current = { x, y, left: r.left, top: r.top }
-        p.armed = true
-        setDragId(p.id)
-        ;(navigator as unknown as { vibrate?: (ms: number) => void }).vibrate?.(12)
-      }, 320)
+  useLayoutEffect(() => { applyShift() }, [order])
+
+  const commitReorder = (fromId: string, toId: string) => {
+    const from = visualOrder.current.indexOf(fromId)
+    const to = visualOrder.current.indexOf(toId)
+    if (from < 0 || to < 0 || from === to) return
+    const a = slots.current[from]
+    const b = slots.current[to]
+    if (!a || !b) return
+    const next = visualOrder.current.slice()
+    const shift = new Map<string, { dx: number; dy: number }>()
+    // 同一列里上下换位就用交换，不做整排插队——插队会把左右两列全推着横移，看着就是"晃"
+    if (Math.abs(a.left - b.left) < 1) {
+      next[from] = toId
+      next[to] = fromId
+      shift.set(fromId, { dx: 0, dy: a.top - b.top })
+      shift.set(toId, { dx: 0, dy: b.top - a.top })
+    } else {
+      next.splice(from, 1)
+      next.splice(to, 0, fromId)
+      next.forEach((id, newIdx) => {
+        const oldIdx = visualOrder.current.indexOf(id)
+        const oa = slots.current[oldIdx]
+        const ob = slots.current[newIdx]
+        if (oldIdx < 0 || oldIdx === newIdx || !oa || !ob) return
+        shift.set(id, { dx: oa.left - ob.left, dy: oa.top - ob.top })
+      })
     }
+    shiftMap.current = shift
+    visualOrder.current = next
+    setOrder(next)
+    try { localStorage.setItem('ziliaoku-shelf-order', JSON.stringify(next)) } catch { /* 存不下就只留内存顺序 */ }
   }
 
-  const gridMove = (event: ReactPointerEvent) => {
-    const p = press.current; if (!p) return
-    if (!p.armed) {
-      if (Math.abs(event.clientX - p.x) > 10 || Math.abs(event.clientY - p.y) > 10) { window.clearTimeout(p.timer); press.current = null }
+  /** 克隆整卡做浮层：手指按在卡面哪一点，浮层就一直保持那个相对位置，移动只改 translate。 */
+  const armDrag = (id: string) => {
+    const el = tileOf(id)
+    const grid = gridRef.current
+    const p = press.current
+    if (!el || !grid || !p) return
+    const tiles = [...grid.querySelectorAll<HTMLElement>('[data-doc-id]')]
+    // 槽位用 offsetLeft/Top 抓：布局坐标不含 transform，不会被上一次没跑完的动画污染（左右乱晃就是这么来的）
+    tiles.forEach(tile => { tile.style.transition = 'none'; tile.style.transform = '' })
+    slots.current = tiles.map(tile => ({ left: tile.offsetLeft, top: tile.offsetTop }))
+    visualOrder.current = tiles.map(tile => tile.dataset.docId || '')
+    const rect = el.getBoundingClientRect()
+    const ghost = el.cloneNode(true) as HTMLElement
+    ghost.classList.add('zlk-drag-ghost')
+    ghost.removeAttribute('data-doc-id')
+    ghost.style.left = `${rect.left}px`
+    ghost.style.top = `${rect.top}px`
+    ghost.style.width = `${rect.width}px`
+    ghost.style.height = `${rect.height}px`
+    ghost.style.transition = 'none'
+    document.body.appendChild(ghost)
+    grid.style.touchAction = 'none'
+    ghostRef.current = ghost
+    ghostStart.current = { x: p.x, y: p.y }
+    ghostTo.current = { x: p.x, y: p.y }
+    dragIdRef.current = id
+    setDragId(id)
+    optsRef.current?.onMenuClose?.()
+    if (navigator.vibrate) navigator.vibrate(12)
+  }
+
+  const flushGhost = () => {
+    ghostRaf.current = 0
+    const ghost = ghostRef.current
+    if (!ghost) return
+    ghost.style.transform = `translate3d(${ghostTo.current.x - ghostStart.current.x}px, ${ghostTo.current.y - ghostStart.current.y}px, 0) scale(1.06)`
+  }
+
+  const gridDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!enabled || event.button > 0) return
+    const tile = (event.target as HTMLElement).closest<HTMLElement>('[data-doc-id]')
+    if (!tile || !gridRef.current?.contains(tile)) return
+    const id = tile.dataset.docId
+    if (!id) return
+    stopPress()
+    clearGhost()
+    suppressClick.current = false
+    lockScroll()
+    const p = { id, x: event.clientX, y: event.clientY, pointerId: event.pointerId, stage: 0 as 0 | 1 | 2, menuTimer: 0, dragTimer: 0 }
+    // 第一段：短按够时长 → 弹原来的「打开/收藏/置顶/删除」菜单
+    p.menuTimer = window.setTimeout(() => {
+      if (press.current !== p) return
+      p.stage = 1
+      // 菜单一弹会盖住全屏，必须把指针抓在网格上，否则后续 move 全被遮罩吞掉、永远进不了拖拽
+      try { gridRef.current?.setPointerCapture(p.pointerId) } catch { /* 指针已抬起就算了 */ }
+      if (navigator.vibrate) navigator.vibrate(8)
+      optsRef.current?.onMenu?.(id, p.x, p.y)
+      // 松手时会跟一次 click，必须吞掉，否则弹完菜单又顺手打开了文件
+      suppressClick.current = true
+      window.setTimeout(() => { if (press.current === null || press.current.stage < 2) suppressClick.current = false }, 600)
+      // 第二段：菜单弹出后继续按住 → 才进拖拽
+      p.dragTimer = window.setTimeout(() => {
+        if (press.current !== p) return
+        p.stage = 2
+        suppressClick.current = true
+        armDrag(id)
+      }, DRAG_HOLD_EXTRA_MS)
+    }, MENU_HOLD_MS)
+    press.current = p
+  }
+
+  const gridMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const p = press.current
+    if (!p) return
+    if (p.stage < 2) {
+      // 进拖拽前容一点手指漂移：真机按住不动也会有 3~8px 抖动
+      if (Math.hypot(event.clientX - p.x, event.clientY - p.y) > 14) stopPress()
       return
     }
-    const g = ghostRef.current
-    if (g) {
-      const dx = event.clientX - ghostStart.current.x
-      const dy = event.clientY - ghostStart.current.y
-      g.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(1.05)`
-    }
-    const hit = (document.elementFromPoint(event.clientX, event.clientY) as HTMLElement | null)?.closest('.document-tile-wrap') as HTMLElement | null
-    const oid = hit?.dataset.docId ?? null
-    if (oid && oid !== p.id && oid !== targetRef.current) { targetRef.current = oid; commitReorder(p.id, oid) }
-    else if (!oid) targetRef.current = null
+    ghostTo.current = { x: event.clientX, y: event.clientY }
+    if (!ghostRaf.current) ghostRaf.current = requestAnimationFrame(flushGhost)
+    const hit = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('[data-doc-id]')
+    if (!hit || hit.dataset.docId === p.id) return
+    const overId = hit.dataset.docId
+    if (!overId || overId === targetRef.current) return
+    // 滞回：指针要进到卡片里侧 10px 的区域才换位，卡在两格缝上不会来回反复
+    const r = hit.getBoundingClientRect()
+    if (event.clientX < r.left + 10 || event.clientX > r.right - 10) return
+    if (event.clientY < r.top + 10 || event.clientY > r.bottom - 10) return
+    targetRef.current = overId
+    commitReorder(p.id, overId)
   }
 
   const gridUp = () => {
-    const p = press.current; if (!p) return
-    window.clearTimeout(p.timer)
-    if (!p.armed) { press.current = null; return }
-    suppressClick.current = true
-    dropGhost(tileOf(p.id)?.getBoundingClientRect() ?? null)
+    const held = press.current
+    const dragged = held?.stage === 2
+    if (held) { try { gridRef.current?.releasePointerCapture(held.pointerId) } catch { /* 已经释放过 */ } }
+    stopPress()
+    if (!ghostRef.current) return
+    const ghost = ghostRef.current
+    const base = ghost.style.transform || ''
+    ghost.style.transition = 'transform 200ms cubic-bezier(.22, .9, .24, 1), opacity 200ms ease'
+    ghost.style.transform = `${base} scale(.96)`
+    ghost.style.opacity = '0'
+    window.setTimeout(() => { if (ghostRef.current === ghost) clearGhost(); else ghost.remove() }, 210)
+    dragIdRef.current = null
+    setDragId(null)
+    if (dragged) {
+      suppressClick.current = true
+      window.setTimeout(() => { suppressClick.current = false }, 320)
+    }
   }
+
+  const handleOpen = (document: DocumentRecord, open: (document: DocumentRecord) => void) => {
+    if (suppressClick.current) { suppressClick.current = false; return }
+    open(document)
+  }
+
+  useEffect(() => () => { stopPress(); clearGhost() }, [])
 
   return { orderIndex, dragId, gridRef, handleOpen, gridProps: { onPointerDown: gridDown, onPointerMove: gridMove, onPointerUp: gridUp, onPointerCancel: gridUp } }
 }
-function HomePage({ documents, shelves, search, onSearch, onImport, onOpen, onToggleStar, onLongPress, onNavigate }: {
-  documents: DocumentRecord[]; shelves: ShelfRecord[]; search: string; onSearch: (value: string) => void; onImport: () => void; onOpen: (document: DocumentRecord) => void; onToggleStar: (document: DocumentRecord) => void; onLongPress: (document: DocumentRecord, x: number, y: number) => void; onNavigate: (page: Page) => void
+
+function HomePage({ documents, shelves, search, onSearch, onImport, onOpen, onToggleStar, onLongPress, onMenuClose, onNavigate }: {
+  documents: DocumentRecord[]; shelves: ShelfRecord[]; search: string; onSearch: (value: string) => void; onImport: () => void; onOpen: (document: DocumentRecord) => void; onToggleStar: (document: DocumentRecord) => void; onLongPress: (document: DocumentRecord, x: number, y: number) => void; onMenuClose: () => void; onNavigate: (page: Page) => void
 }) {
   const [sort, setSort] = useState<'default' | 'progress' | 'name' | 'category'>('default')
   const [activeShelf, setActiveShelf] = useState<string | null>(null)
-  const drag = useGridReorder(sort === 'default')
+  const docRef = useRef(documents)
+  docRef.current = documents
+  const drag = useGridReorder(sort === 'default', {
+    onMenu: (id, x, y) => { const found = docRef.current.find(document => document.id === id); if (found) onLongPress(found, x, y) },
+    onMenuClose,
+  })
   const visible = documents.filter(document => !activeShelf || document.shelfIds.includes(activeShelf)).sort((a, b) => {
     if (sort === 'progress') return b.progress - a.progress || b.importedAt - a.importedAt
     if (sort === 'name') return a.name.localeCompare(b.name, 'zh-CN')
@@ -830,7 +937,7 @@ function humanSize(bytes: number) {
   return `${Math.max(1, Math.round(bytes / 1024))} KB`
 }
 
-function DocumentsShelf({ documents, mode, onMode, onOpen, onToggleStar, onLongPress, search, onImport, onBatchTrash }: { documents: DocumentRecord[]; mode: ViewMode; onMode: (mode: ViewMode) => void; onOpen: (document: DocumentRecord) => void; onToggleStar: (document: DocumentRecord) => void; onLongPress: (document: DocumentRecord, x: number, y: number) => void; search: string; onImport: () => void; onBatchTrash: (documents: DocumentRecord[]) => Promise<void> }) {
+function DocumentsShelf({ documents, mode, onMode, onOpen, onToggleStar, onLongPress, onMenuClose, search, onImport, onBatchTrash }: { documents: DocumentRecord[]; mode: ViewMode; onMode: (mode: ViewMode) => void; onOpen: (document: DocumentRecord) => void; onToggleStar: (document: DocumentRecord) => void; onLongPress: (document: DocumentRecord, x: number, y: number) => void; onMenuClose: () => void; search: string; onImport: () => void; onBatchTrash: (documents: DocumentRecord[]) => Promise<void> }) {
   const [activeCourse, setActiveCourse] = useState('全部')
   // 多选删除：只走「移入最近删除」，不给永久删除开后门
   const [selectMode, setSelectMode] = useState(false)
@@ -838,7 +945,12 @@ function DocumentsShelf({ documents, mode, onMode, onOpen, onToggleStar, onLongP
   const [batchBusy, setBatchBusy] = useState(false)
   const courses = useMemo(() => [...new Set(documents.map(document => document.course).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh-CN')), [documents])
   useEffect(() => { if (activeCourse !== '全部' && !courses.includes(activeCourse)) setActiveCourse('全部') }, [activeCourse, courses])
-  const drag = useGridReorder(!selectMode)
+  const docRef = useRef(documents)
+  docRef.current = documents
+  const drag = useGridReorder(!selectMode, {
+    onMenu: (id, x, y) => { const found = docRef.current.find(document => document.id === id); if (found) onLongPress(found, x, y) },
+    onMenuClose,
+  })
   const visible = useMemo(() => [...documents].sort((a, b) => {
     const manual = drag.orderIndex(a.id) - drag.orderIndex(b.id)
     const flag = flagOrder(b) - flagOrder(a)
@@ -869,7 +981,7 @@ function DocumentsShelf({ documents, mode, onMode, onOpen, onToggleStar, onLongP
 function DocumentCollection({ documents, mode, onMode, onOpen, onToggleStar, onLongPress, emptyTitle, emptyHint, emptyAction }: { documents: DocumentRecord[]; mode: ViewMode; onMode: (mode: ViewMode) => void; onOpen: (document: DocumentRecord) => void; onToggleStar: (document: DocumentRecord) => void; onLongPress: (document: DocumentRecord, x: number, y: number) => void; emptyTitle: string; emptyHint?: string; emptyAction: () => void }) {  return <div className="document-collection"><div className="collection-toolbar"><span>{documents.length ? `${documents.length} 份资料` : '资料列表'}</span><div className="view-switch"><button title="封面视图" aria-label="封面视图" className={mode === 'cover' ? 'active' : ''} onClick={() => onMode('cover')}><BookOpen size={16} /></button><button title="网格视图" aria-label="网格视图" className={mode === 'grid' ? 'active' : ''} onClick={() => onMode('grid')}><Grid2X2 size={16} /></button><button title="列表视图" aria-label="列表视图" className={mode === 'list' ? 'active' : ''} onClick={() => onMode('list')}><List size={16} /></button></div></div>{documents.length ? <div className={`document-grid mode-${mode}`}>{documents.map((document, index) => <DocumentTile key={document.id} document={document} index={index} onOpen={onOpen} onToggleStar={onToggleStar} onLongPress={onLongPress} />)}</div> : <EmptyState title={emptyTitle} hint={emptyHint} action={emptyAction} />}</div>
 }
 
-function DocumentTile({ document, index, onOpen, onToggleStar, onLongPress, selectMode, selected, dragManaged, isDragging, isDropTarget }: { document: DocumentRecord; index: number; onOpen: (document: DocumentRecord) => void; onToggleStar?: (document: DocumentRecord) => void; onLongPress?: (document: DocumentRecord, x: number, y: number) => void; selectMode?: boolean; selected?: boolean; dragManaged?: boolean; isDragging?: boolean; isDropTarget?: boolean }) {
+function DocumentTile({ document, index, onOpen, onToggleStar, onLongPress, selectMode, selected, dragManaged, isDragging }: { document: DocumentRecord; index: number; onOpen: (document: DocumentRecord) => void; onToggleStar?: (document: DocumentRecord) => void; onLongPress?: (document: DocumentRecord, x: number, y: number) => void; selectMode?: boolean; selected?: boolean; dragManaged?: boolean; isDragging?: boolean }) {
   const [coverUrl, setCoverUrl] = useState(() => document.cover ? URL.createObjectURL(document.cover) : '')
   const coursePdf = Boolean(document.course) && document.extension.toLowerCase() === 'pdf'
   const courseMeta = courseCoverMeta(document.name, document.course)
@@ -921,7 +1033,7 @@ function DocumentTile({ document, index, onOpen, onToggleStar, onLongPress, sele
     })().catch(() => undefined)
     return () => { cancelled = true }
   }, [coursePdf, document.id])
-  return <div className={`document-tile-wrap${coursePdf ? ' course-pdf-tile' : ''}${selectMode ? ' is-selecting' : ''}${selected ? ' is-selected' : ''}${isDragging ? ' is-dragging' : ''}${isDropTarget ? ' is-drop-target' : ''}`} data-doc-id={document.id}>{selectMode && <span className="tile-check" aria-hidden="true">{selected ? <Check size={14} /> : null}</span>}<button className="document-tile" onClick={() => onOpen(document)}
+  return <div className={`document-tile-wrap${coursePdf ? ' course-pdf-tile' : ''}${selectMode ? ' is-selecting' : ''}${selected ? ' is-selected' : ''}${isDragging ? ' is-dragging' : ''}`} data-doc-id={document.id}>{selectMode && <span className="tile-check" aria-hidden="true">{selected ? <Check size={14} /> : null}</span>}<button className="document-tile" onClick={() => onOpen(document)}
     onPointerDown={event => startPress(event.clientX, event.clientY)}
     onPointerMove={event => cancelPress(event.clientX, event.clientY)}
     onPointerUp={() => window.clearTimeout(pressTimer.current)}

@@ -37,9 +37,9 @@
 .document-tile-wrap.is-dragging { visibility: hidden; }
 .zlk-drag-ghost {
   position: fixed !important; margin: 0 !important; pointer-events: none !important; z-index: 9999 !important;
-  transform: scale(1.05); transform-origin: center center;
-  border-radius: 12px; filter: drop-shadow(0 18px 30px rgba(20,25,30,.32));
-  will-change: left, top, transform; transition: none !important;
+  transform-origin: center center;
+  border-radius: 12px; filter: drop-shadow(0 20px 34px rgba(20,25,30,.34));
+  will-change: transform; transition: none;
 }
 .zlk-drag-ghost * { pointer-events: none !important; }
 .tile-more { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; border-radius: 6px; }

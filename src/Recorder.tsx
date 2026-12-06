@@ -132,8 +132,6 @@ export function Recorder({ initialOpenId }: { initialOpenId?: string } = {}) {
   const [openId, setOpenId] = useState('')
   const [draftTitle, setDraftTitle] = useState('')
   const [draftTranscript, setDraftTranscript] = useState('')
-  const [draft, setDraft] = useState<RecordingDraft | null>(null)
-  const draftQueueRef = useRef<RecordingDraft[]>([])
   const [audioDuration, setAudioDuration] = useState<number | null>(null)
   const [platform] = useState<Platform>(detectPlatform)
   const isAndroid = platform === 'android'
@@ -306,12 +304,26 @@ export function Recorder({ initialOpenId }: { initialOpenId?: string } = {}) {
 
   useEffect(() => {
     void load().catch(e => setError(String(e)))
+    // 崩溃/断电留下的草稿一律直接补成正式录音，不再问「恢复还是丢弃」——录音本来就不该丢
     void getAll<RecordingDraft>('recorder-drafts')
-      .then(rows => {
+      .then(async rows => {
+        if (!rows.length) return
         const sorted = [...rows].sort((a, b) => b.savedAt - a.savedAt)
-        // 连续崩溃会攒下多份，排队逐条处理，别只露最新一份把旧的埋掉
-        draftQueueRef.current = sorted.slice(1)
-        setDraft(sorted[0] ?? null)
+        let recovered = 0
+        for (const item of sorted) {
+          try {
+            const stamp = new Date(item.startedAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+            const record: Recording = {
+              id: newId('rec'), title: `${MODE_LABEL[item.mode as RecordMode] ?? '录音'} ${stamp}`,
+              createdAt: item.startedAt, durationMs: item.elapsedMs, blob: item.blob, marks: item.marks,
+              transcript: renderTranscript(item.lines, speakerNamesRef.current), lines: item.lines,
+            }
+            await put('recordings', record)
+            await remove('recorder-drafts', item.id)
+            recovered += 1
+          } catch { /* 单份失败不影响其它份，草稿留着下次再试 */ }
+        }
+if (recovered) { await load(); setHint(`已自动找回 ${recovered} 条没存完的录音`) }
       })
       .catch(() => undefined)
     // 安卓没有 sidecar，探测 127.0.0.1:39743 只会白等 60 秒
@@ -633,12 +645,10 @@ export function Recorder({ initialOpenId }: { initialOpenId?: string } = {}) {
     setAudioUrl(record.blob ? URL.createObjectURL(record.blob) : '')
     setHint('已保存到录音记录')
     window.clearInterval(draftTimerRef.current)
-    // 只删本次会话自己写的那份。上次崩溃留下的草稿 id 不同，必须保住，
-    // 否则用户没点恢复就另录一条，旧文稿会被这次保存顺手抹掉。
+    // 只删本次会话自己写的那份。上次崩溃留下的草稿 id 不同，得留着——下次启动会自动补成正式记录。
     const ownDraftId = `draft-${startedAt.current}`
     void remove('recorder-drafts', ownDraftId).catch(() => undefined)
     draftBlobRef.current = undefined
-    setDraft(current => (current && current.id === ownDraftId ? null : current))
   }, [setPartialText, setAudioUrl])
 
   /** 落库。只用 ref 里的数据，保证在录音开始时注册的 onstop 回调拿到的也是最新状态。 */
@@ -1160,25 +1170,6 @@ export function Recorder({ initialOpenId }: { initialOpenId?: string } = {}) {
     setRenaming(null)
   }
 
-  const restoreDraft = async () => {
-    if (!draft) return
-    const stamp = new Date(draft.startedAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
-    const names = speakerNamesRef.current
-    const record: Recording = {
-      id: newId('rec'), title: `${MODE_LABEL[draft.mode as RecordMode] ?? '录音'} ${stamp}（草稿恢复）`,
-      createdAt: draft.startedAt, durationMs: draft.elapsedMs, blob: draft.blob, marks: draft.marks,
-      transcript: renderTranscript(draft.lines, names), lines: draft.lines,
-    }
-    await put('recordings', record)
-    await remove('recorder-drafts', draft.id)
-    setDraft(draftQueueRef.current.shift() ?? null)
-    await load()
-    setOpenId(record.id); setDraftTitle(record.title); setDraftTranscript(record.transcript)
-    setHint('草稿已恢复，可能缺最后几十秒')
-  }
-
-  const discardDraft = async () => { if (!draft) return; await remove('recorder-drafts', draft.id); setDraft(draftQueueRef.current.shift() ?? null) }
-
   const addMark = () => {
     const offset = Math.max(0, Date.now() - startedAt.current - pausedTotal.current)
     marksRef.current = [...marksRef.current, { id: newId('mark'), offsetMs: offset, label: markLabel.trim() || `重点 ${marksRef.current.length + 1}` }]
@@ -1288,12 +1279,6 @@ export function Recorder({ initialOpenId }: { initialOpenId?: string } = {}) {
         </div>
       </div>}
       {hint && <p role="status" className="recorder-hint">{hint}</p>}
-
-      {draft && <div className="recorder-draft" role="status">
-        <div><b>上次录音没存完</b><small>{new Date(draft.startedAt).toLocaleString('zh-CN')} · 已到 {formatDuration(draft.elapsedMs)} · {draft.lines.length} 句文稿{draft.blob ? ' · 含音频草稿' : ''}{draftQueueRef.current.length ? ` · 还有 ${draftQueueRef.current.length} 份待处理` : ''}</small></div>
-        <button className="button button-primary" onClick={() => void restoreDraft()}>恢复为录音记录</button>
-        <button className="button button-secondary" onClick={() => void discardDraft()}>丢弃</button>
-      </div>}
 
       <div className="mode-grid" role="radiogroup" aria-label="录音场景">
         {RECORD_MODES.map(item => <button key={item.id} role="radio" aria-checked={mode === item.id} className={`mode-card${mode === item.id ? ' active' : ''}`} onClick={() => { setMode(item.id); localStorage.setItem('ziliaoku-record-mode', item.id) }}>
