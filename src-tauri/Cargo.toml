@@ -1,6 +1,6 @@
 [package]
 name = "ziliaoku"
-version = "1.0.9"
+version = "1.0.10"
 description = "资料哭（ZILIAOKU）— 大学生个人学习工作台：录课、实时转写、资料库、雨课堂、真题"
 authors = ["yangzhisheng594-ux <yangzhisheng594@gmail.com>"]
 license = "MIT"
