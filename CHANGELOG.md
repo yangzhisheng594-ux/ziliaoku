@@ -1,5 +1,21 @@
 # 更新日志
 
+## 1.0.41 — 内录走一步授权；补权限与取证日志
+
+### 病根
+- Android 14 起，`createScreenCaptureIntent()` 默认先弹「选择要分享的应用」，选完还要再确认，两步；很多人卡在这一步，看起来像授权没生效。
+- 播放捕获也是 `AudioRecord`，一样要 `RECORD_AUDIO`；`startSystem()` 之前没查这个权限，新装机可能直接起不来。
+
+### 改法
+- 指定整屏授权：Android 14+ 用 `MediaProjectionConfig.createConfigForDefaultDisplay()`，系统只弹一步「允许录制或投放」，点同意就开始抓全局播放声音（切哪个 App 都有声）。
+- `startSystem()` 先查 `RECORD_AUDIO`，没有就先要；拒绝则明确提示「没有麦克风权限，内录也用不了」。
+- 采集链路补 `ZlkAsr` 日志：授权成功、采集启动（system=true、48000）、第一次抓到声音的峰值。以后出问题直接看 logcat 定位，不靠猜。
+- 录音页模式卡文案改成「需系统授权 · 最长 5 小时」。
+
+### 真机证据（1.0.41，一加 13 / Android 17）
+- `projection granted` → `capture start system=true rate=48000 state=1` → 抖音播放时 `sound detected peak=1687`、`peak=3744`。
+
+---
 ## 1.0.40 — 收藏只打标，不搬家；点星有转场
 
 ### 改法

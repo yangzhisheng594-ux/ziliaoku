@@ -95,7 +95,8 @@ const RECORD_MODES: { id: RecordMode; title: string; desc: string; maxHours: num
   { id: 'note', title: '语音速记', desc: '最长 2 小时', maxHours: 2 },
   { id: 'meeting', title: '多人会议', desc: '最长 5 小时', maxHours: 5 },
   { id: 'class', title: '课堂录音', desc: '最长 5 小时', maxHours: 5 },
-  { id: 'device', title: '手机内录', desc: '最长 5 小时', maxHours: 5 },
+  // 内录要系统授权：选「整个屏幕」或选中要录的那个 App；Android 10 以下没有
+  { id: 'device', title: '手机内录', desc: '需系统授权 · 最长 5 小时', maxHours: 5 },
 ]
 const MODE_LABEL: Record<RecordMode, string> = { note: '语音速记', meeting: '多人会议', class: '课堂录音', device: '手机内录' }
 /**
@@ -543,6 +544,7 @@ if (recovered) { await load(); setHint(`已自动找回 ${recovered} 条没存�
     if (event.code === 24) { setError('还没拿到内录授权'); return }
     if (event.code === 25) { setHint('抓不到声音：这个 App 禁止了内录，可以换「课堂录音」用麦克风'); return }
     if (event.code === 26) { setHint('系统收回了内录授权，本轮到此为止'); return }
+    if (event.code === 27) { setError('没有麦克风权限，内录也用不了'); return }
     if (event.code === 3 || event.code === 5) {
       nativeAudioFailures.current += 1
       if (nativeAudioFailures.current >= 2) {

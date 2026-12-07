@@ -9,7 +9,9 @@ import android.media.AudioAttributes
 import android.media.AudioPlaybackCaptureConfiguration
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
+import android.media.projection.MediaProjectionConfig
 import android.os.Build
+import android.util.Log
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaCodec
@@ -119,7 +121,9 @@ class LocalAsr(private val activity: Activity, private val webViewProvider: () -
     if (requestCode != PERMISSION_CODE) return
     val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
     emit("permission", "granted" to granted)
-    if (granted) beginSession()
+    if (granted) { beginSession(); return }
+    captureSystem = false
+    emit("error", "code" to 27, "message" to "没有麦克风权限，内录也用不了")
   }
 
   /**
@@ -146,8 +150,10 @@ class LocalAsr(private val activity: Activity, private val webViewProvider: () -
         }
       }, main)
       projection = created
+      Log.i("ZlkAsr", "projection granted")
       emit("capture", "granted" to true)
     } catch (error: Throwable) {
+      Log.e("ZlkAsr", "projection failed: " + error.message)
       emit("capture", "granted" to false, "message" to (error.message ?: "内录授权失败"))
     }
     return true
@@ -195,7 +201,14 @@ class LocalAsr(private val activity: Activity, private val webViewProvider: () -
       if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
       main.post {
         try {
-          activity.startActivityForResult(projectionManager.createScreenCaptureIntent(), PROJECTION_CODE)
+          // Android 14 起默认会先让人选「单个应用」，选完还要再确认，绕。指定「整个屏幕」直接一步同意，
+          // 抓的是全局播放声音，切哪个 App 都有声。
+          val intent = if (Build.VERSION.SDK_INT >= 34) {
+            projectionManager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+          } else {
+            projectionManager.createScreenCaptureIntent()
+          }
+          activity.startActivityForResult(intent, PROJECTION_CODE)
         } catch (error: Throwable) {
           emit("capture", "granted" to false, "message" to "这台手机不支持内录授权")
         }
@@ -208,6 +221,12 @@ class LocalAsr(private val activity: Activity, private val webViewProvider: () -
       main.post {
         if (projection == null) { emit("error", "code" to 24, "message" to "还没拿到内录授权"); return@post }
         captureSystem = true
+        // 播放捕获也走 AudioRecord，一样要 RECORD_AUDIO；没授权就先要权限，授权回来再接上
+        if (!hasPermission()) {
+          emit("permission-needed")
+          ActivityCompat.requestPermissions(activity, arrayOf(Manifest.permission.RECORD_AUDIO), PERMISSION_CODE)
+          return@post
+        }
         beginSession()
       }
     }
@@ -342,6 +361,7 @@ class LocalAsr(private val activity: Activity, private val webViewProvider: () -
       encoder = audioFile?.let { AacEncoder(it) }
       pcmOut = try { pcmFile?.outputStream()?.buffered(64 * 1024) } catch (_: Exception) { null }
       record.startRecording()
+      Log.i("ZlkAsr", "capture start system=" + useSystem + " rate=" + rate + " state=" + record.state)
       val bytes = ByteArray(rate / 10 * 2) // 100ms
       var fedSamples = 0L
       while (running) {
@@ -445,6 +465,7 @@ class LocalAsr(private val activity: Activity, private val webViewProvider: () -
         emit("error", "code" to 25, "message" to "抓不到声音：目标应用可能禁止内录，或授权时只选了个别应用")
       }
     } else {
+      if (silenceMs > 0) Log.i("ZlkAsr", "sound detected peak=" + peak)
       silenceMs = 0
     }
   }
