@@ -34,7 +34,6 @@
 /* 5. 动效分性格：拖拽瞬间到位，反馈 Q 弹 */
 .is-dragging, .dragging, .document-tile:active { transition: none; }
 @keyframes ux-pop { 0% { transform: scale(1); } 45% { transform: scale(1.22); } 100% { transform: scale(1); } }
-.document-star:active svg,
 .exam-card-actions .liked svg,
 .quiz-list-row .favorited svg,
 .quiz-question-head .favorited svg { animation: ux-pop .28s cubic-bezier(.34, 1.56, .64, 1); }
@@ -47,7 +46,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .page-content.anim-fade, .page-content.anim-slide, .live-line, .transcript-line,
-  .document-star:active svg, .exam-card-actions .liked svg { animation: none; }
+  .exam-card-actions .liked svg { animation: none; }
 }
 /* 录音实时流里的小旗：标一下就知道标在第几段，不用靠按钮上的计数猜 */
 .live-mark { display: flex; align-items: center; gap: 6px; margin: 2px 0; padding: 6px 10px; border-radius: 8px; border: 1px solid #f3d3a3; background: #fff5e6; color: #a9660c; font-size: 13px; line-height: 1.4; }

@@ -921,8 +921,7 @@ function HomePage({ documents, shelves, search, onSearch, onImport, onOpen, onTo
     if (sort === 'progress') return b.progress - a.progress || b.importedAt - a.importedAt
     if (sort === 'name') return a.name.localeCompare(b.name, 'zh-CN')
     if (sort === 'category') return (a.course || '个人资料').localeCompare(b.course || '个人资料', 'zh-CN') || a.name.localeCompare(b.name, 'zh-CN')
-    // 置顶要真的沉到最前面，收藏其次，剩下的才按用户拖拽的顺序。
-    // 以前只认 orderIndex，点了「置顶」只是多一个角标、位置纹丝不动，等于没用。
+    // 只有「置顶」会排到最前；收藏只是打个星标，不动位置。
     return (flagOrder(b) - flagOrder(a)) || drag.orderIndex(a.id) - drag.orderIndex(b.id) || b.importedAt - a.importedAt
   })
   const sortOptions: { id: typeof sort; label: string }[] = [
@@ -945,7 +944,8 @@ function ImportPage({ busy, onBack, onLocalImport, onScanDevice, canScanDevice }
   </div></section>
 }
 
-function flagOrder(document: DocumentRecord) { return document.pinnedAt ? 2 : document.starredAt ? 1 : 0 }
+/** 排序权重只看置顶。收藏是「标记」，不是「排序」，点了不搬家。 */
+function flagOrder(document: DocumentRecord) { return document.pinnedAt ? 1 : 0 }
 
 /** 文件类型归类，用于「手机里的文档」列表的彩色类型图标。 */
 function docKind(ext: string): string {
@@ -987,7 +987,7 @@ function DocumentsShelf({ documents, mode, onMode, onOpen, onToggleStar, onLongP
   const visible = useMemo(() => [...documents].sort((a, b) => {
     const manual = drag.orderIndex(a.id) - drag.orderIndex(b.id)
     const flag = flagOrder(b) - flagOrder(a)
-    // 置顶/收藏必须压过手动顺序，否则拖过一次之后「置顶」就再也排不到最前。
+    // 只有置顶压过手动顺序；收藏不参与排序。
     return flag || manual || (a.course || '个人资料').localeCompare(b.course || '个人资料', 'zh-CN') || b.importedAt - a.importedAt
   }).filter(document => activeCourse === '全部' || document.course === activeCourse), [documents, activeCourse, drag.orderIndex])
   const exitSelect = () => { setSelectMode(false); setPicked([]) }
@@ -1018,6 +1018,8 @@ function DocumentCollection({ documents, mode, onMode, onOpen, onToggleStar, onL
 
 function DocumentTile({ document, index, onOpen, onToggleStar, onLongPress, selectMode, selected, dragManaged, isDragging }: { document: DocumentRecord; index: number; onOpen: (document: DocumentRecord) => void; onToggleStar?: (document: DocumentRecord) => void; onLongPress?: (document: DocumentRecord, x: number, y: number) => void; selectMode?: boolean; selected?: boolean; dragManaged?: boolean; isDragging?: boolean }) {
   const [coverUrl, setCoverUrl] = useState(() => document.cover ? URL.createObjectURL(document.cover) : '')
+  // 收藏的「转一下 + 甩一颗小星」：每点一次加一，星形重挂载就会重播一遍动画
+  const [starBurst, setStarBurst] = useState(0)
   const coursePdf = Boolean(document.course) && document.extension.toLowerCase() === 'pdf'
   const courseMeta = courseCoverMeta(document.name, document.course)
   const pressTimer = useRef(0)
@@ -1074,7 +1076,7 @@ function DocumentTile({ document, index, onOpen, onToggleStar, onLongPress, sele
     onPointerUp={() => window.clearTimeout(pressTimer.current)}
     onPointerCancel={() => window.clearTimeout(pressTimer.current)}
     onContextMenu={event => { event.preventDefault(); if (dragManaged) return; onLongPress?.(document, event.clientX, event.clientY) }}
-    onDragStart={event => event.preventDefault()}><div className={`document-cover ${colorClass} ${coverUrl ? 'has-real-cover' : ''}`}>{document.pinnedAt && <span className="tile-flag tile-flag-pin">置顶</span>}{coverUrl ? <><img className="real-document-cover" src={coverUrl} alt="" />{coursePdf && <div className="course-cover-title"><span>{courseMeta.chapter || '课件'}</span><strong>{courseMeta.title}</strong></div>}</> : <><div className="cover-topline"><span>{document.extension.toUpperCase()}</span></div><div className="cover-decoration">{icon}</div><div className="cover-title">{document.name.replace(/\.[^.]+$/, '').slice(0, 30)}</div><div className="cover-footer"><span>{document.course || '个人资料'}</span><span className="cover-rule" /></div></>}{document.progress > 0 && <div className="reading-progress"><i style={{ width: `${document.progress}%` }} /></div>}</div><div className="document-info"><b title={document.name}>{coursePdf ? courseMeta.title : document.name.replace(/\.[^.]+$/, '')}</b><span>{coursePdf ? `${courseMeta.chapter || '课件'} · ${document.course}` : document.course || formatDate(document.lastReadAt ?? document.importedAt)}</span></div></button>{onToggleStar && <button type="button" className={`document-star${document.starredAt ? ' is-starred' : ''}`} aria-label={document.starredAt ? `取消收藏${document.name}` : `收藏${document.name}`} aria-pressed={Boolean(document.starredAt)} title={document.starredAt ? '取消收藏' : '收藏'} onClick={event => { event.stopPropagation(); onToggleStar(document) }}><Star size={18} fill={document.starredAt ? 'currentColor' : 'none'} /></button>}{onLongPress && !selectMode && <button type="button" className="tile-more" aria-label={`${document.name} 更多操作`} title="更多" onClick={event => { event.stopPropagation(); const rect = event.currentTarget.getBoundingClientRect(); onLongPress(document, rect.left + rect.width / 2, rect.top + rect.height / 2) }}><MoreHorizontal size={18} /></button>}</div>
+    onDragStart={event => event.preventDefault()}><div className={`document-cover ${colorClass} ${coverUrl ? 'has-real-cover' : ''}`}>{document.pinnedAt && <span className="tile-flag tile-flag-pin">置顶</span>}{coverUrl ? <><img className="real-document-cover" src={coverUrl} alt="" />{coursePdf && <div className="course-cover-title"><span>{courseMeta.chapter || '课件'}</span><strong>{courseMeta.title}</strong></div>}</> : <><div className="cover-topline"><span>{document.extension.toUpperCase()}</span></div><div className="cover-decoration">{icon}</div><div className="cover-title">{document.name.replace(/\.[^.]+$/, '').slice(0, 30)}</div><div className="cover-footer"><span>{document.course || '个人资料'}</span><span className="cover-rule" /></div></>}{document.progress > 0 && <div className="reading-progress"><i style={{ width: `${document.progress}%` }} /></div>}</div><div className="document-info"><b title={document.name}>{coursePdf ? courseMeta.title : document.name.replace(/\.[^.]+$/, '')}</b><span>{coursePdf ? `${courseMeta.chapter || '课件'} · ${document.course}` : document.course || formatDate(document.lastReadAt ?? document.importedAt)}</span></div></button>{onToggleStar && <button type="button" className={`document-star${document.starredAt ? ' is-starred' : ''}${starBurst ? ' has-burst' : ''}`} aria-label={document.starredAt ? `取消收藏${document.name}` : `收藏${document.name}`} aria-pressed={Boolean(document.starredAt)} title={document.starredAt ? '取消收藏' : '收藏'} onClick={event => { event.stopPropagation(); if (!document.starredAt) setStarBurst(value => value + 1); onToggleStar(document) }}><Star key={`glyph-${starBurst}`} size={18} className="star-glyph" fill={document.starredAt ? 'currentColor' : 'none'} />{starBurst > 0 && <span key={`spark-${starBurst}`} className="star-spark" aria-hidden="true"><Star size={11} fill="currentColor" /></span>}</button>}{onLongPress && !selectMode && <button type="button" className="tile-more" aria-label={`${document.name} 更多操作`} title="更多" onClick={event => { event.stopPropagation(); const rect = event.currentTarget.getBoundingClientRect(); onLongPress(document, rect.left + rect.width / 2, rect.top + rect.height / 2) }}><MoreHorizontal size={18} /></button>}</div>
 }
 
 function TrashPage({ documents, onRestore, onPurge, onBack }: { documents: DocumentRecord[]; onRestore: (document: DocumentRecord) => void; onPurge: (document: DocumentRecord) => void; onBack: () => void }) {
