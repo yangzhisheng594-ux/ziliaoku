@@ -132,8 +132,12 @@ class MainActivity : TauriActivity() {
    */
   inner class FilesBridge {
     private val docExtensions = setOf(
-      "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx",
-      "txt", "md", "markdown", "csv", "tsv", "epub", "odt", "odp", "ods", "rtf", "zip",
+      "pdf", "doc", "docx", "docm", "dot", "dotx", "xls", "xlsx", "xlsm", "xlsb",
+      "ppt", "pptx", "pptm", "pps", "ppsx", "wps", "et", "dps", "rtf",
+      "odt", "ods", "odp", "pages", "numbers", "key",
+      "txt", "md", "markdown", "csv", "tsv", "json", "xml", "html", "htm", "yaml", "yml", "ini", "log", "tex",
+      "epub", "mobi", "azw", "azw3", "fb2", "caj", "ofd", "djvu", "chm", "xmind", "mmap",
+      "zip", "rar", "7z", "tar", "gz", "srt", "vtt", "ass",
     )
 
     @JavascriptInterface fun hasAccess(): Boolean =

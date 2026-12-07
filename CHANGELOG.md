@@ -1,5 +1,17 @@
 # 更新日志
 
+## 1.0.35 — 书架卡片顶部图标重排：星标左上、菜单右上
+
+### 改动
+- `.document-star`：`top:6px; right:46px` → `top:8px; left:8px`，尺寸 26 → 28px（窄屏 hover:none 下 30px），与右上菜单对称。
+- `.document-tile-wrap .tile-more`：`top:2px; right:2px` → `top:8px; right:8px`，不再贴边；44px 热区（`::before inset:-8px`）保持不变。
+- `.mode-list .document-star` 补 `left:auto`，列表模式下星标仍在行尾居中，不被新定位带偏。
+- `.tile-flag`（置顶胶囊）：`top:6px; left:6px` → `bottom:10px; left:8px`，让出左上角给星标，置顶状态仍可见。
+
+### 验证（1.0.35 真机，一加 13 / 1440×3168）
+- 默认 360dp：星标 x=20 y=184 30×30，菜单 x=78.7 y=184 28×28，两者 y 对齐、左右各距卡边 8px。
+- 窄屏 320dp（`wm size 1080x2400` + `wm density 540`）：三列不溢出（docW=vw=320），星标与菜单各距卡边 8px，无挤压无裁切。
+- 深色：`cmd uimode night yes` 后界面配色不变——当前版本只有浅色一套，无深色主题可对比。
 ## 1.0.34 — 悬浮窗命中区重做：整个容器都是拖动区
 
 ### 病根
