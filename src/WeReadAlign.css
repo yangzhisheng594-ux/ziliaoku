@@ -128,11 +128,12 @@
 .document-tile-wrap .document-tile { width: 100%; }
 .document-tile-wrap .document-tile * { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .document-tile-wrap img { -webkit-user-drag: none; user-drag: none; pointer-events: none; }
-.document-star { position: absolute; top: 8px; left: 8px; right: auto; z-index: 3; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; border: 1px solid #e7e9ec; background: rgba(255,255,255,.94); color: #9aa0a6; opacity: 0; transition: opacity .16s ease, color .16s ease, border-color .16s ease; }
+.document-star { position: absolute; top: 4px; left: 6px; right: auto; z-index: 3; width: 26px; height: 26px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 0; background: none; box-shadow: none; color: #c2c7cc; opacity: 0; transition: opacity .16s ease, color .16s ease; }
 .document-tile-wrap:hover .document-star, .document-star:focus-visible { opacity: 1; }
-.document-star:hover { color: #e8a33d; border-color: #f0e0c4; }
-.document-star.is-starred { opacity: 1; color: #e8a33d; border-color: #f0e0c4; }
-@media (hover: none) { .document-star { opacity: .92; width: 30px; height: 30px; } .document-star.is-starred { opacity: 1; } }
+.document-star:hover { color: #e8a33d; }
+.document-star.is-starred { opacity: 1; color: #e8a33d; }
+.document-star::before { content: ""; position: absolute; inset: -9px; border-radius: 50%; }
+@media (hover: none) { .document-star { opacity: .92; width: 28px; height: 28px; } .document-star.is-starred { opacity: 1; } }
 .mode-list .document-star { top: 50%; transform: translateY(-50%); right: 0; left: auto; }
 
 /* ---- 触控反馈（1.0.5）：去掉 WebView 默认蓝色高亮方块，改按压缩放 ---- */
@@ -263,7 +264,7 @@ button, .document-tile, .book-add-tile, .reference-add-book { -webkit-tap-highli
       不需要滚动条（否则会看到可滚动的空白，正是用户反感的"大片空白"）。 */
 .pdf-reader.is-fillfit .pdf-stage { overflow: hidden; }
 /* 卡片右上角「⋯」：菜单唯一入口。点卡片本身直接打开，长按只负责拖拽，三者互不抢。 */
-.document-tile-wrap .tile-more { position: absolute; top: 8px; right: 8px; z-index: 4; width: 28px; height: 28px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; color: #7c8288; opacity: 0; transition: opacity .16s ease, color .16s ease; }
+.document-tile-wrap .tile-more { position: absolute; top: 4px; right: 6px; z-index: 4; width: 28px; height: 28px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; color: #7c8288; opacity: 0; transition: opacity .16s ease, color .16s ease; }
 /* 视觉只有 28px，热区补到 44×44，满足触控红线又不破坏无圆圈的观感 */
 .document-tile-wrap .tile-more::before { content: ""; position: absolute; inset: -8px; border-radius: 50%; }
 .document-tile-wrap:hover .tile-more, .tile-more:focus-visible { opacity: 1; }

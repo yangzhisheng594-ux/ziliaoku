@@ -341,3 +341,9 @@ T Java_com_k2fsa_sherpa_onnx_SpeakerEmbeddingManager_verify
 真机量：默认 360dp 星标 x=20、菜单 y 同高；窄屏 320dp（1080x2400 + 540dpi）三列不溢出。深色模式当前无实现，系统切夜间不变色。
 
 ---
+## 2026-12-08 · 1.0.36 星标去圆圈
+
+用户点名：五角星外的圆圈突兀，违反「少即是多」。把 border / background / border-radius 全部去掉，只留 glyph，尺寸 15→18，位置从 8/8 提到 4/6，右上三点菜单同步上移到 4/6，避免压封面正文。
+热区用 `::before inset:-9px` 兜住，视觉 26px、可点 44px。真机截图确认纯星形无圈。
+
+---
