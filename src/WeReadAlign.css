@@ -280,10 +280,22 @@ button, .document-tile, .book-add-tile, .reference-add-book { -webkit-tap-highli
 .reading-time-main b { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .reading-time-main small { font-size: 12px; color: #8b9198; }
 .reading-time-empty { margin-top: 20px; color: #98a0a6; font-size: 13px; }
-/* 收藏：星形自己转一圈，旁边甩一颗小的飞出去再消失（学 Gemini 那个转法） */
-.document-star .star-glyph { display: block; transform-origin: 50% 50%; }
-.document-star.has-burst .star-glyph { animation: star-twirl .52s cubic-bezier(.2, .75, .3, 1.15); }
-.document-star .star-spark { position: absolute; left: 50%; top: 50%; color: #e8a33d; pointer-events: none; animation: star-fly .56s ease-out forwards; }
-@keyframes star-twirl { 0% { transform: rotate(0deg) scale(1); } 42% { transform: rotate(200deg) scale(1.3); } 100% { transform: rotate(360deg) scale(1); } }
-@keyframes star-fly { 0% { opacity: .95; transform: translate(-50%, -50%) scale(.7) rotate(0deg); } 55% { opacity: .8; } 100% { opacity: 0; transform: translate(calc(-50% + 15px), calc(-50% - 19px)) scale(1.2) rotate(160deg); } }
+/* 收藏：主星转一圈；旁边甩出一颗极小的星屑，边飞边按档长大再消失 */
+.document-star .star-glyph { display: block; transform-origin: 50% 50%; will-change: transform; }
+.document-star.has-burst .star-glyph { animation: star-twirl .5s cubic-bezier(.22, .9, .28, 1.12); }
+.document-star .star-spark { position: absolute; left: 50%; top: 50%; display: block; width: 6px; height: 6px; line-height: 0; color: #e8a33d; pointer-events: none; will-change: transform, opacity; animation: star-fly .6s cubic-bezier(.16, .8, .3, 1) forwards; }
+/* 多停几帧，肉眼才看得见它在长大；只靠两个关键帧，60fps 下每帧只差零点几像素，等于没动 */
+@keyframes star-twirl {
+  0% { transform: rotate(0deg) scale(1); }
+  28% { transform: rotate(120deg) scale(1.38); }
+  55% { transform: rotate(232deg) scale(.97); }
+  78% { transform: rotate(312deg) scale(1.06); }
+  100% { transform: rotate(360deg) scale(1); }
+}
+@keyframes star-fly {
+  0% { opacity: .95; transform: translate(-50%, -50%) scale(.26) rotate(0deg); }
+  32% { opacity: .9; transform: translate(calc(-50% + 7px), calc(-50% - 9px)) scale(.5) rotate(70deg); }
+  62% { opacity: .72; transform: translate(calc(-50% + 15px), calc(-50% - 20px)) scale(.8) rotate(145deg); }
+  100% { opacity: 0; transform: translate(calc(-50% + 26px), calc(-50% - 34px)) scale(1.08) rotate(235deg); }
+}
 @media (prefers-reduced-motion: reduce) { .document-star.has-burst .star-glyph { animation: none; } .document-star .star-spark { display: none; } }
