@@ -1,5 +1,20 @@
 # 更新日志
 
+## 1.0.37 — 修 Office 预览「下滑不了」（docx/xlsx/pptx 长文档）
+
+### 病根
+- 内置预览走 `@open-file-viewer/core`（GitHub `xushanpei/open-file-viewer`），它把滚动交给内部 `.ofv-viewport`：`flex:1 1 auto; min-height:0; overflow-y:auto`，前提是**祖先有确定高度**。
+- 我们的 `.office-reader` / `.office-host` 高度是 auto，文档一长整块就长到 6016px，再被 `.reader-content` 的 `overflow:hidden` 裁掉——容器比屏幕高、但不能滚，表现就是「按半天不动」。
+
+### 改法
+- `.office-reader`：`height:100%; min-height:0; display:flex; flex-direction:column; overflow:hidden`
+- `.office-host` 及其直接子节点：`height:100%; min-height:0`
+- 视口拿到确定高度后由插件自己滚，缩放、翻页、打印按钮都不受影响。
+
+### 验证（1.0.37 一加 13 / 360dp）
+- 修前：`.ofv-viewport` clientHeight=6016、scrollHeight=6016，容器高 6101、父级 659 → 不可滚。
+- 修后：clientHeight=574、scrollHeight=5820，`scrollTop` 可写到 1200/1500；右侧出现插件自带滚动条。
+- 同一文件（2603班价格标签_A4打印.docx，5 页收件单）从第 1 页滑到后续页正常。
 ## 1.0.36 — 星标去圆圈、顶部图标再上移
 
 ### 改动

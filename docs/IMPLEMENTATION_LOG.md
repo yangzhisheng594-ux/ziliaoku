@@ -347,3 +347,9 @@ T Java_com_k2fsa_sherpa_onnx_SpeakerEmbeddingManager_verify
 热区用 `::before inset:-9px` 兜住，视觉 26px、可点 44px。真机截图确认纯星形无圈。
 
 ---
+## 2026-12-08 · 1.0.37 Office 预览不能下滑
+
+定位：docx 由 `@open-file-viewer/core` 渲染，`.ofv-viewport` 依赖父级确定高度才能滚；我们的 `.office-reader/.office-host` 是 auto 高度，内容撑到 6016px 后被 `.reader-content{overflow:hidden}` 裁死。
+改法在 `src/Reader.css` 补三段高度链。真机量：viewport 574/5820，可滚动。
+
+---
