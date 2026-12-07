@@ -55,10 +55,7 @@ class OverlayRootLayout
             return super.dispatchTouchEvent(ev)
         }
 
-        override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
-            if (ev.actionMasked == MotionEvent.ACTION_DOWN) return false
-            return shouldIntercept?.invoke() == true
-        }
+        override fun onInterceptTouchEvent(ev: MotionEvent): Boolean = shouldIntercept?.invoke() == true
 
         /** 浮窗自己吃掉窗口内触摸，保证拖拽能收到 MOVE/UP。 */
         override fun onTouchEvent(ev: MotionEvent): Boolean = true

@@ -5,6 +5,22 @@
 
 ---
 
+## 2026-12-08 · 1.0.34 悬浮窗命中区：整个容器都能拖
+
+**问题**：用户反馈只有部分区域能拖，内边距、圆角外沿按下没反应，要精确点按才行。
+
+**取证**：`dumpsys window windows` 读悬浮窗 mAttrs，再用 `input swipe` 精确打点，比对拖动前后的 (x,y)。1.0.33 上从文字区拖不动，1.0.34 从文字、内边距、圆角外沿三处分别拖，坐标都对得上位移。
+
+**根因**：`onInterceptTouchEvent` 对 DOWN 固定返回 false，子 view 先吃掉 DOWN，根容器只能在 MOVE 里靠 `shouldIntercept` 二次抢夺；空白处又没有子 view 认领，命中判定和文本区不一致。
+
+**改法**
+- `OverlayRootLayout.onInterceptTouchEvent` 改成一律走 `shouldIntercept`，DOWN 也能拦。
+- 服务侧新增 `ownGesture`：DOWN 落在非控件区就整窗独占，顶部按钮与设置面板仍交子 view。
+- 阈值 8dp → 4dp。
+
+**真机（1.0.34）**：文字区拖动 1318→866；左侧内边距 866→587；左上圆角外沿 x 360→492；点「取消」正常关闭。单击判定未改，按钮照旧可点。
+
+---
 ## 2026-12-08 · 1.0.31–1.0.33 悬浮窗整窗可拖、文件格式补齐、EPUB 内置阅读
 
 **问题一（1.0.31）**：悬浮窗只有四角能拖。根因是 `setupGesture` 里把字幕 ScrollView 覆盖的区域整块标成 `scrollOwnsGesture`，中段手势全给了滚动。

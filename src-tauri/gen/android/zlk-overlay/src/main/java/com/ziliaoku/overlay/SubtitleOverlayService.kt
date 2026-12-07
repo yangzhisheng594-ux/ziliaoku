@@ -338,19 +338,6 @@ class SubtitleOverlayService : Service() {
         subtitleScroll?.post { subtitleScroll?.scrollTo(0, subtitleList?.height ?: 0) }
     }
 
-    /** 触摸点是不是落在字幕滚动区里：落在里面就整段交给 ScrollView，不去拖窗口。 */
-    private fun isInsideScrollArea(
-        rawX: Float,
-        rawY: Float
-    ): Boolean {
-        val scroll = subtitleScroll ?: return false
-        if (scroll.width <= 0 || scroll.height <= 0) return false
-        val loc = IntArray(2)
-        scroll.getLocationOnScreen(loc)
-        return rawX >= loc[0] && rawX <= loc[0] + scroll.width &&
-            rawY >= loc[1] && rawY <= loc[1] + scroll.height
-    }
-
     /** 一行＝4dp 蓝绿渐变侧边条＋文本（EyeOpener 同款）。 */
     private fun buildRow(density: Float): Row {
         val tv = TextView(this).apply {
@@ -634,7 +621,7 @@ class SubtitleOverlayService : Service() {
     ) {
         val density = resources.displayMetrics.density
         val resizeSize = (RESIZE_TOUCH_DP * density).toInt()
-        val threshold = (8 * density).toInt()
+        val threshold = (4 * density).toInt()
         val metric = resources.displayMetrics
         var startRawX = 0f
         var startRawY = 0f
@@ -646,10 +633,12 @@ class SubtitleOverlayService : Service() {
         var resizing = false
         var mayResize = false
         var inControls = false
-        // 本次手势是不是落在字幕滚动区：是就整段交给 ScrollView，不拖窗口、不拦截
-        var scrollOwnsGesture = false
+        // 按下点落在非控件区时，从 DOWN 起就由根容器独占手势。
+        // 只靠 MOVE 时再拦截不够：子 view（ScrollView / TextView）已经吃掉了 DOWN，
+        // 圆角外沿、内边距这些空白处又没有子 view 认领，表现就是「只有一部分区域能拖」。
+        var ownGesture = false
 
-        rootView.shouldIntercept = { !scrollOwnsGesture && (dragging || resizing) }
+        rootView.shouldIntercept = { ownGesture || dragging || resizing }
         rootView.touchObserver = { event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -660,34 +649,32 @@ class SubtitleOverlayService : Service() {
                     // 顶部按钮区与设置面板里的手势交给子 view（滑条要能拖），不许整窗劫持
                     inControls = hit(topArea, rootView, event.x, event.y) ||
                         hit(settingsPanel, rootView, event.x, event.y)
+                    ownGesture = !inControls
                     val w = rootView.width
                     val h = rootView.height
                     mayResize = !inControls && w > 0 && h > 0 &&
                         event.x >= w - resizeSize && event.y >= h - resizeSize
-                    scrollOwnsGesture = !inControls && !mayResize &&
-                        isInsideScrollArea(event.rawX, event.rawY)
+                    // EyeOpener 的操作逻辑：按下去就能拖，字幕区同样算拖动区，
+                    // 不再把中段整块让给 ScrollView（那才导致只有边角能拖）
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    // 字幕区的手势不参与拖窗：交给 ScrollView 上下滚
-                    if (!scrollOwnsGesture) {
-                        val dx = event.rawX - startRawX
-                        val dy = event.rawY - startRawY
-                        if (!dragging && !resizing && !inControls && dx * dx + dy * dy > threshold * threshold) {
-                            if (mayResize) resizing = true else dragging = true
-                        }
-                        if (resizing) {
-                            layoutParams.width = (startW + dx.toInt()).coerceIn(minW, metric.widthPixels)
-                            val compact = topArea?.visibility != View.VISIBLE
-                            val floor = if (compact) (COMPACT_HEIGHT_DP * density).toInt() else minH
-                            layoutParams.height = (startH + dy.toInt()).coerceIn(floor, metric.heightPixels - layoutParams.y)
-                        } else if (dragging) {
-                            layoutParams.x = startX + dx.toInt()
-                            layoutParams.y = startY + dy.toInt()
-                        }
-                        if (dragging || resizing) {
-                            clamp(layoutParams, metric.widthPixels, metric.heightPixels, minW, minH)
-                            runCatching { windowManager.updateViewLayout(rootView, layoutParams) }
-                        }
+                    val dx = event.rawX - startRawX
+                    val dy = event.rawY - startRawY
+                    if (!dragging && !resizing && !inControls && dx * dx + dy * dy > threshold * threshold) {
+                        if (mayResize) resizing = true else dragging = true
+                    }
+                    if (resizing) {
+                        layoutParams.width = (startW + dx.toInt()).coerceIn(minW, metric.widthPixels)
+                        val compact = topArea?.visibility != View.VISIBLE
+                        val floor = if (compact) (COMPACT_HEIGHT_DP * density).toInt() else minH
+                        layoutParams.height = (startH + dy.toInt()).coerceIn(floor, metric.heightPixels - layoutParams.y)
+                    } else if (dragging) {
+                        layoutParams.x = startX + dx.toInt()
+                        layoutParams.y = startY + dy.toInt()
+                    }
+                    if (dragging || resizing) {
+                        clamp(layoutParams, metric.widthPixels, metric.heightPixels, minW, minH)
+                        runCatching { windowManager.updateViewLayout(rootView, layoutParams) }
                     }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
@@ -701,8 +688,7 @@ class SubtitleOverlayService : Service() {
                             .putBoolean("userSized", userSized)
                             .apply()
                     }
-                    dragging = false; resizing = false; mayResize = false
-                    scrollOwnsGesture = false
+                    dragging = false; resizing = false; mayResize = false; ownGesture = false
                 }
             }
         }
