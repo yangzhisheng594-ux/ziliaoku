@@ -29,9 +29,11 @@ class RecordForegroundService : Service() {
     companion object {
         private const val CHANNEL_ID = "ziliaoku-recording"
         private const val NOTIFICATION_ID = 40732
+        private const val EXTRA_PROJECTION = "projection"
 
-        fun start(context: Context) {
-            val intent = Intent(context, RecordForegroundService::class.java)
+        /** projection=true 表示这轮抓的是别的 App 的播放声音（内录），前台服务类型要跟着换 */
+        fun start(context: Context, projection: Boolean = false) {
+            val intent = Intent(context, RecordForegroundService::class.java).putExtra(EXTRA_PROJECTION, projection)
             runCatching { ContextCompat.startForegroundService(context, intent) }
         }
 
@@ -43,11 +45,11 @@ class RecordForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForegroundSafely()
+        startForegroundSafely(intent?.getBooleanExtra(EXTRA_PROJECTION, false) == true)
         return START_NOT_STICKY
     }
 
-    private fun startForegroundSafely() {
+    private fun startForegroundSafely(capture: Boolean) {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(CHANNEL_ID, "课堂录音", NotificationManager.IMPORTANCE_LOW).apply {
@@ -63,16 +65,20 @@ class RecordForegroundService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("正在录音")
-            .setContentText("锁屏或切到其他应用也会继续录，音频只存本机")
+            .setContentTitle(if (capture) "正在内录手机声音" else "正在录音")
+            .setContentText(if (capture) "抓取其他应用正在播放的声音，音频只存本机" else "锁屏或切到其他应用也会继续录，音频只存本机")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setContentIntent(pendingIntent)
             .build()
         runCatching {
+            val type = if (capture) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                       else ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
             if (Build.VERSION.SDK_INT >= 34) {
-                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+                startForeground(NOTIFICATION_ID, notification, type)
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIFICATION_ID, notification, type)
             } else {
                 startForeground(NOTIFICATION_ID, notification)
             }

@@ -22,6 +22,11 @@ type NativeAsrBridge = {
   isAvailable: () => boolean
   requestPermission: () => boolean
   start: () => void
+  /** 1.0.39 起：手机内录（抓别的 App 的播放声音），Android 10+ 才有 */
+  isCaptureSupported?: () => boolean
+  isCaptureReady?: () => boolean
+  requestCapture?: () => boolean
+  startSystem?: () => void
   stop: () => void
   cancel: () => void
   engineName?: () => string
@@ -95,9 +100,33 @@ export function subscribeNativeAsr(handler: (event: NativeAsrEvent) => void): ()
   return () => { if (window.__nativeAsrEvent === handler) delete window.__nativeAsrEvent }
 }
 
-export function startNativeAsr(): boolean {
-  if (!window.NativeAsr) return false
-  try { window.NativeAsr.start(); return true } catch { return false }
+/** 这台手机能不能内录（Android 10 起才支持播放捕获）。 */
+export function nativeCaptureSupported(): boolean {
+  try { return Boolean(window.NativeAsr?.isCaptureSupported?.()) } catch { return false }
+}
+
+/** 内录授权拿到没有。Android 每次会话都要重新授权。 */
+export function nativeCaptureReady(): boolean {
+  try { return Boolean(window.NativeAsr?.isCaptureReady?.()) } catch { return false }
+}
+
+/** 拉起系统授权窗，返回是否真的发出了请求。 */
+export function requestNativeCapture(): boolean {
+  try { return Boolean(window.NativeAsr?.requestCapture?.()) } catch { return false }
+}
+
+/**
+ * system=true 走手机内录（需先 requestNativeCapture 并等 nativeCaptureReady），
+ * 否则走麦克风。
+ */
+export function startNativeAsr(system = false): boolean {
+  const bridge = window.NativeAsr
+  if (!bridge) return false
+  try {
+    if (system) bridge.startSystem?.()
+    else bridge.start()
+    return true
+  } catch { return false }
 }
 
 /** 进录音页就调用：模型有两百多 MB，手机上加载要好几秒，先读进内存，点开始时才不用等。 */

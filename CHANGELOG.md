@@ -1,5 +1,24 @@
 # 更新日志
 
+## 1.0.39 — 手机内录改成真内录（AudioPlaybackCapture）
+
+### 病根
+- `LocalAsr.runCapture()` 一直用 `MediaRecorder.AudioSource.VOICE_RECOGNITION`，那是麦克风；「手机内录」只是文案，开抖音当然一个字都不出（声音得先过空气再进话筒）。
+
+### 改法
+- 新增 `MediaProjection` 授权链路：`Bridge.requestCapture()` 拉起系统「录制或投放」对话框，`MainActivity.onActivityResult` 转给 `LocalAsr.onProjectionResult()`。
+- 采集换成 `AudioRecord.Builder().setAudioPlaybackCaptureConfig(...)`，匹配 `USAGE_MEDIA / USAGE_GAME / USAGE_UNKNOWN`，不再碰麦克风。
+- 播放捕获按 48k 开、线性重采样到 16k 喂 sherpa（直接要 16k 很多机型初始化就失败）。
+- 前台服务跟着换类型：内录时 `mediaProjection`，麦克风时 `microphone`；清单补 `FOREGROUND_SERVICE_MEDIA_PROJECTION`，service 声明改 `microphone|mediaProjection`。
+- 停止时先把标记清掉再 `projection.stop()`——`stop()` 会同步回调 `onStop`，慢一步就会被当成「系统收回授权」误报。
+- 连续 4 秒全静音就明说：目标应用可能禁止内录，或授权时只选了个别应用；别让用户以为识别坏了。
+- 录音页「手机内录」模式先等授权（最多 45 秒，Android 14+ 要经过「选应用 → 开始」两步）再起会话。
+
+### 边界（Android 的限制，不是 bug）
+- Android 10 以下没有播放捕获，直接提示不支持。
+- 目标应用若设了「禁止被捕获」，系统层面就拿不到声音，只能换麦克风模式。
+
+---
 ## 1.0.38 — 星标不再随换页重播「弹一下」
 
 ### 病根

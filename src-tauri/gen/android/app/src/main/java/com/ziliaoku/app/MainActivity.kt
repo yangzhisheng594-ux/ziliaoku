@@ -5,6 +5,7 @@ import android.os.Build
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.OnBackPressedCallback
 import android.Manifest
+import android.app.Activity
 import android.webkit.ConsoleMessage
 import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
@@ -497,6 +498,12 @@ class MainActivity : TauriActivity() {
     super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     nativeAsr?.onPermissionResult(requestCode, grantResults)
     localAsr?.onPermissionResult(requestCode, grantResults)
+  }
+
+  /** MediaProjection 的授权结果从这里回到 LocalAsr（内录）。 */
+  override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+    super.onActivityResult(requestCode, resultCode, data)
+    localAsr?.onProjectionResult(requestCode, resultCode, data)
   }
 
   override fun onDestroy() {

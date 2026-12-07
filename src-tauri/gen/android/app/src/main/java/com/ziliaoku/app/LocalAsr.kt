@@ -2,7 +2,14 @@ package com.ziliaoku.app
 
 import android.Manifest
 import android.app.Activity
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.AudioPlaybackCaptureConfiguration
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.os.Build
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaCodec
@@ -59,7 +66,11 @@ import kotlin.math.sqrt
 class LocalAsr(private val activity: Activity, private val webViewProvider: () -> WebView?) {
   companion object {
     const val PERMISSION_CODE = 4212
+    /** 内录（播放捕获）的系统授权请求码，由 MainActivity.onActivityResult 转回来 */
+    const val PROJECTION_CODE = 4213
     private const val SAMPLE_RATE = 16000
+    /** 播放捕获按 48k 开，再线性重采样到 16k——直接要 16k 很多机型初始化会失败 */
+    private const val PLAYBACK_RATE = 48000
     private const val ASSET_DIR = "asr"
     private const val CHUNK_FRAMES = 1600 // 100ms
     /** 采集缓冲 2 秒：系统调度抖一下，不会把还没读走的音频冲掉（以前只有 400ms） */
@@ -91,6 +102,13 @@ class LocalAsr(private val activity: Activity, private val webViewProvider: () -
   private var pcmFile: File? = null
   private var lastRmsAt = 0L
 
+  // ---- 手机内录：AudioPlaybackCapture + MediaProjection ----
+  private val projectionManager by lazy { activity.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager }
+  private var projection: MediaProjection? = null
+  @Volatile private var captureSystem = false
+  private var silenceMs = 0
+  private var warnedSilence = false
+
   /** 模型在包里就算可用；有没有系统语音服务与此无关。 */
   fun isAvailable(): Boolean = try {
     val names = activity.assets.list(ASSET_DIR) ?: emptyArray()
@@ -104,6 +122,36 @@ class LocalAsr(private val activity: Activity, private val webViewProvider: () -
     if (granted) beginSession()
   }
 
+  /**
+   * MainActivity.onActivityResult 转回来。
+   * Android 14 起：先把 mediaProjection 类型的前台服务跑起来，再取 MediaProjection，否则抛 SecurityException。
+   */
+  fun onProjectionResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
+    if (requestCode != PROJECTION_CODE) return false
+    if (resultCode != Activity.RESULT_OK || data == null) {
+      emit("capture", "granted" to false, "message" to "没有授权内录")
+      return true
+    }
+    try {
+      RecordForegroundService.start(activity, true)
+      val created = projectionManager.getMediaProjection(resultCode, data)
+        ?: throw IllegalStateException("授权已失效")
+      created.registerCallback(object : MediaProjection.Callback() {
+        override fun onStop() {
+          projection = null
+          if (captureSystem && running) {
+            emit("error", "code" to 26, "message" to "系统收回了内录授权")
+            main.post { finishSession(true) }
+          }
+        }
+      }, main)
+      projection = created
+      emit("capture", "granted" to true)
+    } catch (error: Throwable) {
+      emit("capture", "granted" to false, "message" to (error.message ?: "内录授权失败"))
+    }
+    return true
+  }
   inner class Bridge {
     @JavascriptInterface fun isAvailable(): Boolean = this@LocalAsr.isAvailable()
     @JavascriptInterface fun engineName(): String = "本机离线识别"
@@ -126,11 +174,40 @@ class LocalAsr(private val activity: Activity, private val webViewProvider: () -
 
     @JavascriptInterface fun start() {
       main.post {
+        captureSystem = false
         if (!hasPermission()) {
           emit("permission-needed")
           ActivityCompat.requestPermissions(activity, arrayOf(Manifest.permission.RECORD_AUDIO), PERMISSION_CODE)
           return@post
         }
+        beginSession()
+      }
+    }
+
+    /** 内录是否可用：Android 10（Q）起才有 AudioPlaybackCapture */
+    @JavascriptInterface fun isCaptureSupported(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+
+    /** 已经拿到系统内录授权没有 */
+    @JavascriptInterface fun isCaptureReady(): Boolean = projection != null
+
+    /** 拉起系统「允许录制或投放屏幕」对话框；授权后 isCaptureReady() 变 true */
+    @JavascriptInterface fun requestCapture(): Boolean {
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+      main.post {
+        try {
+          activity.startActivityForResult(projectionManager.createScreenCaptureIntent(), PROJECTION_CODE)
+        } catch (error: Throwable) {
+          emit("capture", "granted" to false, "message" to "这台手机不支持内录授权")
+        }
+      }
+      return true
+    }
+
+    /** 内录会话：先 requestCapture 拿到授权，再调这个 */
+    @JavascriptInterface fun startSystem() {
+      main.post {
+        if (projection == null) { emit("error", "code" to 24, "message" to "还没拿到内录授权"); return@post }
+        captureSystem = true
         beginSession()
       }
     }
@@ -175,7 +252,7 @@ class LocalAsr(private val activity: Activity, private val webViewProvider: () -
     paused = false
     running = true
     // 先把前台服务拉起来再开麦：锁屏/切后台时系统不会把采音线程当后台进程掐掉
-    RecordForegroundService.start(activity)
+    RecordForegroundService.start(activity, captureSystem)
     pending.clear()
     emit("state", "listening" to true)
     val decode = Thread({ runDecode() }, "ziliaoku-local-asr-decode")
@@ -232,30 +309,40 @@ class LocalAsr(private val activity: Activity, private val webViewProvider: () -
     }
   }
 
-  /** 采集线程：开麦 → AAC → 队列。这里不做识别，解码再慢也不会把音频冲掉。 */
+  /**
+   * 采集线程：一路 AAC、一路队列。
+   * 两种源：麦克风（VOICE_RECOGNITION）和手机内录（AudioPlaybackCapture，抓其他 App 的播放声音）。
+   * 内录固定按 48k 开，再重采样到 16k 喂识别——sherpa 只认 16k。
+   */
   private fun runCapture() {
     Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
     var record: AudioRecord? = null
     var encoder: AacEncoder? = null
     var pcmOut: java.io.OutputStream? = null
+    val useSystem = captureSystem && projection != null
+    val rate = if (useSystem) PLAYBACK_RATE else SAMPLE_RATE
     try {
       val minBuffer = AudioRecord.getMinBufferSize(
-        SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
+        rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
       )
-      val bufferSize = maxOf(minBuffer, SAMPLE_RATE * 2 * CAPTURE_BUFFER_SECONDS)
-      record = AudioRecord(
-        MediaRecorder.AudioSource.VOICE_RECOGNITION, SAMPLE_RATE,
-        AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufferSize,
-      )
+      val bufferSize = maxOf(minBuffer, rate * 2 * CAPTURE_BUFFER_SECONDS)
+      record = if (useSystem) {
+        buildPlaybackRecord(projection!!, rate, bufferSize)
+      } else {
+        AudioRecord(
+          MediaRecorder.AudioSource.VOICE_RECOGNITION, SAMPLE_RATE,
+          AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufferSize,
+        )
+      }
       if (record.state != AudioRecord.STATE_INITIALIZED) {
-        emit("error", "code" to 22, "message" to "麦克风打不开")
+        emit("error", "code" to 22, "message" to if (useSystem) "内录打不开" else "麦克风打不开")
         running = false
         return
       }
       encoder = audioFile?.let { AacEncoder(it) }
       pcmOut = try { pcmFile?.outputStream()?.buffered(64 * 1024) } catch (_: Exception) { null }
       record.startRecording()
-      val bytes = ByteArray(CHUNK_FRAMES * 2)
+      val bytes = ByteArray(rate / 10 * 2) // 100ms
       var fedSamples = 0L
       while (running) {
         val read = record.read(bytes, 0, bytes.size)
@@ -264,12 +351,16 @@ class LocalAsr(private val activity: Activity, private val webViewProvider: () -
           continue
         }
         if (paused) continue
-        encoder?.write(bytes, read, fedSamples)
-        try { pcmOut?.write(bytes, 0, read) } catch (_: Exception) { pcmOut = null }
-        fedSamples += read / 2
-        pushRms(bytes, read)
-        val chunk = bytes.copyOf(read)
-        // 解码追不上就丢最旧的一段：宁可少识别几秒，也不能让采集停下来（停下来 = m4a 缺音频）
+        val pcm16 = if (useSystem) resampleTo16k(bytes, read) else bytes
+        val pcmLen = if (useSystem) pcm16.size else read
+        if (pcmLen < 2) continue
+        encoder?.write(pcm16, pcmLen, fedSamples)
+        try { pcmOut?.write(pcm16, 0, pcmLen) } catch (_: Exception) { pcmOut = null }
+        fedSamples += pcmLen / 2
+        pushRms(pcm16, pcmLen)
+        if (useSystem) watchSilence(pcm16, pcmLen)
+        val chunk = pcm16.copyOf(pcmLen)
+        // 解码追不上就丢最旧的一段：宁可少识别几秒，也不能让采集停下来
         while (!pending.offer(chunk)) { if (pending.poll() == null) break }
       }
     } catch (error: Throwable) {
@@ -279,7 +370,6 @@ class LocalAsr(private val activity: Activity, private val webViewProvider: () -
       try { record?.release() } catch (_: Exception) { /* 已释放 */ }
       try { pcmOut?.flush(); pcmOut?.close() } catch (_: Exception) { /* 写盘失败就放弃这份 PCM */ }
       val file = encoder?.finish()
-      // 先等解码线程把积压和最后半句吐完再交音频：文稿和 m4a 才是同一段
       try { decoder?.join(DECODE_JOIN_MS) } catch (_: InterruptedException) { /* 收尾不等了 */ }
       emit("state", "listening" to false)
       if (file != null && file.isFile && file.length() > 0) {
@@ -296,6 +386,68 @@ class LocalAsr(private val activity: Activity, private val webViewProvider: () -
     }
   }
 
+  /** 内录专用：AudioRecord 走播放捕获配置，只收 USAGE_MEDIA/GAME/UNKNOWN 这几种播放声音。 */
+  private fun buildPlaybackRecord(proj: MediaProjection, rate: Int, bufferSize: Int): AudioRecord {
+    val config = AudioPlaybackCaptureConfiguration.Builder(proj)
+      .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+      .addMatchingUsage(AudioAttributes.USAGE_GAME)
+      .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+      .build()
+    return AudioRecord.Builder()
+      .setAudioPlaybackCaptureConfig(config)
+      .setAudioFormat(
+        AudioFormat.Builder()
+          .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+          .setSampleRate(rate)
+          .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+          .build(),
+      )
+      .setBufferSizeInBytes(bufferSize)
+      .build()
+  }
+
+  /** 48k → 16k 单声道 int16 线性插值。 */
+  private fun resampleTo16k(bytes: ByteArray, read: Int): ByteArray {
+    val inCount = read / 2
+    if (inCount < 2) return ByteArray(0)
+    val src = ByteBuffer.wrap(bytes, 0, read).order(ByteOrder.LITTLE_ENDIAN)
+    val outCount = inCount * SAMPLE_RATE / PLAYBACK_RATE
+    if (outCount < 2) return ByteArray(0)
+    val out = ByteArray(outCount * 2)
+    val dst = ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN)
+    for (index in 0 until outCount) {
+      val pos = index.toDouble() * PLAYBACK_RATE / SAMPLE_RATE
+      val base = pos.toInt().coerceIn(0, inCount - 2)
+      val frac = pos - base
+      val a = src.getShort(base * 2).toDouble()
+      val b = src.getShort((base + 1) * 2).toDouble()
+      dst.putShort((a + (b - a) * frac).toInt().toShort())
+    }
+    return out
+  }
+
+  /**
+   * 内录连续 4 秒全静音：多半是目标 App 禁止了声音捕获（Android 的 per-app 限制，改不了）。
+   * 明说出来，别让用户以为识别坏了。
+   */
+  private fun watchSilence(bytes: ByteArray, read: Int) {
+    var peak = 0
+    val count = read / 2
+    val buffer = ByteBuffer.wrap(bytes, 0, read).order(ByteOrder.LITTLE_ENDIAN)
+    for (index in 0 until count) {
+      val value = kotlin.math.abs(buffer.getShort(index * 2).toInt())
+      if (value > peak) peak = value
+    }
+    if (peak < 40) {
+      silenceMs += 100
+      if (silenceMs >= 4000 && !warnedSilence) {
+        warnedSilence = true
+        emit("error", "code" to 25, "message" to "抓不到声音：目标应用可能禁止内录，或授权时只选了个别应用")
+      }
+    } else {
+      silenceMs = 0
+    }
+  }
   /** 解码线程：加载模型 → 从队列取 PCM 喂识别。录音结束后把队列清空、把最后半句定稿再退。 */
   private fun runDecode() {
     Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
@@ -361,7 +513,14 @@ class LocalAsr(private val activity: Activity, private val webViewProvider: () -
 
   private fun finishSession(keepAudio: Boolean) {
     // 不管走哪条分支，录音结束了前台服务都要收，否则通知栏会一直挂着「正在录音」
+    // 先把标记清掉再 stop()：stop() 会同步回调 onStop，慢一步就会被当成「系统收回授权」
+    captureSystem = false
+    silenceMs = 0
+    warnedSilence = false
+    val closed = projection
+    projection = null
     RecordForegroundService.stop(activity)
+    try { closed?.stop() } catch (_: Exception) { /* 已释放 */ }
     if (!running) {
       if (!keepAudio) { audioFile?.delete() }
       emit("state", "listening" to false)
@@ -384,6 +543,10 @@ class LocalAsr(private val activity: Activity, private val webViewProvider: () -
 
   fun release() {
     running = false
+    captureSystem = false
+    val closed = projection
+    projection = null
+    try { closed?.stop() } catch (_: Exception) { /* 已释放 */ }
     try { worker?.join(1500) } catch (_: InterruptedException) { /* 忽略 */ }
     try { decoder?.interrupt(); decoder?.join(3000) } catch (_: InterruptedException) { /* 忽略 */ }
     // 解码线程还活着就不碰引擎：宁可漏掉这几个对象，也不能释放它正在用的内存

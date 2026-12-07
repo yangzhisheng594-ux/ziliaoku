@@ -9,6 +9,7 @@ import {
 import {
   cancelNativeAsr, hasNativeAsrBridge, nativeAsrAvailable, nativeAsrCanPause, nativeAsrEngineName,
   pauseNativeAsr, readNativeAudio, resumeNativeAsr, startNativeAsr, stopNativeAsr, subscribeNativeAsr, warmupNativeAsr, deleteNativeAudio,
+  nativeCaptureReady, nativeCaptureSupported, requestNativeCapture,
   type NativeAsrEvent,
 } from './lib/nativeAsr'
 import {
@@ -538,7 +539,10 @@ if (recovered) { await load(); setHint(`已自动找回 ${recovered} 条没存�
     if (event.code === 7 || event.code === 6) { setHint('没听到声音'); return }
     if (event.code === 1 || event.code === 2) { setHint('系统语音识别要联网，这轮只留文稿'); return }
     if (event.code === 20 || event.code === 21) { audioOnlyRef.current = true; setNativeState('unavailable'); setHint('本机识别没起来，这轮只存录音'); return }
-    if (event.code === 22) { setError('麦克风打不开'); return }
+    if (event.code === 22) { setError(modeRef.current === 'device' ? '内录打不开，可以换「课堂录音」用麦克风' : '麦克风打不开'); return }
+    if (event.code === 24) { setError('还没拿到内录授权'); return }
+    if (event.code === 25) { setHint('抓不到声音：这个 App 禁止了内录，可以换「课堂录音」用麦克风'); return }
+    if (event.code === 26) { setHint('系统收回了内录授权，本轮到此为止'); return }
     if (event.code === 3 || event.code === 5) {
       nativeAudioFailures.current += 1
       if (nativeAudioFailures.current >= 2) {
@@ -706,11 +710,27 @@ if (recovered) { await load(); setHint(`已自动找回 ${recovered} 条没存�
     setElapsed(0)
     speakerRef.current = 'unknown'
     if (!hasNativeAsrBridge()) { setError('手机版录音需要在安卓 App 内打开'); return }
+    const wantSystem = mode === 'device'
+    if (wantSystem && !nativeCaptureSupported()) {
+      setError('这台手机不支持内录，得用 Android 10 以上')
+      return
+    }
+    if (wantSystem && !nativeCaptureReady()) {
+      setHint('系统会弹「录制或投放」：选「整个屏幕」，或勾中要录声音的那个应用（比如抖音），再点「开始」')
+      if (!requestNativeCapture()) { setError('发起内录授权失败'); return }
+      // 授权要经过「选应用 → 开始」两步，最多等 45 秒
+      const deadline = Date.now() + 45000
+      while (Date.now() < deadline && !nativeCaptureReady()) {
+        await new Promise(resolve => setTimeout(resolve, 250))
+      }
+      if (!nativeCaptureReady()) { setError('没拿到内录授权，可以换「课堂录音」用麦克风'); return }
+      setHint('')
+    }
     if (!nativeAsrAvailable()) {
       audioOnlyRef.current = true
       setNativeState('missing')
       setHint('这台手机没有语音识别，本轮只存录音')
-    } else if (startNativeAsr()) {
+    } else if (startNativeAsr(wantSystem)) {
       nativeSessionRef.current = true
       setNativeState('listening')
     } else {

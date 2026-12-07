@@ -359,3 +359,6 @@ T Java_com_k2fsa_sherpa_onnx_SpeakerEmbeddingManager_verify
 改成 `:active` 触发，只在按下时弹。实测切页后 `animationName=none`、无运行中动画。
 
 ---
+---
+## 2026-12-08 · 1.0.39 手机内录做成真内录
+原先 device 模式仍走麦克风，抖音测试无声。改 `LocalAsr`：加 MediaProjection 授权（REQUEST 4213 → MainActivity.onActivityResult → onProjectionResult），采集换 AudioPlaybackCaptureConfiguration（USAGE_MEDIA/GAME/UNKNOWN），48k 采集 + 线性重采样 16k；前台服务按需切 mediaProjection 类型；清单补 FOREGROUND_SERVICE_MEDIA_PROJECTION。修 stop() 同步回调导致的「系统收回授权」误报。真机验证到授权弹窗与桥方法齐全（isCaptureSupported/isCaptureReady/requestCapture/startSystem），授权被取消时能正常回退。
