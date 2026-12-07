@@ -70,8 +70,9 @@ describe('PICKER_EXTENSIONS', () => {
     }
   })
 
-  it('读不了的旧版二进制 Office 不列（列了也是打开后提示不支持）', () => {
-    expect(PICKER_EXTENSIONS).not.toContain('doc')
-    expect(PICKER_EXTENSIONS).not.toContain('ppt')
+  it('老二进制 Office / WPS / 电子书 / 压缩包也要能选进来，进来后走外部打开', () => {
+    for (const extension of ['doc', 'ppt', 'xls', 'wps', 'et', 'dps', 'rtf', 'odt', 'pages', 'key', 'mobi', 'azw3', 'caj', 'ofd', 'zip', 'rar', '7z']) {
+      expect(PICKER_EXTENSIONS, extension).toContain(extension)
+    }
   })
 })

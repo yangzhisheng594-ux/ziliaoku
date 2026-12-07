@@ -23,14 +23,16 @@ const plugins = [pdfPlugin({ pdfjs, workerSrc }), imagePlugin(), textPlugin()]
  * OOXML 家族：zip + XML，浏览器能完整解包，App 内直接还原版式。
  * docx/docm → docx-preview；pptx/pptm → pptx-renderer；xlsx/xlsm/xlsb → SheetJS。
  */
-export const OFFICE_INLINE_EXTENSIONS = ['docx', 'docm', 'pptx', 'pptm', 'xlsx', 'xlsm', 'xlsb']
+export const OFFICE_INLINE_EXTENSIONS = ['docx', 'docm', 'pptx', 'pptm', 'xlsx', 'xlsm', 'xlsb', 'ppsx', 'dotx']
 /** 老二进制 Office 和其他办公套件私有格式：纯浏览器解不了，交给 WPS */
-export const OFFICE_EXTENSIONS = ['doc', 'ppt', 'xls', 'rtf', 'odt', 'odp', 'ods', 'pages', 'numbers', 'key', 'wps', 'et', 'dps']
+export const OFFICE_EXTENSIONS = ['doc', 'dot', 'ppt', 'pps', 'xls', 'rtf', 'odt', 'odp', 'ods', 'pages', 'numbers', 'key', 'wps', 'et', 'dps']
 export const ARCHIVE_EXTENSIONS = ['zip', 'rar', '7z', 'gz', 'tar']
 export const EPUB_EXTENSIONS = ['epub']
+/** 本机解不了的二进制阅读器格式：不给文本兜底，直接说明打不开，免得出现一屏乱码 */
+export const BINARY_UNREADABLE = ['mobi', 'azw', 'azw3', 'fb2', 'caj', 'ofd', 'djvu', 'chm', 'xmind', 'mmap']
 
 export type Route =
-  | { target: 'viewer'; plugin: 'pdf' | 'image' | 'text' | 'office'; by: string }
+  | { target: 'viewer'; plugin: 'pdf' | 'image' | 'text' | 'office' | 'epub'; by: string }
   | { target: 'external'; reason: string; by: string }
 
 /**
@@ -54,7 +56,13 @@ export async function resolveRoute(blob: Blob, name: string): Promise<Route> {
 
   // 2) 老 Office / WPS 私有格式：直接交外部，不进 viewer
   if (OFFICE_EXTENSIONS.includes(ext)) return { target: 'external', reason: `${ext.toUpperCase()} Office/WPS 交外部`, by: 'ext-office' }
-  if (ARCHIVE_EXTENSIONS.includes(ext) || EPUB_EXTENSIONS.includes(ext)) return { target: 'external', reason: `${ext.toUpperCase()} 压缩包/电子书交外部`, by: 'ext-archive' }
+  // EPUB 是 zip+html 容器，App 内可直接解包还原，不再外跳
+  if (EPUB_EXTENSIONS.includes(ext)) {
+    if (!magicZip) return { target: 'external', reason: 'EPUB 不是标准 zip 容器', by: 'epub-not-zip' }
+    return { target: 'viewer', plugin: 'epub', by: 'ext-epub' }
+  }
+  if (BINARY_UNREADABLE.includes(ext)) return { target: 'external', reason: `${ext.toUpperCase()} 本机无解码器`, by: 'ext-unreadable' }
+  if (ARCHIVE_EXTENSIONS.includes(ext)) return { target: 'external', reason: `${ext.toUpperCase()} 压缩包交外部`, by: 'ext-archive' }
 
   // 3) 魔数是 Office 容器但扩展名伪装成内置类：交外部，不冒险渲染
   if (ext === 'pdf' && !magicPdf && (magicZip || magicOle)) return { target: 'external', reason: '扩展名 pdf 但内容是 Office 容器', by: 'magic-conflict' }

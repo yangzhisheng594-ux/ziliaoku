@@ -5,6 +5,23 @@
 
 ---
 
+## 2026-12-08 · 1.0.31–1.0.33 悬浮窗整窗可拖、文件格式补齐、EPUB 内置阅读
+
+**问题一（1.0.31）**：悬浮窗只有四角能拖。根因是 `setupGesture` 里把字幕 ScrollView 覆盖的区域整块标成 `scrollOwnsGesture`，中段手势全给了滚动。
+
+**改法**：删掉该标志和 `isInsideScrollArea`，`shouldIntercept` 只看出没进入拖拽/缩放。现在任意位置按下即拖，右下 48dp 仍缩放。
+
+**问题二（1.0.32）**：用户反馈大量资料导入不了。查下来不是导入逻辑坏了，而是白名单太窄——`PICKER_EXTENSIONS` 只列 17 种，`FilesBridge.docExtensions` 也只列 17 种，.wps/.et/.caj/.pages 这类既选不进也扫不出。
+
+**改法**：两个白名单扩到同一批 80 余种；`MIME_BY_EXTENSION` 同步补全；`BINARY_UNREADABLE` 把 mobi/azw3/caj/ofd/djvu/chm/xmind/mmap 归到「外部打开」，不再被第 5 步的文本兜底吞掉变成乱码。单测里「doc/ppt 不该出现」的旧断言改成「必须出现」。
+
+**问题三（1.0.33）**：EPUB 一直外跳。新增 `src/EpubReader.tsx`：JSZip 解包 → container.xml 找 OPF → manifest+spine → 逐章 XHTML 渲染，图片转 blob URL，DOMPurify 过滤，章节条可跳转。route 里 epub 由 external 改成 viewer。
+
+**踩到的坑**：第一版把目录里的 `<h1>` 和自加的 `<h3>` 叠在一起，标题重复；改成正文已有 h1/h2 就不再补标题。
+
+**真机**：导入 2 KB 测试 EPUB 成功（`LocalFiles.importPaths`），1.0.33 打开正常渲染两章，版本号 1.0.33。悬浮窗拖动改法已进包，手势未复测。
+
+---
 ## 2026-12-08 · 1.0.30 阅读器默认连续滚动，隐私政策与使用说明改为行政文书体
 
 **问题一**：打开资料默认「单页」，一屏一页，看试卷、看讲义都要一直点箭头。
