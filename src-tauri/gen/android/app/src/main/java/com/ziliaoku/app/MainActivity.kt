@@ -384,6 +384,15 @@ class MainActivity : TauriActivity() {
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
     webViewRef = webView
+    // 一加 / OPPO 的「小布识屏」（传送门）会抢长按：手指按住卡片 300ms 本该弹菜单、
+    // 继续按住进拖拽，结果系统先一步把屏幕内容 OCR 出来盖住界面。
+    // 把 WebView 自己的长按吃掉并关掉长按震动，能少一大半误触发；
+    // 前端的两段长按走 pointer 事件 + 定时器，不依赖系统 longClick，不受影响。
+    webView.isLongClickable = false
+    webView.setOnLongClickListener { true }
+    webView.isHapticFeedbackEnabled = false
+    webView.settings.setSupportZoom(false)
+    webView.settings.builtInZoomControls = false
     // 悬浮窗被用户✕关掉时，回传 WebView 让前端字幕开关同步复位
     SubtitleOverlayService.jsEvaluator = { js -> webView.post { webView.evaluateJavascript(js, null) } }
     // 覆盖安装后最怕 WebView 还端着旧 index.html；内嵌资源直接禁用缓存，启动即是最新包内容

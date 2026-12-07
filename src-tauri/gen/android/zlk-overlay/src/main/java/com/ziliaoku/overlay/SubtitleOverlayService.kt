@@ -596,18 +596,27 @@ class SubtitleOverlayService : Service() {
         colorRow.addView(label("字色").apply { setPadding(0, 0, dp(10), 0) })
         swatchViews.clear()
         for (c in SWATCHES) {
+            // 视觉 34dp 的圆，外面套 48dp 的点击区：
+            // 34dp 在手里根本点不准，无障碍规范要求热区不小于 48dp。
+            val hit = android.widget.FrameLayout(this).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginEnd = dp(2) }
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    fontColor = c; applyPersonalization(); saveUiPrefs()
+                }
+            }
             val dot = View(this).apply {
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
                     setColor(c)
                 }
-                layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(14) }
-                setOnClickListener {
-                    fontColor = c; applyPersonalization(); saveUiPrefs()
-                }
+                layoutParams = android.widget.FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER)
+                isClickable = false
             }
             swatchViews.add(dot)
-            colorRow.addView(dot)
+            hit.addView(dot)
+            colorRow.addView(hit)
         }
 
         panel.addView(fontRow)
