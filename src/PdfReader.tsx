@@ -163,7 +163,19 @@ export function PdfReader({ blob, documentId, onProgress }: { blob: Blob; docume
   const [loading, setLoading] = useState(true)
   const [zoom, setZoom] = useState(100)
   const reportedProgress = useRef(-1)
-  const [mode, setMode] = useState<ReaderMode>('single')
+  // 首次打开默认连续滚动（单页只能看到一屏，翻页还得点按钮）；用户手动切过一次就按用户的选择
+  // key 带 v2：老键里可能残留过旧版本的 single，不能让它把新默认顶回去
+  const [mode, setModeState] = useState<ReaderMode>(() => {
+    try {
+      const saved = localStorage.getItem('ziliaoku-reader-mode-v2')
+      if (saved === 'single' || saved === 'double' || saved === 'scroll') return saved
+    } catch { }
+    return 'scroll'
+  })
+  const setMode = useCallback((next: ReaderMode) => {
+    setModeState(next)
+    try { localStorage.setItem('ziliaoku-reader-mode-v2', next) } catch { }
+  }, [])
   const [activeTool, setActiveTool] = useState<AnnotationTool>('select')
   // 最后一笔落在哪一页：双页模式撤销/清空都作用于这一页，不能再拿左页页码顶替（A02）
   const [annotPage, setAnnotPage] = useState(1)
@@ -257,11 +269,13 @@ export function PdfReader({ blob, documentId, onProgress }: { blob: Blob; docume
         if (!live) return
         setPdf(result); setLoading(false)
         if (saved) {
-          // 接着上次读：布局 / 缩放 / 页码都恢复
-          setMode(saved.mode); setZoom(saved.zoom)
+          // 接着上次读：只恢复页码和缩放。版式不再沿用旧记录——
+          // 老版本默认单页，一旦沿用，用户永远看不到新的连续滚动
+          setZoom(saved.zoom)
+          const effective = mode
           const target = Math.max(1, Math.min(result.numPages, saved.page))
-          setPage(saved.mode === 'double' ? target - ((target - 1) % 2) : target)
-          if (saved.mode === 'scroll') pendingScroll.current = target
+          setPage(effective === 'double' ? target - ((target - 1) % 2) : target)
+          if (effective === 'scroll') pendingScroll.current = target
         }
         // 预取每页高宽比（pdf.js 会缓存页对象，后面真正渲染不用再解析）
         void Promise.all(Array.from({ length: result.numPages }, (_, index) => result.getPage(index + 1).then(item => {
