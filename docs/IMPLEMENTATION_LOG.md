@@ -353,3 +353,9 @@ T Java_com_k2fsa_sherpa_onnx_SpeakerEmbeddingManager_verify
 改法在 `src/Reader.css` 补三段高度链。真机量：viewport 574/5820，可滚动。
 
 ---
+## 2026-12-08 · 1.0.38 星标切页会「动一下」
+
+原因：`ux-pop` 缩放动画绑在 `.is-starred` 状态上，换页重挂载就重播。
+改成 `:active` 触发，只在按下时弹。实测切页后 `animationName=none`、无运行中动画。
+
+---

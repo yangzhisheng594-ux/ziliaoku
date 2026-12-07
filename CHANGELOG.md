@@ -1,5 +1,18 @@
 # 更新日志
 
+## 1.0.38 — 星标不再随换页重播「弹一下」
+
+### 病根
+- `UxMotion.css` 给 `.document-star.is-starred svg` 挂了 `ux-pop`（1 → 1.22 → 1 的缩放），本意是「点收藏时给个反馈」。
+- 但 CSS 动画绑在「已收藏」这个状态上，书架每次切页都重新挂载卡片，动画就跟着重播一次——看到的就是星标每切一次页动一下。
+
+### 改法
+- 触发条件从 `.is-starred` 改成 `:active`：只有手指按下去那一刻弹，换页、重进 App 都不再动。
+- 其余动效不动（换页仍是 `.page-content.anim-fade`，0.18s 只改不透明度）。
+
+### 验证（1.0.38 真机）
+- 静止：`getComputedStyle(svg).animationName = none`，`getAnimations().length = 0`。
+- 切到真题再切回书架 60ms 内采样：仍是 `none / 0`，不再有重播。
 ## 1.0.37 — 修 Office 预览「下滑不了」（docx/xlsx/pptx 长文档）
 
 ### 病根
