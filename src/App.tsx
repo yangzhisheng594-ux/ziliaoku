@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type PointerEvent as ReactPointerEvent } from 'react'
+import { createPortal } from 'react-dom'
 import { invoke } from '@tauri-apps/api/core'
 import { ErrorBoundary } from './ErrorBoundary'
 import {
   Archive, ArrowDownUp, BookOpen, Check, ChevronLeft, ChevronRight, ClipboardList,
   FileImage, FilePlus2, FileText, Folder, FolderOpen, GraduationCap, Grid2X2, MessageCircle,
-  Home, Info, Library, List, Menu, Mic, MoreHorizontal, NotebookPen, Plus, Power, QrCode, Repeat2, Search, Settings2,
-  Upload, X, Trash2, RotateCcw, Star, StarOff, Pin, PinOff,
+  Home, Info, Library, List, ListChecks, Menu, Mic, MoreHorizontal, NotebookPen, Pencil, Plus, Power, QrCode, Repeat2, Search, Settings2,
+  Upload, UserRound, X, Trash2, RotateCcw, Star, StarOff, Pin, PinOff,
 } from 'lucide-react'
 import {
   deleteDocument, deleteNote, deleteShelf, getDocuments, getNotes, getShelves, hashFile,
@@ -35,7 +36,6 @@ import './WeReadSkin.css'
 import './UxMotion.css'
 import { Skeleton } from './Skeleton'
 import { Loading } from './Loading'
-import { ShelfNavIcon } from './ShelfNavIcon'
 import { PdfReader } from './PdfReader'
 import { FormatReader } from './FormatReader'
 import { OfficeReader } from './OfficeReader'
@@ -57,11 +57,11 @@ const navItems: { id: Page; label: string; icon: typeof Home }[] = [
 ]
 
 const RELEASE_NOTES = [
-  '新增「真题」：套题计时作答，整套交卷才出答案',
-  '新增「错题本」「收藏」，错题自动进「我的复习」',
-  '新增「我的复习」：已读 / 再看 / 再读 三态标记',
-  '导入前先确认，取消就不落库',
-  'Word、Excel、PPT 仍交给 WPS，PDF / 图片 / TXT 在 App 内直看',
+  '置顶真的会沉到第一位了（以前只多一个角标，位置纹丝不动）',
+  '多选终于有操作栏：全选 / 已选几份 / 退出 / 删除，固定在底部，不再被藏起来',
+  '上滑滑动彻底放开：删掉了那套一按下就全局锁滚动的逻辑，现在随时能滑',
+  '卡片右上角 ⋯ 是菜单唯一入口：点卡片直接打开，长按只负责拖拽',
+  '资料库页顶部让开状态栏；卡片标题最多两行，不再钻出卡片压住下一行',
 ]
 
 const coverColors = ['cover-blue', 'cover-green', 'cover-rose', 'cover-ink', 'cover-lilac', 'cover-mint']
@@ -136,6 +136,10 @@ function App() {
   const [importLabel, setImportLabel] = useState('')
   const [trashTarget, setTrashTarget] = useState<DocumentRecord | null>(null)
   const [tileMenu, setTileMenu] = useState<{ document: DocumentRecord; x: number; y: number; at: number } | null>(null)
+  const [renameTarget, setRenameTarget] = useState<DocumentRecord | null>(null)
+  const [renameDraft, setRenameDraft] = useState('')
+  /** 长按菜单点「多选」时把要选中的那份带进资料库页：一次点选直达，不用再找多选按钮。 */
+  const [selectRequest, setSelectRequest] = useState<string | null>(null)
   // 侧栏/底栏换页动效：同一组内滑动，跨组淡入淡出
   const prevGroup = useRef(navGroup(page))
   const pageAnim = useMemo(() => {
@@ -500,6 +504,29 @@ function App() {
     setToast(flag === 'starredAt' ? (value ? '已加星标' : '已取消星标') : (value ? '已置顶' : '已取消置顶'))
   }
 
+  /**
+   * 重命名只改显示名，不动后缀：用户把「高数.pdf」改成「高数第一章」也该还是 PDF。
+   * 只有他明确敲了新的 .xxx 才按新的来，防止手误会把文件类型改坏。
+   */
+  const renameDocument = async () => {
+    const target = renameTarget
+    if (!target) return
+    const typed = renameDraft.trim()
+    if (!typed) { setToast('名字不能为空'); return }
+    const oldExt = target.extension || (target.name.includes('.') ? target.name.split('.').pop() ?? '' : '')
+    const hasExt = /\.[^./\\]{1,8}$/.test(typed)
+    const name = hasExt || !oldExt ? typed : `${typed}.${oldExt}`
+    if (name === target.name) { setRenameTarget(null); return }
+    try {
+      await putDocument({ ...target, name })
+      await reload()
+      setToast('已重命名')
+      setRenameTarget(null)
+    } catch {
+      setToast('重命名失败，名字可能已存在')
+    }
+  }
+
   /** 我的复习：资料侧三态标记。再点一次同一个状态就是取消，恢复成没标过。 */
   const markDocumentReview = async (document: DocumentRecord, status: ReviewStatus | null) => {
     await putDocument({ ...document, reviewStatus: status, reviewedAt: status ? Date.now() : null })
@@ -594,7 +621,7 @@ function App() {
           {booting ? <Skeleton variant="grid" rows={8} /> : <>
           {page === 'home' && <HomePage documents={filteredDocuments} shelves={shelves} search={search} onSearch={setSearch} onImport={() => setImportMenu(true)} onOpen={document => void openDocument(document)} onToggleStar={document => void toggleDocumentFlag(document, 'starredAt')} onLongPress={(document, x, y) => setTileMenu({ document, x, y, at: Date.now() })} onMenuClose={() => setTileMenu(null)} onNavigate={setPage} />}
           {page === 'shelf' && <section><PageHeading title={selectedShelf ? shelves.find(shelf => shelf.id === selectedShelf)?.name ?? '我的书架' : '我的书架'} actions={<button className="button button-secondary" onClick={() => { setDraftName(''); setModal('shelf') }}><Plus size={16} />新建书架</button>} /><div className="shelf-grid">{shelves.map((shelf, index) => <button key={shelf.id} className={`shelf-card ${selectedShelf === shelf.id ? 'selected' : ''}`} onClick={() => setSelectedShelf(selectedShelf === shelf.id ? null : shelf.id)}><div className={`shelf-cover shelf-art-${index % 6}`}><span>{shelf.name.slice(0, 1)}</span><div className="shelf-books"><i /><i /><i /></div></div><b>{shelf.name}</b><small>{liveDocuments.filter(document => document.shelfIds.includes(shelf.id)).length} 份资料</small><button className="shelf-remove" aria-label={`删除${shelf.name}`} onClick={event => { event.stopPropagation(); if (!window.confirm(`删除书架「${shelf.name}」？书架里的资料不会被删除。`)) return; void deleteShelf(shelf.id).then(reload); if (selectedShelf === shelf.id) setSelectedShelf(null) }}><MoreHorizontal size={17} /></button></button>)}</div>{selectedShelf && <div className="shelf-filter-label"><span>书架内资料</span><button onClick={() => setSelectedShelf(null)}>清除筛选 <X size={14} /></button></div>}<DocumentCollection documents={filteredDocuments} mode={viewMode} onMode={setViewMode} onOpen={document => void openDocument(document)} onToggleStar={document => void toggleDocumentFlag(document, 'starredAt')} onLongPress={(document, x, y) => setTileMenu({ document, x, y, at: Date.now() })} emptyTitle={selectedShelf ? '这个书架还没有资料' : '还没有资料'} emptyAction={() => pickFiles()} /></section>}
-          {page === 'documents' && <DocumentsShelf documents={filteredDocuments} mode={viewMode} onMode={setViewMode} onOpen={document => void openDocument(document)} onToggleStar={document => void toggleDocumentFlag(document, 'starredAt')} onLongPress={(document, x, y) => setTileMenu({ document, x, y, at: Date.now() })} onMenuClose={() => setTileMenu(null)} search={search} onImport={() => pickFiles()} onBatchTrash={batchMoveToTrash} />}
+          {page === 'documents' && <DocumentsShelf documents={filteredDocuments} mode={viewMode} onMode={setViewMode} onOpen={document => void openDocument(document)} onToggleStar={document => void toggleDocumentFlag(document, 'starredAt')} onLongPress={(document, x, y) => setTileMenu({ document, x, y, at: Date.now() })} onMenuClose={() => setTileMenu(null)} search={search} onImport={() => pickFiles()} onBatchTrash={batchMoveToTrash} selectRequest={selectRequest} onSelectRequestDone={() => setSelectRequest(null)} />}
           {page === 'import' && <ImportPage busy={busy} onBack={() => setPage('home')} onLocalImport={() => pickFiles()} onScanDevice={scanLocalDocs} canScanDevice={Boolean((window as unknown as { LocalFiles?: unknown }).LocalFiles)} />}
           {page === 'courses' && <CoursesPage courses={courseNames} documents={liveDocuments} onBack={() => setPage('import')} onCreate={() => { setDraftName(''); setModal('course') }} onSelect={setSelectedCourse} selectedCourse={selectedCourse} onImport={() => pickFiles()} onOpen={document => void openDocument(document)} onRainImport={async (file, course) => { if (!await importFiles([file], course)) throw new Error("保存失败") }} />}
           {page === 'notes' && <NotesPage notes={filteredNotes} documents={liveDocuments} onCreate={() => { setSelectedNote(null); setDraftNoteTitle(''); setDraftNoteContent(''); setModal('note') }} onEdit={note => { setSelectedNote(note); setDraftNoteTitle(note.title); setDraftNoteContent(note.content); setModal('note') }} onDelete={note => { if (window.confirm(`删除笔记「${note.title}」？删除后不能恢复。`)) void deleteNote(note.id).then(reload) }} onExport={exportNote} />}
@@ -624,12 +651,14 @@ function App() {
         {localDocs.files.length > 0 && <ul className="local-docs-list">{localDocs.files.map(file => { const ext = (file.ext || file.name.split('.').pop() || '').toLowerCase(); return <li key={file.path}><button onClick={() => importLocalDocs([file.path])}><span className={`local-doc-icon kind-${docKind(ext)}`}>{(ext || 'file').slice(0, 4).toUpperCase()}</span><span className="local-doc-meta"><b>{file.name}</b><small>{humanSize(file.size)} · {new Date(file.mtime).toLocaleDateString('zh-CN')}</small></span><ChevronRight size={18} className="local-doc-chevron" /></button></li> })}</ul>}
       </div></div>}
       {trashTarget && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setTrashTarget(null) }}><div className="modal confirm-modal" role="dialog" aria-modal="true"><div className="modal-heading"><div><h2>移入最近删除？</h2><p>《{trashTarget.name}》会从书架移除，可在「我 → 最近删除」里恢复。</p></div><button className="icon-button" aria-label="取消" onClick={() => setTrashTarget(null)}><X size={18} /></button></div><div className="confirm-actions"><button className="button button-secondary" onClick={() => setTrashTarget(null)}>取消</button><button className="button button-danger" onClick={() => void moveToTrash(trashTarget)}><Trash2 size={15} />移入删除</button></div></div></div>}
+      {renameTarget && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setRenameTarget(null) }}><div className="modal" role="dialog" aria-modal="true"><div className="modal-heading"><div><h2>重命名</h2><p>原名《{renameTarget.name}》，只改显示名，不动文件本身。</p></div><button className="icon-button" aria-label="取消" onClick={() => setRenameTarget(null)}><X size={18} /></button></div><label className="field-label">新名字<input autoFocus value={renameDraft} onChange={event => setRenameDraft(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') void renameDocument() }} placeholder="输入新的名字" /></label><div className="modal-footer"><button className="button button-secondary" onClick={() => setRenameTarget(null)}>取消</button><button className="button button-primary" onClick={() => void renameDocument()}><Check size={16} />保存</button></div></div></div>}
       {busy && importLabel && <div className="import-progress-toast" role="status"><Loading size="sm" /><span>正在导入<b>{importLabel}</b></span></div>}
       {opening && <div className="opening-overlay" role="status" aria-live="polite"><div className="opening-card"><Loading size="lg" /><span>正在打开…</span></div></div>}
       {tileMenu && <><button className="context-scrim" aria-label="关闭菜单" onClick={() => { if (Date.now() - tileMenu.at < 260) return; setTileMenu(null) }} onContextMenu={event => { event.preventDefault(); setTileMenu(null) }} /><div className="context-menu" onClickCapture={event => { if (Date.now() - tileMenu.at < 260) { event.preventDefault(); event.stopPropagation() } }} style={{ left: Math.max(10, Math.min(tileMenu.x - 55, window.innerWidth - 160)), top: Math.max(10, Math.min(tileMenu.y - 20, window.innerHeight - 230)) }}>
-        <button onClick={() => { const doc = tileMenu.document; setTileMenu(null); void openDocument(doc) }}><BookOpen size={16} />打开</button>
+        <button onClick={() => { const doc = tileMenu.document; setTileMenu(null); setRenameDraft(doc.name.replace(/\.[^./\\]+$/, '')); setRenameTarget(doc) }}><Pencil size={16} />重命名</button>
         <button onClick={() => { const doc = tileMenu.document; setTileMenu(null); void toggleDocumentFlag(doc, 'starredAt') }}>{tileMenu.document.starredAt ? <><StarOff size={16} />取消收藏</> : <><Star size={16} />收藏</>}</button>
         <button onClick={() => { const doc = tileMenu.document; setTileMenu(null); void toggleDocumentFlag(doc, 'pinnedAt') }}>{tileMenu.document.pinnedAt ? <><PinOff size={16} />取消置顶</> : <><Pin size={16} />置顶</>}</button>
+        <button onClick={() => { const doc = tileMenu.document; setTileMenu(null); setPage('documents'); setSelectRequest(doc.id) }}><ListChecks size={16} />多选</button>
         <button className="danger" onClick={() => { const doc = tileMenu.document; setTileMenu(null); setTrashTarget(doc) }}><Trash2 size={16} />删除</button>
       </div></>}
       {pendingImport && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) { pendingImportRef.current = null; setPendingImport(null) } }}><div className="modal import-confirm-modal" role="dialog" aria-modal="true">
@@ -650,7 +679,7 @@ function App() {
       {showSelfCheck && build && <div className="modal-backdrop"><div className="modal selfcheck-modal" role="dialog" aria-modal="true"><div className="modal-heading"><div><h2>版本自检</h2><p>先确认你用的是这次装的包</p></div><button className="icon-button" aria-label="关闭" onClick={() => { localStorage.setItem('zlk-selfcheck', build.versionName); setShowSelfCheck(false) }}><X size={18} /></button></div><ul className="update-notes"><li>界面版本：{__APP_VERSION__}</li><li>安装包版本：{build.versionName}</li><li>包名：{build.packageName}</li></ul>{build.versionName !== __APP_VERSION__ ? <p className="selfcheck-bad">安装包已经是 {build.versionName}，界面还停在 {__APP_VERSION__}，说明读的是旧缓存：点「清缓存并重启」即可。</p> : <p className="selfcheck-ok">界面与安装包一致，可以正常使用。</p>}<div className="modal-footer">{build.versionName !== __APP_VERSION__ && <button className="button button-secondary" onClick={() => clearWebCache()}>清缓存并重启</button>}<button className="button button-primary" onClick={() => { localStorage.setItem('zlk-selfcheck', build.versionName); setShowSelfCheck(false) }}><Check size={16} />我知道了</button></div></div></div>}
       {showUpdate && <div className="modal-backdrop"><div className="modal update-modal" role="dialog" aria-modal="true"><div className="modal-heading"><div><h2>更新到 {__APP_VERSION__}</h2><p>本次新增功能</p></div><button className="icon-button" aria-label="关闭" onClick={() => { localStorage.setItem('ziliaoku-last-version', __APP_VERSION__); setShowUpdate(false) }}><X size={18} /></button></div><ul className="update-notes">{RELEASE_NOTES.map(note => <li key={note}>{note}</li>)}</ul><div className="modal-footer"><span>音频、笔记、资料只存本机</span><button className="button button-primary" onClick={() => { localStorage.setItem('ziliaoku-last-version', __APP_VERSION__); setShowUpdate(false) }}><Check size={16} />知道了</button></div></div></div>}
       {toast && <div className="toast"><Check size={16} />{toast}</div>}
-      <nav className="mobile-tabbar"><button className={['home', 'shelf', 'documents', 'courses', 'import'].includes(page) ? 'active' : ''} onClick={() => setPage('home')}><ShelfNavIcon kind="book" /><span>书架</span></button><button className={page === 'quiz' ? 'active' : ''} onClick={() => setPage('quiz')}><ClipboardList size={20} /><span>真题</span></button><button className={page === 'record' ? 'active' : ''} onClick={() => setPage('record')}><Mic size={20} /><span>录音</span></button><button className={['settings', 'notes', 'trash'].includes(page) ? 'active' : ''} onClick={() => setPage('settings')}><ShelfNavIcon kind="person" /><span>我</span></button></nav>
+      <nav className="mobile-tabbar"><button className={['home', 'shelf', 'documents', 'courses', 'import'].includes(page) ? 'active' : ''} onClick={() => setPage('home')}><BookOpen size={24} strokeWidth={1.7} /><span>书架</span></button><button className={page === 'quiz' ? 'active' : ''} onClick={() => setPage('quiz')}><ClipboardList size={24} strokeWidth={1.7} /><span>真题</span></button><button className={page === 'record' ? 'active' : ''} onClick={() => setPage('record')}><Mic size={24} strokeWidth={1.7} /><span>录音</span></button><button className={['settings', 'notes', 'trash'].includes(page) ? 'active' : ''} onClick={() => setPage('settings')}><UserRound size={24} strokeWidth={1.7} /><span>我</span></button></nav>
     </div>
   )
 }
@@ -661,7 +690,6 @@ function PageHeading({ title, subtitle, actions }: { title: string; subtitle?: s
 
 // 书架/资料库共用：第一段长按弹菜单，继续按住才进拖拽；浮层跟手，其余卡片按静态槽位让位（手机桌面同款）
 const MENU_HOLD_MS = 380
-const DRAG_HOLD_EXTRA_MS = 520
 
 function useGridReorder(enabled: boolean, opts?: { onMenu?: (id: string, x: number, y: number) => void; onMenuClose?: () => void }) {
   const [order, setOrder] = useState<string[]>(() => { try { const v = JSON.parse(localStorage.getItem('ziliaoku-shelf-order') || '[]'); return Array.isArray(v) ? v : [] } catch { return [] } })
@@ -685,11 +713,18 @@ function useGridReorder(enabled: boolean, opts?: { onMenu?: (id: string, x: numb
 
   const tileOf = (id: string) => gridRef.current?.querySelector<HTMLElement>(`[data-doc-id="${id}"]`) ?? null
 
-  // 按住期间必须挡住浏览器滚动判定：不然手指一挪就被判成滑动，pointercancel 直接把拖拽掐了。
-  // touch-action 只能在手势开始前生效，所以用非 passive 的 touchmove 拦。
-  const blockScroll = (event: TouchEvent) => { if (event.cancelable) event.preventDefault() }
-  const lockScroll = () => document.addEventListener('touchmove', blockScroll, { passive: false })
-  const unlockScroll = () => document.removeEventListener('touchmove', blockScroll)
+  // 滚动原则：没在拖拽的时候，一根手指都不许拦，页面必须能自由滑。
+  // 以前是 pointerdown 就全局锁 touchmove、等 pointerup 解锁，结果抬手事件一旦被系统手势（小布识屏）吃掉，
+  // 锁就永久挂在 document 上，整个 App 所有页面全滑不动——书架、隐私政策、真题全中招。
+  // 现在只认一件事：真的进了拖拽（dragIdRef 有值）才拦 touchmove，避免拖卡片时页面跟着滚。
+  useEffect(() => {
+    const guard = (event: TouchEvent) => {
+      if (!dragIdRef.current) return
+      if (event.cancelable) event.preventDefault()
+    }
+    document.addEventListener('touchmove', guard, { passive: false })
+    return () => document.removeEventListener('touchmove', guard)
+  }, [])
 
   const clearGhost = () => {
     if (ghostRaf.current) { cancelAnimationFrame(ghostRaf.current); ghostRaf.current = 0 }
@@ -705,7 +740,6 @@ function useGridReorder(enabled: boolean, opts?: { onMenu?: (id: string, x: numb
     const p = press.current
     if (p) { window.clearTimeout(p.menuTimer); window.clearTimeout(p.dragTimer) }
     press.current = null
-    unlockScroll()
   }
 
   /** 让位位移只用「按下瞬间抓的静态槽位表」计算，绝不读动画中的实时 rect——那是上下拖时左右乱晃的根因。 */
@@ -807,26 +841,14 @@ function useGridReorder(enabled: boolean, opts?: { onMenu?: (id: string, x: numb
     stopPress()
     clearGhost()
     suppressClick.current = false
-    lockScroll()
     const p = { id, x: event.clientX, y: event.clientY, pointerId: event.pointerId, stage: 0 as 0 | 1 | 2, menuTimer: 0, dragTimer: 0 }
-    // 第一段：短按够时长 → 弹原来的「打开/收藏/置顶/删除」菜单
-    p.menuTimer = window.setTimeout(() => {
+    // 长按只有一个用途：拖拽排序。功能菜单走卡片右上角的「⋯」，不再抢长按手势。
+    // 以前是两段（380ms 弹菜单、再 520ms 进拖拽），手指一动就被判成滑走，长按到底能不能拖全看运气。
+    p.dragTimer = window.setTimeout(() => {
       if (press.current !== p) return
-      p.stage = 1
-      // 菜单一弹会盖住全屏，必须把指针抓在网格上，否则后续 move 全被遮罩吞掉、永远进不了拖拽
-      try { gridRef.current?.setPointerCapture(p.pointerId) } catch { /* 指针已抬起就算了 */ }
-      if (navigator.vibrate) navigator.vibrate(8)
-      optsRef.current?.onMenu?.(id, p.x, p.y)
-      // 松手时会跟一次 click，必须吞掉，否则弹完菜单又顺手打开了文件
+      p.stage = 2
       suppressClick.current = true
-      window.setTimeout(() => { if (press.current === null || press.current.stage < 2) suppressClick.current = false }, 600)
-      // 第二段：菜单弹出后继续按住 → 才进拖拽
-      p.dragTimer = window.setTimeout(() => {
-        if (press.current !== p) return
-        p.stage = 2
-        suppressClick.current = true
-        armDrag(id)
-      }, DRAG_HOLD_EXTRA_MS)
+      armDrag(id)
     }, MENU_HOLD_MS)
     press.current = p
   }
@@ -898,7 +920,9 @@ function HomePage({ documents, shelves, search, onSearch, onImport, onOpen, onTo
     if (sort === 'progress') return b.progress - a.progress || b.importedAt - a.importedAt
     if (sort === 'name') return a.name.localeCompare(b.name, 'zh-CN')
     if (sort === 'category') return (a.course || '个人资料').localeCompare(b.course || '个人资料', 'zh-CN') || a.name.localeCompare(b.name, 'zh-CN')
-    return drag.orderIndex(a.id) - drag.orderIndex(b.id) || b.importedAt - a.importedAt
+    // 置顶要真的沉到最前面，收藏其次，剩下的才按用户拖拽的顺序。
+    // 以前只认 orderIndex，点了「置顶」只是多一个角标、位置纹丝不动，等于没用。
+    return (flagOrder(b) - flagOrder(a)) || drag.orderIndex(a.id) - drag.orderIndex(b.id) || b.importedAt - a.importedAt
   })
   const sortOptions: { id: typeof sort; label: string }[] = [
     { id: 'default', label: '默认' }, { id: 'progress', label: '进度' }, { id: 'name', label: '书名' }, { id: 'category', label: '分类' },
@@ -938,12 +962,19 @@ function humanSize(bytes: number) {
   return `${Math.max(1, Math.round(bytes / 1024))} KB`
 }
 
-function DocumentsShelf({ documents, mode, onMode, onOpen, onToggleStar, onLongPress, onMenuClose, search, onImport, onBatchTrash }: { documents: DocumentRecord[]; mode: ViewMode; onMode: (mode: ViewMode) => void; onOpen: (document: DocumentRecord) => void; onToggleStar: (document: DocumentRecord) => void; onLongPress: (document: DocumentRecord, x: number, y: number) => void; onMenuClose: () => void; search: string; onImport: () => void; onBatchTrash: (documents: DocumentRecord[]) => Promise<void> }) {
+function DocumentsShelf({ documents, mode, onMode, onOpen, onToggleStar, onLongPress, onMenuClose, search, onImport, onBatchTrash, selectRequest, onSelectRequestDone }: { documents: DocumentRecord[]; mode: ViewMode; onMode: (mode: ViewMode) => void; onOpen: (document: DocumentRecord) => void; onToggleStar: (document: DocumentRecord) => void; onLongPress: (document: DocumentRecord, x: number, y: number) => void; onMenuClose: () => void; search: string; onImport: () => void; onBatchTrash: (documents: DocumentRecord[]) => Promise<void>; selectRequest?: string | null; onSelectRequestDone?: () => void }) {
   const [activeCourse, setActiveCourse] = useState('全部')
   // 多选删除：只走「移入最近删除」，不给永久删除开后门
   const [selectMode, setSelectMode] = useState(false)
   const [picked, setPicked] = useState<string[]>([])
   const [batchBusy, setBatchBusy] = useState(false)
+  // 长按菜单里的「多选」把目标 id 带进来，进页面就选中那一份
+  useEffect(() => {
+    if (!selectRequest) return
+    setSelectMode(true)
+    setPicked([selectRequest])
+    onSelectRequestDone?.()
+  }, [selectRequest, onSelectRequestDone])
   const courses = useMemo(() => [...new Set(documents.map(document => document.course).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh-CN')), [documents])
   useEffect(() => { if (activeCourse !== '全部' && !courses.includes(activeCourse)) setActiveCourse('全部') }, [activeCourse, courses])
   const docRef = useRef(documents)
@@ -955,7 +986,8 @@ function DocumentsShelf({ documents, mode, onMode, onOpen, onToggleStar, onLongP
   const visible = useMemo(() => [...documents].sort((a, b) => {
     const manual = drag.orderIndex(a.id) - drag.orderIndex(b.id)
     const flag = flagOrder(b) - flagOrder(a)
-    return manual || flag || (a.course || '个人资料').localeCompare(b.course || '个人资料', 'zh-CN') || b.importedAt - a.importedAt
+    // 置顶/收藏必须压过手动顺序，否则拖过一次之后「置顶」就再也排不到最前。
+    return flag || manual || (a.course || '个人资料').localeCompare(b.course || '个人资料', 'zh-CN') || b.importedAt - a.importedAt
   }).filter(document => activeCourse === '全部' || document.course === activeCourse), [documents, activeCourse, drag.orderIndex])
   const exitSelect = () => { setSelectMode(false); setPicked([]) }
   const togglePick = (document: DocumentRecord) => setPicked(previous => previous.includes(document.id) ? previous.filter(id => id !== document.id) : [...previous, document.id])
@@ -966,15 +998,16 @@ function DocumentsShelf({ documents, mode, onMode, onOpen, onToggleStar, onLongP
     setBatchBusy(true)
     try { await onBatchTrash(targets); exitSelect() } finally { setBatchBusy(false) }
   }
-  return <section className="documents-shelf reference-library">
+  return <section className={`documents-shelf reference-library${selectMode ? ' is-selecting' : ''}`}>
     <div className="reference-library-heading"><div><span className="eyebrow">我的学习空间</span><h1>资料库</h1></div><span className="reference-library-count">{documents.length} 份资料</span></div>
     <div className="reference-category-tabs" role="tablist" aria-label="课程分类"><button className={activeCourse === '全部' ? 'active' : ''} role="tab" aria-selected={activeCourse === '全部'} onClick={() => setActiveCourse('全部')}>全部</button>{courses.map(course => <button key={course} className={activeCourse === course ? 'active' : ''} role="tab" aria-selected={activeCourse === course} onClick={() => setActiveCourse(course)}>{course}</button>)}</div>
-    {selectMode ? <div className="reference-library-tools batch-toolbar">
+    {selectMode && createPortal(<div className="select-action-bar">
       <button className="text-button" onClick={() => setPicked(picked.length === visible.length ? [] : visible.map(document => document.id))}>{picked.length === visible.length ? '取消全选' : '全选'}</button>
       <span>已选 {picked.length} 份</span>
-      <button className="button button-danger" disabled={!picked.length || batchBusy} onClick={() => void runBatchTrash()}><Trash2 size={15} />{batchBusy ? '处理中…' : '移入最近删除'}</button>
-      <button className="button button-secondary" onClick={exitSelect}>退出多选</button>
-    </div> : <div className="reference-library-tools"><span>{activeCourse === '全部' ? '全部课程' : activeCourse}</span><div className="view-switch"><button title="封面视图" aria-label="封面视图" className={mode === 'cover' ? 'active' : ''} onClick={() => onMode('cover')}><BookOpen size={16} /></button><button title="网格视图" aria-label="网格视图" className={mode === 'grid' ? 'active' : ''} onClick={() => onMode('grid')}><Grid2X2 size={16} /></button><button title="列表视图" aria-label="列表视图" className={mode === 'list' ? 'active' : ''} onClick={() => onMode('list')}><List size={16} /></button><button title="多选" aria-label="多选" onClick={() => setSelectMode(true)}><Check size={16} /></button></div></div>}
+      <button className="button button-secondary" onClick={exitSelect}>退出</button>
+      <button className="button button-danger" disabled={!picked.length || batchBusy} onClick={() => void runBatchTrash()}><Trash2 size={15} />{batchBusy ? '处理中…' : '删除'}</button>
+    </div>, document.body)}
+    {selectMode ? null : <div className="reference-library-tools"><span>{activeCourse === '全部' ? '全部课程' : activeCourse}</span><div className="view-switch"><button title="封面视图" aria-label="封面视图" className={mode === 'cover' ? 'active' : ''} onClick={() => onMode('cover')}><BookOpen size={16} /></button><button title="网格视图" aria-label="网格视图" className={mode === 'grid' ? 'active' : ''} onClick={() => onMode('grid')}><Grid2X2 size={16} /></button><button title="列表视图" aria-label="列表视图" className={mode === 'list' ? 'active' : ''} onClick={() => onMode('list')}><List size={16} /></button><button title="多选" aria-label="多选" onClick={() => setSelectMode(true)}><Check size={16} /></button></div></div>}
     {visible.length ? <div ref={drag.gridRef} className={`document-grid mode-${mode} reference-book-grid${drag.dragId ? ' is-dragging' : ''}`} {...drag.gridProps}>{visible.map((document, index) => <DocumentTile key={document.id} document={document} index={index} onOpen={selectMode ? togglePick : d => drag.handleOpen(d, onOpen)} onToggleStar={onToggleStar} onLongPress={selectMode ? () => undefined : onLongPress} selectMode={selectMode} selected={picked.includes(document.id)} dragManaged={!selectMode} isDragging={drag.dragId === document.id} />)}{!selectMode && <button className="reference-add-book" onClick={onImport} aria-label="添加资料"><Plus size={30} strokeWidth={1.3} /><span>添加资料</span></button>}</div> : <EmptyState title={search ? '没找到相关资料' : activeCourse === '全部' ? '还没有资料' : '这门课还没有课件'} action={onImport} />}
   </section>
 }
@@ -1040,7 +1073,7 @@ function DocumentTile({ document, index, onOpen, onToggleStar, onLongPress, sele
     onPointerUp={() => window.clearTimeout(pressTimer.current)}
     onPointerCancel={() => window.clearTimeout(pressTimer.current)}
     onContextMenu={event => { event.preventDefault(); if (dragManaged) return; onLongPress?.(document, event.clientX, event.clientY) }}
-    onDragStart={event => event.preventDefault()}><div className={`document-cover ${colorClass} ${coverUrl ? 'has-real-cover' : ''}`}>{document.pinnedAt && <span className="tile-flag tile-flag-pin">置顶</span>}{coverUrl ? <><img className="real-document-cover" src={coverUrl} alt="" />{coursePdf && <div className="course-cover-title"><span>{courseMeta.chapter || '课件'}</span><strong>{courseMeta.title}</strong></div>}</> : <><div className="cover-topline"><span>{document.extension.toUpperCase()}</span><button type="button" className="tile-more" aria-label="更多操作" onClick={event => { event.stopPropagation(); onLongPress?.(document, event.clientX, event.clientY) }}><MoreHorizontal size={16} /></button></div><div className="cover-decoration">{icon}</div><div className="cover-title">{document.name.replace(/\.[^.]+$/, '').slice(0, 30)}</div><div className="cover-footer"><span>{document.course || '个人资料'}</span><span className="cover-rule" /></div></>}{document.progress > 0 && <div className="reading-progress"><i style={{ width: `${document.progress}%` }} /></div>}</div><div className="document-info"><b title={document.name}>{coursePdf ? courseMeta.title : document.name.replace(/\.[^.]+$/, '')}</b><span>{coursePdf ? `${courseMeta.chapter || '课件'} · ${document.course}` : document.course || formatDate(document.lastReadAt ?? document.importedAt)}</span></div></button>{onToggleStar && <button type="button" className={`document-star${document.starredAt ? ' is-starred' : ''}`} aria-label={document.starredAt ? `取消收藏${document.name}` : `收藏${document.name}`} aria-pressed={Boolean(document.starredAt)} title={document.starredAt ? '取消收藏' : '收藏'} onClick={event => { event.stopPropagation(); onToggleStar(document) }}><Star size={15} fill={document.starredAt ? 'currentColor' : 'none'} /></button>}</div>
+    onDragStart={event => event.preventDefault()}><div className={`document-cover ${colorClass} ${coverUrl ? 'has-real-cover' : ''}`}>{document.pinnedAt && <span className="tile-flag tile-flag-pin">置顶</span>}{coverUrl ? <><img className="real-document-cover" src={coverUrl} alt="" />{coursePdf && <div className="course-cover-title"><span>{courseMeta.chapter || '课件'}</span><strong>{courseMeta.title}</strong></div>}</> : <><div className="cover-topline"><span>{document.extension.toUpperCase()}</span></div><div className="cover-decoration">{icon}</div><div className="cover-title">{document.name.replace(/\.[^.]+$/, '').slice(0, 30)}</div><div className="cover-footer"><span>{document.course || '个人资料'}</span><span className="cover-rule" /></div></>}{document.progress > 0 && <div className="reading-progress"><i style={{ width: `${document.progress}%` }} /></div>}</div><div className="document-info"><b title={document.name}>{coursePdf ? courseMeta.title : document.name.replace(/\.[^.]+$/, '')}</b><span>{coursePdf ? `${courseMeta.chapter || '课件'} · ${document.course}` : document.course || formatDate(document.lastReadAt ?? document.importedAt)}</span></div></button>{onToggleStar && <button type="button" className={`document-star${document.starredAt ? ' is-starred' : ''}`} aria-label={document.starredAt ? `取消收藏${document.name}` : `收藏${document.name}`} aria-pressed={Boolean(document.starredAt)} title={document.starredAt ? '取消收藏' : '收藏'} onClick={event => { event.stopPropagation(); onToggleStar(document) }}><Star size={15} fill={document.starredAt ? 'currentColor' : 'none'} /></button>}{onLongPress && !selectMode && <button type="button" className="tile-more" aria-label={`${document.name} 更多操作`} title="更多" onClick={event => { event.stopPropagation(); const rect = event.currentTarget.getBoundingClientRect(); onLongPress(document, rect.left + rect.width / 2, rect.top + rect.height / 2) }}><MoreHorizontal size={18} /></button>}</div>
 }
 
 function TrashPage({ documents, onRestore, onPurge, onBack }: { documents: DocumentRecord[]; onRestore: (document: DocumentRecord) => void; onPurge: (document: DocumentRecord) => void; onBack: () => void }) {
@@ -1380,15 +1413,42 @@ function Reader({ document, shelves, notes, url, onClose, onTrash, onToggleShelf
     const timer = window.setInterval(() => {
       const now = Date.now()
       if (globalThis.document.visibilityState === 'visible' && globalThis.document.hasFocus()) {
+        const delta = Math.min(5, (now - last) / 1000)
+        // 按书累计：每本单独记时长，「阅读时长」页才能一本书一行。
+        const byDoc = JSON.parse(localStorage.getItem('reading-seconds-by-doc') || '{}') as Record<string, number>
+        byDoc[document.id] = (byDoc[document.id] || 0) + delta
+        localStorage.setItem('reading-seconds-by-doc', JSON.stringify(byDoc))
+        // 原有按天统计保留，用于首页/我的总时长。
         const date = new Date().toLocaleDateString('sv-SE')
-        const stored = JSON.parse(localStorage.getItem('reading-seconds') || '{}')
-        stored[date] = (stored[date] || 0) + Math.min(5, (now-last)/1000)
+        const stored = JSON.parse(localStorage.getItem('reading-seconds') || '{}') as Record<string, number>
+        stored[date] = (stored[date] || 0) + delta
         localStorage.setItem('reading-seconds', JSON.stringify(stored))
       }
       last = now
     }, 5000)
     return () => clearInterval(timer)
-  }, [])
+  }, [document.id])
+  // 纯文本/图片阅读器没有分页，靠 pre 的滚动位置记「读到哪」。
+  // 打开时回到上次位置，滚动时防抖写入，这样从「阅读时长」点进来能接着读。
+  useEffect(() => {
+    let cleanup: (() => void) | undefined
+    const raf = window.setTimeout(() => {
+      const box = globalThis.document.querySelector('.reader-content pre') as HTMLElement | null
+      if (!box) return
+      const saved = Number(localStorage.getItem(`reader-scroll-${document.id}`) || 0)
+      if (saved > 0) box.scrollTop = saved
+      let timer: number | undefined
+      const onScroll = () => {
+        window.clearTimeout(timer)
+        timer = window.setTimeout(() => {
+          localStorage.setItem(`reader-scroll-${document.id}`, String(Math.round(box.scrollTop)))
+        }, 260)
+      }
+      box.addEventListener('scroll', onScroll, { passive: true })
+      cleanup = () => { box.removeEventListener('scroll', onScroll); window.clearTimeout(timer) }
+    }, 220)
+    return () => { window.clearTimeout(raf); cleanup?.() }
+  }, [document.id, text])
   const openExternal = async () => {
     try {
       const bridge = (window as unknown as { LibraryImport?: { beginExport: (name: string) => string; exportChunk: (id: string, data: string) => void; openExport: (id: string) => void } }).LibraryImport
@@ -1413,7 +1473,7 @@ function Reader({ document, shelves, notes, url, onClose, onTrash, onToggleShelf
     void document.blob.text().then(setText).catch(() => setText('此格式暂不支持预览，请在设备上使用对应应用打开。'))
   }, [document, textType, route])
 
-  return <div className={`reader-shell${pdfType ? ' is-pdf' : ''}${route?.target === 'viewer' && route.plugin === 'office' ? ' is-office' : ''}`}><header className="reader-topbar"><button className="icon-button" aria-label="返回" onClick={onClose}><ChevronLeft size={21} /></button><span className="reader-title"><b>{document.name}</b><small>{document.extension.toUpperCase()} · {formatSize(document.size)}</small></span><button className="button button-secondary reader-note" aria-label="写笔记" onClick={onNewNote}><NotebookPen size={16} />写笔记</button><button className="button button-secondary reader-finish" onClick={() => { const next = !finished; setFinished(next); onProgress(next ? 100 : 0) }}>{finished ? "已读完" : "标记读完"}</button><button className="icon-button inspector-toggle" aria-label="显示笔记与目录" onClick={() => setInspectorOpen(!inspectorOpen)}><Info size={18} /></button><button className="icon-button" aria-label="移入最近删除" title="移入最近删除" onClick={() => setConfirmTrash(true)}><MoreHorizontal size={20} /></button></header><div className="reader-body"><aside className="reader-rail"><button className="active" title="笔记"><FileText size={18} /></button><button title="阅读目录" disabled><List size={18} /></button></aside><div className="reader-content">{!route ? <div className="format-container"><Loading size="sm" variant="dots" /> 正在识别文件格式…</div> : route.target === 'external' ? <div className="format-container"><FormatReader file={document.blob} extension={document.extension} url={url} documentId={document.id} onExternal={() => void openExternal()} /><button className="button button-secondary" onClick={() => void openExternal()}>其他应用打开</button></div> : route.plugin === 'pdf' ? <ErrorBoundary label="PDF 阅读器"><PdfReader blob={document.blob} documentId={document.id} onProgress={onProgress} /></ErrorBoundary> : route.plugin === 'office' ? <ErrorBoundary label="Office 预览"><OfficeReader file={document.blob} extension={document.extension} onExternal={() => void openExternal()} /></ErrorBoundary> : route.plugin === 'image' ? (imageFailed ? <div className="format-container"><div className="reader-panel-empty">这张图片本机打不开</div><button className="button button-secondary" onClick={() => void openExternal()}>其他应用打开</button></div> : <img src={url} alt={document.name} onError={() => setImageFailed(true)} />) : <pre>{text || '正在读取文件…'}</pre>}</div><aside className={`reader-inspector ${inspectorOpen ? 'inspector-open' : ''}`}><div className="reader-panel-tabs" role="tablist" aria-label="阅读侧栏">{([['page', '本页笔记'], ['all', '全部笔记'], ['outline', '目录']] as const).map(([id, label]) => <button key={id} role="tab" aria-selected={readerPanelTab === id} className={readerPanelTab === id ? 'active' : ''} onClick={() => setReaderPanelTab(id)}>{label}</button>)}<button className="reader-panel-collapse" aria-label="收起侧栏" onClick={() => setInspectorOpen(false)}>‹‹</button></div>{readerPanelTab === 'outline' ? <div className="reader-panel-content"><div className="reader-outline-current"><span>当前阅读</span><b>{document.name.replace(/\.[^.]+$/, '')}</b></div><div className="reader-panel-empty">这份课件没有目录</div></div> : <div className="reader-panel-content"><div className="reader-note-page">阅读进度 {Math.round(document.progress || 0)}%</div><button className="reader-note-card" onClick={onNewNote}><span className="reader-note-mark" /><b>为这一页添加笔记</b></button><div className="reader-note-empty">{documentNotes.length ? '' : (readerPanelTab === 'page' ? '这一页还没有笔记' : '还没有笔记')}</div>{documentNotes.length > 0 && <div className="reader-note-list">{documentNotes.map(note => <div className="reader-note-item" key={note.id}><b>{note.title || '未命名笔记'}</b><small>{note.content.slice(0, 80)}</small></div>)}</div>}<button className="reader-note-compose" onClick={onNewNote}>写下你的疑问或经验…<span>➤</span></button><button className="reader-panel-info" onClick={() => setReaderPanelTab('all')}>{document.name}<small>{formatSize(document.size)} · {formatDate(document.importedAt)}</small></button><div className="reader-shelf-controls"><span>所属书架</span><div>{document.shelfIds.map(id => { const shelf = shelves.find(item => item.id === id); return shelf ? <button key={id} onClick={() => onToggleShelf(id)}>{shelf.name} <X size={11} /></button> : null })}</div>{shelves.some(shelf => !document.shelfIds.includes(shelf.id)) && <select value="" aria-label="加入书架" onChange={event => event.target.value && onToggleShelf(event.target.value)}><option value="" disabled>加入书架…</option>{shelves.filter(shelf => !document.shelfIds.includes(shelf.id)).map(shelf => <option key={shelf.id} value={shelf.id}>{shelf.name}</option>)}</select>}</div><button className="inspector-action comment-placeholder" disabled><MessageCircle size={16} />课程评论区<small>预留</small></button></div>}</aside></div>{confirmTrash && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setConfirmTrash(false) }}><div className="modal confirm-modal" role="dialog" aria-modal="true"><div className="modal-heading"><div><h2>移入最近删除？</h2><p>《{document.name}》会从书架移除，最近删除里还能找回。</p></div><button className="icon-button" aria-label="取消" onClick={() => setConfirmTrash(false)}><X size={18} /></button></div><div className="confirm-actions"><button className="button button-secondary" onClick={() => setConfirmTrash(false)}>取消</button><button className="button button-danger" onClick={() => { setConfirmTrash(false); onTrash() }}><Trash2 size={15} />移入删除</button></div></div></div>}</div>
+  return <div className={`reader-shell${pdfType ? ' is-pdf' : ''}${route?.target === 'viewer' && route.plugin === 'office' ? ' is-office' : ''}`}><header className="reader-topbar"><button className="icon-button" aria-label="返回" onClick={onClose}><ChevronLeft size={21} /></button><span className="reader-title"><b>{document.name}</b><small>{document.extension.toUpperCase()} · {formatSize(document.size)}</small></span><button className="button button-secondary reader-note" aria-label="写笔记" onClick={onNewNote}><NotebookPen size={16} />写笔记</button><button className="button button-secondary reader-finish" onClick={() => { const next = !finished; setFinished(next); onProgress(next ? 100 : 0) }}>{finished ? "已读完" : "标记读完"}</button><button className="icon-button inspector-toggle" aria-label="显示笔记与目录" onClick={() => setInspectorOpen(!inspectorOpen)}><Info size={20} /></button><button className="icon-button" aria-label="移入最近删除" title="移入最近删除" onClick={() => setConfirmTrash(true)}><MoreHorizontal size={20} /></button></header><div className="reader-body"><aside className="reader-rail"><button className="active" title="笔记"><FileText size={18} /></button><button title="阅读目录" disabled><List size={18} /></button></aside><div className="reader-content">{!route ? <div className="format-container"><Loading size="sm" variant="dots" /> 正在识别文件格式…</div> : route.target === 'external' ? <div className="format-container"><FormatReader file={document.blob} extension={document.extension} url={url} documentId={document.id} onExternal={() => void openExternal()} /><button className="button button-secondary" onClick={() => void openExternal()}>其他应用打开</button></div> : route.plugin === 'pdf' ? <ErrorBoundary label="PDF 阅读器"><PdfReader blob={document.blob} documentId={document.id} onProgress={onProgress} /></ErrorBoundary> : route.plugin === 'office' ? <ErrorBoundary label="Office 预览"><OfficeReader file={document.blob} extension={document.extension} onExternal={() => void openExternal()} /></ErrorBoundary> : route.plugin === 'image' ? (imageFailed ? <div className="format-container"><div className="reader-panel-empty">这张图片本机打不开</div><button className="button button-secondary" onClick={() => void openExternal()}>其他应用打开</button></div> : <img src={url} alt={document.name} onError={() => setImageFailed(true)} />) : <pre>{text || '正在读取文件…'}</pre>}</div><aside className={`reader-inspector ${inspectorOpen ? 'inspector-open' : ''}`}><div className="reader-panel-tabs" role="tablist" aria-label="阅读侧栏">{([['page', '本页笔记'], ['all', '全部笔记'], ['outline', '目录']] as const).map(([id, label]) => <button key={id} role="tab" aria-selected={readerPanelTab === id} className={readerPanelTab === id ? 'active' : ''} onClick={() => setReaderPanelTab(id)}>{label}</button>)}<button className="reader-panel-collapse" aria-label="收起侧栏" onClick={() => setInspectorOpen(false)}>‹‹</button></div>{readerPanelTab === 'outline' ? <div className="reader-panel-content"><div className="reader-outline-current"><span>当前阅读</span><b>{document.name.replace(/\.[^.]+$/, '')}</b></div><div className="reader-panel-empty">这份课件没有目录</div></div> : <div className="reader-panel-content"><div className="reader-note-page">阅读进度 {Math.round(document.progress || 0)}%</div><button className="reader-note-card" onClick={onNewNote}><span className="reader-note-mark" /><b>为这一页添加笔记</b></button><div className="reader-note-empty">{documentNotes.length ? '' : (readerPanelTab === 'page' ? '这一页还没有笔记' : '还没有笔记')}</div>{documentNotes.length > 0 && <div className="reader-note-list">{documentNotes.map(note => <div className="reader-note-item" key={note.id}><b>{note.title || '未命名笔记'}</b><small>{note.content.slice(0, 80)}</small></div>)}</div>}<button className="reader-note-compose" onClick={onNewNote}>写下你的疑问或经验…<span>➤</span></button><button className="reader-panel-info" onClick={() => setReaderPanelTab('all')}>{document.name}<small>{formatSize(document.size)} · {formatDate(document.importedAt)}</small></button><div className="reader-shelf-controls"><span>所属书架</span><div>{document.shelfIds.map(id => { const shelf = shelves.find(item => item.id === id); return shelf ? <button key={id} onClick={() => onToggleShelf(id)}>{shelf.name} <X size={11} /></button> : null })}</div>{shelves.some(shelf => !document.shelfIds.includes(shelf.id)) && <select value="" aria-label="加入书架" onChange={event => event.target.value && onToggleShelf(event.target.value)}><option value="" disabled>加入书架…</option>{shelves.filter(shelf => !document.shelfIds.includes(shelf.id)).map(shelf => <option key={shelf.id} value={shelf.id}>{shelf.name}</option>)}</select>}</div><button className="inspector-action comment-placeholder" disabled><MessageCircle size={16} />课程评论区<small>预留</small></button></div>}</aside></div>{confirmTrash && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setConfirmTrash(false) }}><div className="modal confirm-modal" role="dialog" aria-modal="true"><div className="modal-heading"><div><h2>移入最近删除？</h2><p>《{document.name}》会从书架移除，最近删除里还能找回。</p></div><button className="icon-button" aria-label="取消" onClick={() => setConfirmTrash(false)}><X size={18} /></button></div><div className="confirm-actions"><button className="button button-secondary" onClick={() => setConfirmTrash(false)}>取消</button><button className="button button-danger" onClick={() => { setConfirmTrash(false); onTrash() }}><Trash2 size={15} />移入删除</button></div></div></div>}</div>
 }
 
 export default App

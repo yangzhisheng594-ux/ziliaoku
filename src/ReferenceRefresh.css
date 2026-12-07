@@ -145,7 +145,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline-colo
 .reference-book-grid .document-info { padding: 9px 1px 0; gap: 4px; }
 .reference-book-grid .document-info b { font-size: 13px; font-weight: 600; color: #29323d; }
 .reference-book-grid .document-info span { color: #858f9b; font-size: 12px; }
-.reference-book-grid .document-star { top: 7px; right: 7px; opacity: 0; background: rgba(255,255,255,.93); }
+.reference-book-grid .document-star { top: 6px; right: 46px; opacity: 0; background: rgba(255,255,255,.93); }
 .reference-book-grid .document-tile-wrap:hover .document-star, .reference-book-grid .document-star.is-starred { opacity: 1; }
 .reference-add-book { width: 100%; aspect-ratio: .72; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; border: 1px dashed #d6dfe7; border-radius: 12px; background: rgba(255,255,255,.56); color: #8794a2; font-size: 12px; }
 .reference-add-book:hover { border-color: #78b7ed; background: #f0f8ff; color: #278bea; }

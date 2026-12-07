@@ -562,3 +562,49 @@ body, button, input, textarea, select { font-family: var(--wr-font-ui); }
 }
 .import-confirm-list li small { flex: 0 0 auto; font-size: var(--wr-fs-cap); color: var(--wr-text-3); }
 .import-confirm-list li.more { justify-content: center; color: var(--wr-text-3); font-size: var(--wr-fs-cap); }
+/* ===== 1.0.19 修复 ===== */
+
+/* 资料库页顶部让开状态栏。原来 padding-top 只有 18px，标题直接压在时间/电量底下。 */
+.page-documents .page-content { padding-top: calc(var(--safe-top, 40px) + 10px) !important; }
+
+/* 多选操作栏：固定在底部 tabbar 上方。
+   原来它挂在 .reference-library-tools 上，被「资料库页隐藏工具栏」的规则一起干掉，高度 0，
+   用户点进多选只看到一堆圆圈，全选/删除/退出一个都摸不到。 */
+.select-action-bar {
+  position: fixed; left: 0; right: 0;
+  bottom: calc(56px + env(safe-area-inset-bottom, 0px));
+  z-index: 15;
+  display: flex; align-items: center; gap: 10px;
+  padding: 10px 16px;
+  background: rgba(255,255,255,.98);
+  border-top: 1px solid var(--wr-line, #eceff3);
+  box-shadow: 0 -8px 24px rgba(20,25,32,.07);
+}
+.select-action-bar > span { flex: 1; text-align: center; font-size: 13px; color: #8b919c; }
+.select-action-bar .text-button { height: 36px; padding: 0 10px; font-size: 13px; color: #2f6b4f; border: 1px solid #e2ece6; background: #f4f9f6; border-radius: 10px; }
+.select-action-bar .button { height: 36px; padding: 0 14px; font-size: 13px; }
+.documents-shelf.is-selecting { padding-bottom: 108px; }
+
+/* 封面标题最多三行。以前完全不截断，长名字（附件1：华中农业大学2027年…）直接钻出封面，压到下一行卡片上。 */
+.cover-title, .mode-cover .cover-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+/* 资料库页的卡片比书架矮一截（133 vs 193），三行标题照样顶出封面。
+   这里单独收成两行、字号降一档，标题稳稳待在卡里。 */
+.reference-book-grid .cover-title {
+  padding-top: 10% !important;
+  font-size: 12px !important;
+  line-height: 1.5;
+  -webkit-line-clamp: 2;
+}
+/* 点选卡片时 button 会拿到 WebView 默认的蓝色 focus ring，只包住标题区，看起来像「选中框画歪了」。
+   手机端没有键盘导航，统一去掉卡片区的 focus 外环，选中态只交给 .tile-check。 */
+.document-tile:focus,
+.document-tile:focus-visible,
+.document-tile-wrap .document-tile:focus-visible,
+.document-tile-wrap .tile-more:focus-visible,
+.document-tile-wrap .document-star:focus-visible { outline: none !important; }

@@ -90,7 +90,7 @@
   /* ---- 库（书架）：搜索 + 书架标题 + 排序 tabs + 网格 ---- */
   .page-documents .topbar { display: none; }
   .page-documents .page-heading, .page-documents .collection-toolbar { display: none; }
-  .page-documents .page-content { padding-top: max(20px, env(safe-area-inset-top)); }
+  .page-documents .page-content { padding-top: calc(var(--safe-top, 40px) + 6px); }
   .mobile-shelf-head .mobile-home-search { margin: 2px 0 20px; }
   .mobile-shelf-title { font-size: 28px; line-height: 1.2; font-weight: 650; color: #24262a; margin: 0 0 4px; }
   .page-documents .book-sort-tabs { justify-content: flex-start; gap: 30px; border-bottom: 1px solid var(--wr-line); padding: 0 0 14px; margin-bottom: 20px; }
@@ -128,7 +128,7 @@
 .document-tile-wrap .document-tile { width: 100%; }
 .document-tile-wrap .document-tile * { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .document-tile-wrap img { -webkit-user-drag: none; user-drag: none; pointer-events: none; }
-.document-star { position: absolute; top: 6px; right: 6px; z-index: 3; width: 26px; height: 26px; display: grid; place-items: center; border-radius: 50%; border: 1px solid #e7e9ec; background: rgba(255,255,255,.94); color: #9aa0a6; opacity: 0; transition: opacity .16s ease, color .16s ease, border-color .16s ease; }
+.document-star { position: absolute; top: 6px; right: 46px; z-index: 3; width: 26px; height: 26px; display: grid; place-items: center; border-radius: 50%; border: 1px solid #e7e9ec; background: rgba(255,255,255,.94); color: #9aa0a6; opacity: 0; transition: opacity .16s ease, color .16s ease, border-color .16s ease; }
 .document-tile-wrap:hover .document-star, .document-star:focus-visible { opacity: 1; }
 .document-star:hover { color: #e8a33d; border-color: #f0e0c4; }
 .document-star.is-starred { opacity: 1; color: #e8a33d; border-color: #f0e0c4; }
@@ -262,3 +262,20 @@ button, .document-tile, .book-add-tile, .reference-add-book { -webkit-tap-highli
 /* 7) 「填满内容」模式：内容已按包围盒居中铺满，页面本身比舞台大出的部分是白边，
       不需要滚动条（否则会看到可滚动的空白，正是用户反感的"大片空白"）。 */
 .pdf-reader.is-fillfit .pdf-stage { overflow: hidden; }
+/* 卡片右上角「⋯」：菜单唯一入口。点卡片本身直接打开，长按只负责拖拽，三者互不抢。 */
+.document-tile-wrap .tile-more { position: absolute; top: 2px; right: 2px; z-index: 4; width: 28px; height: 28px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; color: #7c8288; opacity: 0; transition: opacity .16s ease, color .16s ease; }
+/* 视觉只有 28px，热区补到 44×44，满足触控红线又不破坏无圆圈的观感 */
+.document-tile-wrap .tile-more::before { content: ""; position: absolute; inset: -8px; border-radius: 50%; }
+.document-tile-wrap:hover .tile-more, .tile-more:focus-visible { opacity: 1; }
+.document-tile-wrap .tile-more:hover { color: #1f2328; }
+@media (hover: none) { .document-tile-wrap .tile-more { opacity: .85; } }
+.document-tile-wrap.is-selecting .tile-more { display: none; }
+/* 阅读时长：按书一行，点进去接着上次进度读 */
+.reading-time-list { display: grid; gap: 10px; margin-top: 14px; }
+.reading-time-row { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 14px; border: 1px solid #eceff2; border-radius: 14px; background: #fff; text-align: left; color: #2f3439; }
+.reading-time-row:active { background: #f7f9fb; }
+.reading-time-icon { display: grid; place-items: center; width: 34px; height: 34px; flex: none; border-radius: 11px; background: #f2f5f8; color: #6b7278; }
+.reading-time-main { flex: 1; min-width: 0; display: grid; gap: 3px; }
+.reading-time-main b { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reading-time-main small { font-size: 12px; color: #8b9198; }
+.reading-time-empty { margin-top: 20px; color: #98a0a6; font-size: 13px; }

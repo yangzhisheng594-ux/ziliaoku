@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Captions, Check, Copy, Flag, Mic, Pause, Play, RefreshCw, Square, Trash2, X } from 'lucide-react'
 import {
@@ -1212,17 +1212,35 @@ if (recovered) { await load(); setHint(`已自动找回 ${recovered} 条没存�
 
     <div className="live-transcript" style={subtitleOn ? { visibility: 'hidden' } : undefined} ref={transcriptEndRef}>
       <div className="live-flow" aria-live="polite">
-        {lines.map(line => {
-          const speaker = line.speaker
-          return <div className={`live-line${speaker === 'unknown' ? '' : ` spk-${speaker.slice(-1)}`}`} key={line.id}>
-          {speaker !== 'unknown' && (renaming === speaker
-            ? <input className="spk-rename" autoFocus value={renameValue} aria-label="说话人改名" onChange={e => setRenameValue(e.target.value)} onBlur={commitRename}
-              onKeyDown={e => { if (e.key === 'Enter') commitRename(); if (e.key === 'Escape') setRenaming(null) }} />
-            : <button className="live-spk" title="给这个说话人改名" onClick={() => startRename(speaker)}>{speakerLabel(speaker)}</button>)}
-          <span>{line.text}</span>
-        </div> })}
-        {partial && <div className="live-line is-partial"><span>{partial}…</span></div>}
-        {!lines.length && !partial && <div className="live-empty"><b>{isAndroid ? (engineState === 'loading' ? '模型加载中，声音已经在录' : '等待说话') : engineReadyRef.current ? '等待说话' : '引擎启动中'}</b></div>}
+        {(() => {
+          // 标记按时间插进转写流：光靠按钮上的「标记 N」看不出标在哪一段，
+          // 边录边回看时完全分不清上下句。这里把每面小旗钉在它发生的那一句前面。
+          const nodes: ReactNode[] = []
+          const marks = marksRef.current
+          let cursor = 0
+          const insertMarksUntil = (limitMs: number) => {
+            while (cursor < marks.length && marks[cursor].offsetMs <= limitMs) {
+              const mark = marks[cursor]
+              nodes.push(<div className="live-mark" key={mark.id}><Flag size={13} /><span>{mark.label}</span><small>{formatDuration(mark.offsetMs)}</small></div>)
+              cursor += 1
+            }
+          }
+          for (const line of lines) {
+            insertMarksUntil(line.offsetMs)
+            const speaker = line.speaker
+            nodes.push(<div className={`live-line${speaker === 'unknown' ? '' : ` spk-${speaker.slice(-1)}`}`} key={line.id}>
+              {speaker !== 'unknown' && (renaming === speaker
+                ? <input className="spk-rename" autoFocus value={renameValue} aria-label="说话人改名" onChange={e => setRenameValue(e.target.value)} onBlur={commitRename}
+                  onKeyDown={e => { if (e.key === 'Enter') commitRename(); if (e.key === 'Escape') setRenaming(null) }} />
+                : <button className="live-spk" title="给这个说话人改名" onClick={() => startRename(speaker)}>{speakerLabel(speaker)}</button>)}
+              <span>{line.text}</span>
+            </div>)
+          }
+          insertMarksUntil(Number.MAX_SAFE_INTEGER)
+          if (partial) nodes.push(<div className="live-line is-partial" key="__partial"><span>{partial}…</span></div>)
+          if (!lines.length && !partial) nodes.push(<div className="live-empty" key="__empty"><b>{isAndroid ? (engineState === 'loading' ? '模型加载中，声音已经在录' : '等待说话') : engineReadyRef.current ? '等待说话' : '引擎启动中'}</b></div>)
+          return nodes
+        })()}
       </div>
     </div>
 

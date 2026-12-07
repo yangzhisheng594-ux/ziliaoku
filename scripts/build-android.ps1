@@ -40,7 +40,27 @@ if (-not $SkipRust) {
   # 2026-12-06 白屏事故根因：跳过 rust 重编，so 里一直是旧前端，assets 拷得再对也没用。
   Push-Location (Join-Path $root 'src-tauri')
   try { cargo clean -p ziliaoku --target aarch64-linux-android --release 2>&1 | Out-Null } finally { Pop-Location }
+  # tauri 编译完会自己把 so symlink 进 jniLibs；上一次构建留在那儿的真实文件会撞上
+  # 「当文件已存在时，无法创建该文件 (os error 183)」。先清掉，最后第 4 步还会再拷一份。
+  Remove-Item (Join-Path $jni 'libapp_lib.so') -Force -ErrorAction SilentlyContinue
+  Write-Output ("   jniLibs 清理后是否还有 so: " + (Test-Path (Join-Path $jni 'libapp_lib.so')))
+  $soPath = Join-Path $root 'src-tauri\target\aarch64-linux-android\release\libapp_lib.so'
+  $soBefore = if (Test-Path $soPath) { (Get-Item $soPath).LastWriteTimeUtc } else { [datetime]::MinValue }
   npx tauri android build --apk --target aarch64 2>&1 | Select-Object -Last 6
+  # 这一行的退出码以前没人看：tauri 挂掉后脚本照样往下跑，把上一次的旧 so 打进包里，
+  # 结果就是「版本号翻了、界面一点没变」—— 1.0.11 到 1.0.15 五个包全栽在这。
+  # 现在只认「so 真的被重写了」这一个事实，退出码只是辅助判断：
+  # tauri 在 Windows 上把 so symlink 进 jniLibs 会报 os error 2/183，但编译本身早就完成了，
+  # 所以只要 so 的 mtime 前进了，就说明新前端真的进了 so，可以继续。
+  $soAfter = if (Test-Path $soPath) { (Get-Item $soPath).LastWriteTimeUtc } else { [datetime]::MinValue }
+  if ($LASTEXITCODE -ne 0) {
+    if ($soAfter -gt $soBefore) {
+      Write-Warning ("tauri android build 退出码 $LASTEXITCODE，但 so 已重新编译（$soBefore -> $soAfter），链接步骤的老毛病，继续")
+    } else {
+      throw "rust 编译失败（tauri android build 退出码 $LASTEXITCODE），so 也没更新（$soBefore）。旧 so 里是旧前端，绝不能继续出包"
+    }
+  }
+  if (-not (Test-Path $soPath)) { throw "编译结束但找不到 $soPath" }
 } else {
   Write-Output '-- 2/6 跳过 rust（-SkipRust）：仅当本次没改任何前端时才允许，否则 so 里是旧前端 = 白屏'
 }
@@ -62,8 +82,18 @@ Write-Output '-- 4/6 复制 so'
 New-Item -ItemType Directory -Force -Path $jni | Out-Null
 $so = Join-Path $root 'src-tauri\target\aarch64-linux-android\release\libapp_lib.so'
 if (-not (Test-Path $so)) { throw "找不到 $so，先跑一次不带 -SkipRust 的构建" }
-Remove-Item (Join-Path $jni 'libapp_lib.so') -Force -ErrorAction SilentlyContinue
-Copy-Item $so (Join-Path $jni 'libapp_lib.so') -Force
+$jniSo = Join-Path $jni 'libapp_lib.so'
+$existingSo = Get-Item $jniSo -Force -ErrorAction SilentlyContinue
+if ($existingSo -and $existingSo.LinkType) {
+  # tauri 已经把 so symlink 进来了，链接指向的就是刚编译的产物。
+  # 这时候再 Copy-Item 会报 "Cannot overwrite the item with itself"，直接跳过。
+  Write-Output '   jniLibs 里的 so 是符号链接，指向新编译产物，跳过复制'
+  if (-not (Test-Path $so)) { throw "符号链接指向的 so 不存在：$so" }
+} else {
+  Remove-Item $jniSo -Force -ErrorAction SilentlyContinue
+  Copy-Item $so $jniSo -Force
+  Write-Output '   已复制真实 so'
+}
 
 Write-Output '-- 5/6 gradle 打包'
 Push-Location $androidRoot
