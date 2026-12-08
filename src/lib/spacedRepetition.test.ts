@@ -79,8 +79,8 @@ describe('间隔重复调度', () => {
     const now = T0
     const items = [
       {},
-      { schedule: { ...EMPTY_SCHEDULE, dueAt: now - DAY_MS } },
-      { schedule: { ...EMPTY_SCHEDULE, dueAt: now + DAY_MS } },
+      { dueAt: now - DAY_MS },
+      { dueAt: now + DAY_MS },
     ]
     expect(countDue(items, now)).toBe(2)
   })

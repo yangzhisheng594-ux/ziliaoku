@@ -16,17 +16,6 @@ import {
 const T0 = 1_700_000_000_000
 const TOMORROW = T0 + DAY_MS
 
-type Row = {
-  /** 用户做了什么 */
-  action: string
-  /** 做完之后，这道题今天还该不该出现在「今日」里 */
-  dueToday: boolean
-  /** 做完之后，下次是哪天（天数，从今天算） */
-  nextInDays: number | null
-  /** 做完之后，连对次数 */
-  reps: number
-}
-
 describe('今日复习：用户动作表', () => {
   // 每行独立从零开始：一道没人碰过的新题
   const rows: Array<{ grade: Grade; label: string; days: number; reps: number }> = [

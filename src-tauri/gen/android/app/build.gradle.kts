@@ -17,6 +17,14 @@ val tauriProperties = Properties().apply {
 android {
     compileSdk = 37
     namespace = "com.ziliaoku.app"
+    // 打包用的 assets 目录改到 E 盘独立目录。
+    // 原因：这台机器上的文件保护驱动会拦 src/main/assets 下的删除，旧前端 bundle 一直堆积
+    // （1.0.46 那次带进 3375 个历史文件、264MB 垃圾），而 E 盘能正常清空重铺。
+    sourceSets {
+        getByName("main") {
+            assets.setSrcDirs(listOf("E:/zlk-build/android-assets"))
+        }
+    }
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
         applicationId = "com.ziliaoku.app"

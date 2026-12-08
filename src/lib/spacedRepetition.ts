@@ -95,24 +95,27 @@ export function nextSchedule(previous: Schedule, grade: Grade, now: number): Sch
   }
 }
 
+/** 只要带 dueAt 就够判到期了；落库的记录是扁平的，不是嵌套一个 schedule */
+export type DueFields = { dueAt?: number; lapses?: number; reps?: number; intervalDays?: number; ease?: number }
+
 /** 这道题现在该不该复习：dueAt 已过，或是没排过的新题 */
-export function isDue(schedule: Schedule | undefined, now: number): boolean {
-  if (!schedule) return true
-  if (!schedule.dueAt) return true
-  return schedule.dueAt <= now
+export function isDue(record: DueFields | undefined, now: number): boolean {
+  if (!record) return true
+  if (!record.dueAt) return true
+  return record.dueAt <= now
 }
 
 /** 排序权重：错得越多越靠前，其次到期越久越靠前 */
-export function dueScore(schedule: Schedule | undefined, now: number): number {
-  if (!schedule) return Number.MAX_SAFE_INTEGER
-  const overdue = schedule.dueAt ? now - schedule.dueAt : Number.MAX_SAFE_INTEGER
-  return overdue + (schedule.lapses || 0) * 3 * DAY_MS
+export function dueScore(record: DueFields | undefined, now: number): number {
+  if (!record) return Number.MAX_SAFE_INTEGER
+  const overdue = record.dueAt ? now - record.dueAt : Number.MAX_SAFE_INTEGER
+  return overdue + (record.lapses || 0) * 3 * DAY_MS
 }
 
 /** 今天到期的题数（给「我的」页和复习页显示） */
-export function countDue(items: Array<{ schedule?: Schedule }>, now: number): number {
+export function countDue(items: DueFields[], now: number): number {
   let total = 0
-  for (const item of items) if (isDue(item.schedule, now)) total += 1
+  for (const item of items) if (isDue(item, now)) total += 1
   return total
 }
 

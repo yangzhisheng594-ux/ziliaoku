@@ -68,15 +68,29 @@ if (-not $SkipRust) {
 Write-Output '-- 3/6 复制前端产物进 assets（先清旧文件，漏了这步 = 白屏）'
 # 旧 hash 的 js 若留在包里，WebView 命中旧缓存的 index.html 时还能加载到旧前端，
 # 新修复永远不生效 —— 2026-12-06 白屏事故的第二根因，必须先清再拷。
-# assets\assets 是 junction 指向 E 盘，只能清里面的文件，删链接本身会把 E 盘那层也弄丢
-$inner = Join-Path $assets 'assets'
-if (-not (Test-Path $inner)) { New-Item -ItemType Directory -Force -Path $inner | Out-Null }
-Get-ChildItem $inner -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
-Remove-Item (Join-Path $assets 'index.html') -Force -ErrorAction SilentlyContinue
-Get-ChildItem $assets -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in '.png', '.svg' } | Remove-Item -Force
-Copy-Item 'E:\zlk-build\dist\index.html' $assets -Force
+# 打包用的 assets 目录在 E 盘（见 app/build.gradle.kts 的 sourceSets 注释）：
+# 仓库里那个 src/main/assets 被文件保护驱动看着，删不掉旧文件，所以整棵不用了。
+$pack = 'E:\zlk-build\android-assets'
+$inner = Join-Path $pack 'assets'
+if (-not (Test-Path $pack)) { New-Item -ItemType Directory -Force -Path $pack | Out-Null }
+# 模型和图标只搬一次：从旧 assets 拷贝（拷贝不受保护驱动影响）
+if (-not (Test-Path (Join-Path $pack 'asr'))) {
+  foreach ($dir in @('asr', 'spk')) {
+    $from = Join-Path $assets $dir
+    if (Test-Path $from) { Copy-Item $from (Join-Path $pack $dir) -Recurse -Force }
+  }
+  foreach ($file in @('app-icon.png', 'favicon.svg', 'icons.svg')) {
+    $from = Join-Path $assets $file
+    if (Test-Path $from) { Copy-Item $from $pack -Force }
+  }
+}
+# 前端每次都是全新的：先清空再铺（E 盘删得掉，这一步是真清）
+if (Test-Path $inner) { Get-ChildItem $inner -Force | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue }
+New-Item -ItemType Directory -Force -Path $inner | Out-Null
+Copy-Item 'E:\zlk-build\dist\index.html' $pack -Force
 Copy-Item 'E:\zlk-build\dist\assets\*' $inner -Recurse -Force
-if (-not (Test-Path (Join-Path $assets 'index.html'))) { throw 'assets 里没有 index.html' }
+Write-Output ("   前端文件数：" + (Get-ChildItem $inner -Force | Measure-Object).Count)
+if (-not (Test-Path (Join-Path $pack 'index.html'))) { throw '打包 assets 里没有 index.html' }
 
 Write-Output '-- 4/6 复制 so'
 New-Item -ItemType Directory -Force -Path $jni | Out-Null
