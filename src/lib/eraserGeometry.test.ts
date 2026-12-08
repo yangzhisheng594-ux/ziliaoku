@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { clipPolyline, distanceToSegment, ERASER_RADIUS, eraserReach, hitsCircle, type Pt } from './eraserGeometry'
+import { clipPolyline, distanceToSegment, ERASER_RADIUS, ERASER_TOLERANCE, eraserReach, hitsCircle, type Pt } from './eraserGeometry'
 
 /** 确定性随机数，属性测试跑几百组也不飘。 */
 function rng(seed: number) {
@@ -110,5 +110,19 @@ describe('橡皮只擦到的地方（GoodNotes 式局部擦除）', () => {
   it('点到线段的距离：垂直命中，端点外按端点算', () => {
     expect(distanceToSegment(0, 5, -10, 0, 10, 0)).toBeCloseTo(5, 6)
     expect(distanceToSegment(-20, 0, -10, 0, 10, 0)).toBeCloseTo(10, 6)
+  })
+
+  it('橡皮大小设置：不传半径等于原来的 18，传了就按档位走', () => {
+    // 老行为不能被设置项偷偷改掉
+    expect(eraserReach(2, 'pen')).toBe(eraserReach(2, 'pen', ERASER_RADIUS))
+    expect(eraserReach(2, 'pen', 12)).toBeLessThan(eraserReach(2, 'pen', 18))
+    expect(eraserReach(2, 'pen', 26)).toBeGreaterThan(eraserReach(2, 'pen', 18))
+  })
+
+  it('半径脏值夹在 6~48，不会一次擦掉整页', () => {
+    const sane = eraserReach(2, 'pen', ERASER_RADIUS)
+    expect(eraserReach(2, 'pen', Number.NaN)).toBe(sane)
+    expect(eraserReach(2, 'pen', -100)).toBeLessThan(sane)
+    expect(eraserReach(2, 'pen', 9999)).toBeLessThanOrEqual(48 + ERASER_TOLERANCE + 1)
   })
 })

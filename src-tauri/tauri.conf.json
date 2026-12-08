@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "资料哭",
-  "version": "1.0.43",
+  "version": "1.0.46",
   "identifier": "com.ziliaoku.app",
   "build": {
     "frontendDist": "../dist",

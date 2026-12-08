@@ -96,9 +96,11 @@ export const IMAGE_EXTENSIONS = [
   'png', 'jpg', 'jpeg', 'jfif', 'pjpeg', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff', 'svg',
 ]
 
-const TEXT_EXTENSIONS = ['txt', 'md', 'markdown', 'csv', 'tsv', 'log', 'json', 'yaml', 'yml', 'ini', 'xml', 'html', 'htm']
+/** 能当纯文本直出的扩展名。字幕（srt/vtt/ass）和 LaTeX（tex）本来就是一本文本，
+ *  不引任何依赖就能读，所以不再外跳。 */
+export const TEXT_EXTENSIONS = ['txt', 'md', 'markdown', 'csv', 'tsv', 'log', 'json', 'yaml', 'yml', 'ini', 'xml', 'html', 'htm', 'srt', 'vtt', 'ass', 'tex']
 
-/** 系统文件选择器能选的扩展名 = 阅读器真的能显示的全部格式（与 FormatReader 一致）。
+/** 系统文件选择器能选的扩展名 = 阅读器真的能显示的全部格式（与 route 的判定一致）。
  *  以前这里只列了 10 种，csv/json/yaml/webp/gif/xlsx/epub 这些明明能读却选不进来。 */
 export const PICKER_EXTENSIONS = Array.from(new Set([
   // 能内嵌还原版式的

@@ -70,3 +70,36 @@ npx vitest run                       # 现在 52 条
 
 无线 adb 会随时掉线（端口一换就 offline），CDP 还会因为用户切到抖音而挂死。
 **能在纯函数层锁住的，就不要留给真机。** 真机只用来确认"手感"（动画快慢、热区大小、拖拽跟手），不用来证明"逻辑对不对"。
+
+## 7. 设置页与格式清单
+
+- 病：App 从头到尾没有设置入口；格式清单散落在 `filetypes`（能选哪些）、`FormatReader`（哪些自己渲染）两处，各改各的，用户遇到「能选不能开」。
+- 药：`src/lib/readerFormats.ts` 一处归类，`SettingsPage` 只负责展示；设置项键名与默认值统一进 `src/lib/appPrefs.ts`。
+- 锁：
+  - `src/lib/readerFormats.test.ts`：`PICKER_EXTENSIONS` 每一个都必须出现在清单里且只出现一次；总数 = 内置 + 外部；内置组不许混进 Office。
+  - `src/SettingsPage.smoke.test.tsx`：设置页与「我」页都真渲染一遍（`renderToString`），任何 undefined / Hook 顺序 / 缺 import 直接红；开关必须是 `role="switch"` + `aria-checked`；默认档位有且仅有一个选中；不出现「敬请期待 / 即将上线 / TODO」这类假文案。
+  - `src/lib/appPrefs.test.ts`：默认值必须与旧版本手写死的一致（填满开、橡皮中、录音课堂），脏值回落不抛异常，`localStorage` 被禁用也不能崩。
+  - `src/lib/eraserGeometry.test.ts`：不传半径等于原来的 18；半径脏值夹在 6~48，不会一次擦掉整页。
+
+## 加新设置项前的自检
+
+1. 这个开关有没有真在用的键？没有就别放，宁可不做。
+2. 键名写进 `appPrefs.ts`，别在组件里散写 `localStorage`。
+3. 默认值必须等于「不加这个设置时」的老行为，否则老用户升级等于被改了设置。
+4. 补一条渲染冒烟，保证打开设置页不会白屏。
+
+## 8. 格式清单（1.0.45）
+
+盯三件事，任一条红了说明格式能力被改坏：
+
+1. `src/lib/readerFormats.test.ts` → **内置格式不少于 42 种**。数字回退说明有人把 `formatCatalog` 里的条目删了，或把某类挪回外部。
+2. **OOXML 必须在内置组**（docx/pptx/xlsx/xlsm/ppsx），老二进制与 WPS 私有格式（doc/ppt/xls/wps/et/dps）不许进内置组。以前正是这里错位，导致 docx 明明 `OfficeReader` 能渲染却被推给 WPS。
+3. **字幕 srt/vtt/ass 与 tex 必须内置**（走纯文本直出）。
+
+加新格式的顺序：`formatCatalog.ts` 加扩展名 → `filetypes.ts` 的 `PICKER_EXTENSIONS` 补上 → `route.ts` 里给出归属（viewer 还是 external）→ 跑三条守卫测试。**只改其中一处必然出现「能选不能开」**。
+
+## 9. 减负后的红线（1.0.46）
+
+- **格式清单只能有一个源**：`src/lib/formatCatalog.ts`。任何新文件里再出现一份 `['docx','pptx',...]` 字面量，就是又埋了一次「两份清单打架」。
+- **不要恢复 `isPreviewSupported` 二次探测**：它每次打开文件都要实例化 pdf/image/text 三套插件，属于可测速的性能倒退。
+- 外部格式只允许渲染「说明卡 + 打开按钮」，不要再加自研解析分支——那是 FormatReader 被删掉的原因。

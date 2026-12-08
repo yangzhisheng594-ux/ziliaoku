@@ -1,5 +1,52 @@
 # 更新日志
 
+## 1.0.46
+
+精简与提速（不改功能，只删冗余）：
+
+- 删掉 `src/FormatReader.tsx`（112 行）：它是早期「什么都自己猜」的实现，里面还留着**三份重复的格式清单**，和 route.ts 打架。外部格式现在只渲染一张说明卡 + 一个按钮。
+- 删掉 `src/lib/documentProbe.ts`（143 行）：只被 FormatReader 用，魔数/加密/损坏探测已经统一在 route.ts 做。
+- 删掉 `src/ShelfNavIcon.tsx`：无引用的死组件。
+- `route.ts` 去掉 `@open-file-viewer` 的 `isPreviewSupported` 二次探测——每次打开文件都要实例化三套插件、把整块文件重新喂一遍，是「打开慢」的一大来源。现在只按「扩展名 + 魔数」分派，规则确定、结果可测。
+- 格式清单收敛为 `src/lib/formatCatalog.ts` 一个源，`route.ts` 与设置页同源。
+- 三道门禁依旧全绿：tsc 0 错 / oxlint 0 error / vitest 76 通过 / ux-patrol 0 / ux-style 0 / build 成功。
+
+## 1.0.45
+
+- 适配格式扩到 **App 内 42 种**（和手机系统自带阅读能力对齐），外部 30 种，合计 72 种：
+  - OOXML 全家族（docx/docm/dotx/pptx/pptm/ppsx/xlsx/xlsm/xlsb）从「外跳 WPS」改回 App 内还原版式（本来就有 `OfficeReader`，是路由没接上）。
+  - 字幕 srt/vtt/ass 与 LaTeX tex 按纯文本直出，不再外跳。
+  - 罕见格式（mmap/chm/djvu/azw/pages/numbers/key 等）**不硬做内嵌**，只保留外跳，避免 App 臃肿。
+- 新增 `src/lib/formatCatalog.ts`：格式清单唯一事实源，`route.ts` 与设置页都从这里取，杜绝「设置页说能开、点开是白屏」。
+- 修复上一版归类错误：设置页把 docx/pptx/xlsx 错标成「交给系统打开」，与真实路由不符。
+- 新增守卫测试 3 条：内置格式 ≥42 种、OOXML 必须在内置组、字幕/tex 必须内置。
+
+## 1.0.44 — 新增设置页；格式清单统一；橡皮大小可调
+
+门禁通过（tsc 0 错 / 巡检 0 / 风格 0 / vitest **73** 条），**未出包，真机未验**。
+
+### 设置页（新）
+- 原来 App 里没有设置入口：底部第四个 tab 是「我」，只有阅读时长、在读、最近删除这些入口，没有任何可改的开关。
+- 新增 `src/SettingsPage.tsx` + `src/Settings.css`；「我」页右上角齿轮进入，安卓返回键先退出设置页而不是退 App。
+- 分组与真实用途：
+  - 阅读：PDF 内容填满（开关，写 `ziliaoku-reader-fill`）；默认版式固定连续滚动，只展示不提供切换（1.0.43 定过的结论）。
+  - 批注：橡皮大小 小/中/大（12/18/26 像素半径），批注层实时读。
+  - 录音：默认录音模式（写 `ziliaoku-record-mode`）；复制文稿带时间戳（从「我」页搬进来，`ziliaoku-copy-stamp`）。
+  - 存储与数据：阅读时长（可清空，只清计时不清书架）、最近删除入口、清除界面缓存（仅安卓）。
+  - 关于：版本 / 包名、支持的格式（分「App 内直接看」与「交给系统应用」两组，可展开）、隐私政策入口。
+
+### 格式清单单一来源
+- 新增 `src/lib/readerFormats.ts`：`PICKER_EXTENSIONS` 反推归类，`readerKindOf()` 与 `FormatReader` / `FileTypes` 判断一致。
+- 目的：设置页说的格式必须就是真能打开的格式，不再各维护一份。
+
+### 偏好集中
+- 新增 `src/lib/appPrefs.ts`：键名、默认值、脏值兜底集中在一处（填满 / 橡皮档位 / 录音模式 / 阅读时长）。
+- `eraserReach()` 增加可选半径参数，脏值夹在 6~48，不传等于原来的 18（老手感不变）。
+
+### 测试
+- 新增 `appPrefs.test.ts` 7 条、`readerFormats.test.ts` 6 条、`SettingsPage.smoke.test.tsx` 7 条（真的把「我」页和设置页渲染一遍）、`eraserGeometry.test.ts` 补 2 条半径测试。
+- vitest 配置放开 `*.test.tsx`。
+
 ## 1.0.43 — 局部橡皮、PDF 连续滚动、复制提示浮条；悬浮窗整窗可拖
 
 本轮全部为代码改动，门禁通过（tsc 0 错 / 巡检 0 / 风格 0 / vitest 52 条），**尚未出包，真机未验**。
