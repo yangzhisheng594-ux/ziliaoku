@@ -7,13 +7,14 @@
  * 每节课都能看到「这门课在资料库里有多少份」，点一下直接跳到资料库并筛好课程。
  * 这是课表在这个 App 里唯一不可替代的价值：不是查几点上课，是从「上什么课」直接走到「看什么资料」。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ArrowRight, CalendarDays, Plus, Trash2 } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ArrowRight, CalendarDays, Plus, Trash2, Upload } from 'lucide-react'
 import {
   DEFAULT_SLOTS, WEEKDAY_LABELS, loadBlocks, loadTerm, matchCourseName, saveBlocks, saveTerm,
   slotTime, todayBlocks, weekOf, weekSchedule, weekdayOf,
   type CourseBlock, type Term,
 } from './lib/timetable'
+import { mergeBlocks, parseIcsBlocks } from './lib/courseImport'
 import './Timetable.css'
 
 const emptyDraft = (weekday: number) => ({
@@ -29,6 +30,8 @@ export function TimetablePage({ documents, onOpenCourse }: {
   const [draft, setDraft] = useState(() => emptyDraft(weekdayOf(new Date())))
   const [adding, setAdding] = useState(false)
   const [editingTerm, setEditingTerm] = useState(false)
+  const [importNote, setImportNote] = useState('')
+  const fileRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => { setBlocks(loadBlocks()) }, [])
 
@@ -74,6 +77,29 @@ export function TimetablePage({ documents, onOpenCourse }: {
 
   const remove = (id: string) => persist(blocks.filter(block => block.id !== id))
 
+  /** 导 ics：学校/脚本导出来的课表文件，读文本直接灌进来，不用一条条手敲 */
+  const importIcs = async (file: File) => {
+    try {
+      const text = await file.text()
+      const outcome = parseIcsBlocks(text, term)
+      if (!outcome.blocks.length) {
+        setImportNote(outcome.warnings[0] ?? '这个文件里没有课表')
+        return
+      }
+      const merged = mergeBlocks(blocks, outcome.blocks)
+      persist(merged)
+      if (outcome.termStart && !term.startDate) {
+        const next = { ...term, startDate: outcome.termStart }
+        setTerm(next)
+        saveTerm(next)
+      }
+      const skipped = outcome.skipped ? `，跳过 ${outcome.skipped} 条` : ''
+      setImportNote(`导入 ${outcome.blocks.length} 门课${skipped}${outcome.warnings.length ? `｜${outcome.warnings[0]}` : ''}`)
+    } catch {
+      setImportNote('文件读不出来，确认是 .ics 课表文件')
+    }
+  }
+
   const CourseRow = ({ block }: { block: CourseBlock }) => {
     const start = slotTime(block.startSlot, slots)
     const end = slotTime(block.endSlot, slots)
@@ -104,10 +130,19 @@ export function TimetablePage({ documents, onOpenCourse }: {
         <small>{week ? `第 ${week} 周 · 本周 ${dayCount} 节课` : '还没设学期开始日，先设一个'}</small>
       </div>
       <div className="tt-head-tools">
+        <button className="icon-button" aria-label="导入课表" onClick={() => fileRef.current?.click()}><Upload size={17} /></button>
+        <input ref={fileRef} className="tt-file" type="file" accept=".ics,text/calendar,text/plain"
+          onChange={event => {
+            const file = event.target.files?.[0]
+            event.target.value = ''
+            if (file) void importIcs(file)
+          }} />
         <button className="icon-button" aria-label="设置学期" onClick={() => setEditingTerm(value => !value)}><CalendarDays size={17} /></button>
         <button className="icon-button" aria-label="添加课程" onClick={() => setAdding(value => !value)}><Plus size={17} /></button>
       </div>
     </header>
+
+    {importNote && <p className="tt-import-note">{importNote}</p>}
 
     {editingTerm && <div className="tt-term">
       <label>

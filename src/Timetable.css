@@ -4,6 +4,8 @@
 .tt-head h1 { margin: 0 0 2px; font-size: var(--wr-fs-title); color: var(--wr-text); }
 .tt-head small { font-size: var(--wr-fs-cap); color: var(--wr-text-3); }
 .tt-head-tools { display: flex; gap: 6px; }
+.tt-file { display: none; }
+.tt-import-note { margin: 0; padding: 8px 12px; font-size: var(--wr-fs-cap); color: var(--wr-text-2); border: 1px solid var(--wr-line); border-radius: var(--wr-radius-s); background: var(--wr-surface); }
 
 .tt-term { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 12px 14px; border: 1px solid var(--wr-line); border-radius: var(--wr-radius-m); background: var(--wr-surface); }
 .tt-term label { display: flex; flex-direction: column; gap: 5px; font-size: var(--wr-fs-cap); color: var(--wr-text-3); }
