@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>资料哭 · 大学生本地学习工作台</title>
+<style>
+  :root{
+    --ink:#111315; --sub:#6B7075; --third:#9AA0A6;
+    --line:#EDEEEF; --bg:#F7F7F8; --card:#FFFFFF; --accent:#2B6CE0;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    background:var(--bg);color:var(--ink);line-height:1.7;font-size:15px;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:760px;margin:0 auto;padding:0 20px}
+  a{color:var(--accent);text-decoration:none}
+  header{background:var(--card);border-bottom:1px solid var(--line)}
+  .top{display:flex;align-items:center;justify-content:space-between;height:64px}
+  .logo{font-size:18px;font-weight:700;letter-spacing:.5px}
+  .logo span{color:var(--third);font-weight:400;font-size:13px;margin-left:8px}
+  .tag{font-size:13px;color:var(--sub)}
+  section{padding:52px 0;border-bottom:1px solid var(--line)}
+  h1{font-size:34px;line-height:1.35;font-weight:800;letter-spacing:-.5px}
+  h2{font-size:22px;font-weight:700;margin-bottom:22px}
+  .lead{color:var(--sub);font-size:17px;margin-top:18px;max-width:560px}
+  .pill{display:inline-block;font-size:13px;color:var(--accent);border:1px solid var(--accent);
+    border-radius:20px;padding:3px 12px;margin-bottom:20px}
+  .feat{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:8px}
+  .fcard{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:22px}
+  .fcard h3{font-size:16px;font-weight:700;margin-bottom:8px}
+  .fcard p{color:var(--sub);font-size:14px}
+  .dl{display:flex;gap:14px;flex-wrap:wrap;margin-top:24px}
+  .btn{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 26px;
+    border-radius:8px;font-size:15px;font-weight:600}
+  .btn-main{background:var(--accent);color:#fff}
+  .btn-sub{background:var(--card);color:var(--ink);border:1px solid var(--line)}
+  .meta{color:var(--third);font-size:13px;margin-top:16px}
+  .privacy{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:24px}
+  .privacy p{margin:8px 0}
+  .privacy strong{font-weight:700}
+  details{border-bottom:1px solid var(--line);padding:14px 0}
+  details:last-child{border-bottom:none}
+  summary{cursor:pointer;font-weight:600;font-size:15px}
+  details p{color:var(--sub);font-size:14px;margin-top:10px}
+  footer{padding:36px 0;color:var(--third);font-size:13px}
+  @media(max-width:560px){h1{font-size:27px}.feat{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap top">
+    <div class="logo">资料哭<span>ZILIAOKU</span></div>
+    <div class="tag">大学生本地学习工作台</div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="pill">不注册 · 不上传 · 断网可用</div>
+    <h1>上课录音自动出字，<br>课件资料一起管。</h1>
+    <p class="lead">录音实时转写成文字，每句话带时间戳，点一下跳回老师讲那句的地方。
+    课件、PDF、真题都在本机管理。数据只存在你自己的设备上。</p>
+    <div class="dl">
+      <a class="btn btn-main" href="https://github.com/yangzhisheng594-ux/ziliaoku/releases/latest">下载 Windows 版</a>
+      <a class="btn btn-sub" href="https://github.com/yangzhisheng594-ux/ziliaoku/releases/latest">下载安卓版</a>
+    </div>
+    <p class="meta">Windows 10 64 位 / Android 8.0+（arm64）· 当前版本 1.0.43 · 约 250–280MB</p>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>能做什么</h2>
+    <div class="feat">
+      <div class="fcard"><h3>课堂录音 · 实时转写</h3><p>本地模型边录边出字，断网可用。每句带时间戳，点一下跳回放。</p></div>
+      <div class="fcard"><h3>AI 提纲 · 可追溯</h3><p>录音稿生成分节要点，每个要点都能跳回原话。模型地址自备，密钥只存本机。</p></div>
+      <div class="fcard"><h3>资料库 · PDF 批注</h3><p>课件、PDF、笔记按课程和书架整理。画笔、高亮、局部橡皮擦。</p></div>
+      <div class="fcard"><h3>雨课堂 · 一键拉课件</h3><p>扫码授权，把近期可保存的课件拉到本地资料库。</p></div>
+      <div class="fcard"><h3>真题 · 套题练习</h3><p>计时做题，整套交卷后统一出答案。错题本、收藏、本机评论。</p></div>
+      <div class="fcard"><h3>本地优先 · 隐私</h3><p>没有账号系统，录音和文稿不上传。转写用本地模型。</p></div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>隐私承诺</h2>
+    <div class="privacy">
+      <p><strong>不需要注册账号。</strong></p>
+      <p><strong>录音、文稿、课件、批注全部只存在你自己的设备上，不会上传。</strong></p>
+      <p><strong>转写使用本地模型，断网可用。</strong></p>
+      <p style="color:var(--sub);font-size:14px;margin-top:14px">逐条权限说明见应用内「我 → 隐私政策」。<a href="privacy.html">查看完整隐私政策</a></p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>常见问题</h2>
+    <details><summary>转写准确吗？支持方言吗？</summary><p>普通话课堂效果较好。方言和专业术语暂未适配，没有热词表。有课程术语表可以发给作者。</p></details>
+    <details><summary>能区分老师和同学说话吗？</summary><p>有说话人区分功能，但属实验性，准确率不稳定，分错可手动改名。</p></details>
+    <details><summary>AI 能帮我答疑吗？</summary><p>目前只支持从录音稿生成提纲，不支持课程问答。</p></details>
+    <details><summary>安装包为什么这么大？</summary><p>内置了离线语音识别模型，这样断网也能转写，不需要下载额外组件。</p></details>
+    <details><summary>换电脑数据怎么迁移？</summary><p>换机迁移目前未实现，重要资料请自行备份。卸载应用会丢失本机数据。</p></details>
+    <details><summary>支持 iOS 吗？</summary><p>暂不支持，目前只有 Windows 和安卓。</p></details>
+  </div>
+</section>
+
+<section style="border-bottom:none">
+  <div class="wrap">
+    <h2>反馈与更新</h2>
+    <p style="color:var(--sub)">遇到问题直接反馈，作者当天看当天回。</p>
+    <p style="margin-top:12px">
+      <a href="https://github.com/yangzhisheng594-ux/ziliaoku/issues">GitHub Issues</a> ·
+      <a href="mailto:1562602410@qq.com">邮箱反馈</a> ·
+      公众号「狮山百事通」
+    </p>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">资料哭 · MIT 许可证 · 面向华中农业大学学生的非商业学习工具</div>
+</footer>
+</body>
+</html>

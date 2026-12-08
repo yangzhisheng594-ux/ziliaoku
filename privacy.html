@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>隐私政策 · 资料哭</title>
+<style>
+  :root{--ink:#111315;--sub:#6B7075;--third:#9AA0A6;--line:#EDEEEF;--bg:#F7F7F8;--card:#FFFFFF}
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    background:var(--bg);color:var(--ink);line-height:1.8;font-size:15px}
+  .wrap{max-width:760px;margin:0 auto;padding:0 20px}
+  header{background:var(--card);border-bottom:1px solid var(--line)}
+  .top{height:64px;display:flex;align-items:center;font-size:18px;font-weight:700}
+  .top a{color:var(--third);font-size:14px;font-weight:400;margin-left:auto;text-decoration:none}
+  main{background:var(--card);border:1px solid var(--line);border-radius:10px;margin:28px 0;padding:32px}
+  h1{font-size:26px;font-weight:800;margin-bottom:8px}
+  .date{color:var(--third);font-size:13px;margin-bottom:24px}
+  h2{font-size:17px;font-weight:700;margin:26px 0 8px}
+  p{color:var(--sub);margin:8px 0}
+  .key{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:18px;margin-bottom:8px}
+  .key strong{color:var(--ink)}
+  table{width:100%;border-collapse:collapse;margin-top:10px;font-size:14px}
+  th,td{border-bottom:1px solid var(--line);padding:10px 8px;text-align:left;vertical-align:top}
+  th{font-weight:700;color:var(--ink);width:32%}
+  td{color:var(--sub)}
+  footer{padding:24px 0 48px;color:var(--third);font-size:13px}
+</style>
+</head>
+<body>
+<header><div class="wrap top">资料哭 · 隐私政策<a href="download.html">← 返回下载页</a></div></header>
+<div class="wrap">
+  <main>
+    <h1>隐私政策</h1>
+    <p class="date">适用版本：1.0.43 及以上 · 最近更新：2026-12-09</p>
+
+    <div class="key">
+      <p><strong>资料哭不收集你的个人信息，不需要注册账号。</strong></p>
+      <p><strong>录音、文稿、课件、笔记全部保存在你自己的设备上，不会上传。</strong></p>
+      <p><strong>转写使用本地模型，断网可用。</strong></p>
+    </div>
+
+    <p>资料哭是面向学生的本地学习工具。本政策说明应用如何处理你的数据。请在使用前阅读。</p>
+
+    <h2>一、数据存在哪里</h2>
+    <p>录音音频、转写文稿、批注、笔记、题库、评论，全部保存在你的设备本地存储中。应用没有账号系统，没有云端数据库，不会把上述数据发送到任何服务器。</p>
+
+    <h2>二、录音如何使用</h2>
+    <p>录音仅用于生成本地转写文字、按时间戳回放，以及你主动触发的提纲生成。录音不会上传、不用于训练、不共享给第三方。删除录音即删除对应文稿与批注。应用内「我 → 隐私政策」页面说明了删除方式。</p>
+
+    <h2>三、权限说明</h2>
+    <table>
+      <tr><th>麦克风</th><td>采集课堂录音，用于本地转写。不使用录音功能可不授权。</td></tr>
+      <tr><th>通知</th><td>录音期间显示常驻通知，避免被系统结束进程。</td></tr>
+      <tr><th>前台服务（麦克风）</th><td>锁屏或切到后台后继续录音。</td></tr>
+      <tr><th>文件/相册</th><td>通过系统文件选择器导入课件资料。</td></tr>
+      <tr><th>屏幕录制（内录）</th><td>可选，用户主动开启后才用于录制设备播放的声音。</td></tr>
+      <tr><th>悬浮窗</th><td>可选，用于显示悬浮字幕。</td></tr>
+      <tr><th>网络</th><td>仅用于雨课堂扫码授权，或你自行配置的模型 API 地址。本地功能不需要联网。</td></tr>
+    </table>
+    <p style="margin-top:10px">上述权限中，没有任何一项用于上传录音或文稿。</p>
+
+    <h2>四、AI 提纲功能</h2>
+    <p>该功能需要你自行填写一个 OpenAI 兼容的模型地址（本地 Ollama / LM Studio 或云端服务）。填写后，你的转写文稿会发送到你指定的那个地址。模型地址、名称与密钥只保存在本机。不填写则此功能不可用，不影响其他功能。使用本地模型时，该过程完全不联网。</p>
+
+    <h2>五、雨课堂</h2>
+    <p>扫码授权后，应用通过开源命令行工具访问你的雨课堂账户以下载可保存的课件。登录凭据由上游工具管理，应用不额外上传你的资料。</p>
+
+    <h2>六、第三方组件</h2>
+    <p>应用内嵌开源语音识别模型与文件预览组件，各自遵守原许可证，详见仓库 THIRD_PARTY_NOTICES.md。未引入 GPL / AGPL 代码。</p>
+
+    <h2>七、未成年人</h2>
+    <p>本应用面向大学生，不面向 14 周岁以下儿童，不有意收集其个人信息。</p>
+
+    <h2>八、数据丢失与更换设备</h2>
+    <p>数据存于本机，卸载应用会丢失全部本地数据。换机迁移功能尚未实现，重要资料请自行备份。</p>
+
+    <h2>九、政策更新</h2>
+    <p>功能变更涉及数据处理方式时，本政策会同步更新，并在应用内提示。</p>
+
+    <h2>十、联系</h2>
+    <p>邮箱：1562602410@qq.com · 公众号：狮山百事通 · GitHub：yangzhisheng594-ux/ziliaoku</p>
+  </main>
+</div>
+<footer><div class="wrap">资料哭 · MIT 许可证 · 非商业学习工具</div></footer>
+</body>
+</html>
