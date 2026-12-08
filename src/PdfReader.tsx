@@ -246,8 +246,9 @@ export function PdfReader({ blob, documentId, onProgress }: { blob: Blob; docume
     const dy = start.lastY - start.y
     const elapsed = Math.max(1, performance.now() - start.time)
     const stageElement = stage.current
-    // 放大后页面本身比屏幕宽，横滑优先用来平移，不抢翻页
-    if (stageElement && stageElement.scrollWidth > stageElement.clientWidth + 8) return
+    // 放大后页面本身比屏幕宽，横滑优先用来平移，不抢翻页。
+    // 只认「真的放大了」：双页模式一屏两页天生比舞台宽，以前这条把双页的滑动整段吞掉了
+    if (zoom > 100 && stageElement && stageElement.scrollWidth > stageElement.clientWidth + 8) return
     const strong = Math.abs(dx) > 64 && Math.abs(dx) > Math.abs(dy) * 1.4 && Math.abs(dx) / elapsed > 0.22
     if (!strong) return
     if (dx < 0 && canNext) go(nextTarget)
@@ -515,6 +516,11 @@ export function PdfReader({ blob, documentId, onProgress }: { blob: Blob; docume
       if (event.ctrlKey || event.metaKey || event.altKey) return
       if (event.key === 'ArrowLeft' && canPrev) go(prevTarget)
       if (event.key === 'ArrowRight' && canNext) { event.preventDefault(); go(nextTarget) }
+      // 空格翻页（Shift+空格往回），桌面读 PDF 的习惯；输入框里的空格上面已经放过了
+      if (event.key === ' ' && !event.repeat) {
+        const step = event.shiftKey ? prevTarget : nextTarget
+        if (event.shiftKey ? canPrev : canNext) { event.preventDefault(); go(step) }
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)

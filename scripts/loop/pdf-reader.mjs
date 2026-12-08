@@ -86,6 +86,17 @@ export async function pdfReaderGate(ctx = {}) {
   const currentPage = () => cdp.evaluate(`Number(document.querySelector('.pdf-page-nav input')?.value || 0)`)
   const clickTab = label => cdp.evaluate(`(() => { const b = [...document.querySelectorAll('.pdf-mode-switch button')].find(x => x.textContent.trim() === ${JSON.stringify(label)}); if (b) b.click(); return Boolean(b) })()`)
   const clickText = text => cdp.evaluate(`(() => { const b = [...document.querySelectorAll('button')].find(x => x.textContent.trim() === ${JSON.stringify(text)} || x.getAttribute('aria-label') === ${JSON.stringify(text)}); if (b) b.click(); return Boolean(b) })()`)
+  // 用 CDP 鼠标事件凑一次真实横滑（touch 不可用；mousedown/move/up 会合成 pointer 事件）
+  const swipeStage = async (dx, dy = 0) => {
+    const box = await cdp.evaluate(`(() => { const r = document.querySelector('.pdf-stage')?.getBoundingClientRect(); return r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null })()`)
+    if (!box) throw new Error('找不到 .pdf-stage')
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: box.x, y: box.y, button: 'left', buttons: 1, clickCount: 1 })
+    for (let step = 1; step <= 6; step += 1) {
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: box.x + (dx * step) / 6, y: box.y + (dy * step) / 6, button: 'left', buttons: 1 })
+      await sleep(16)
+    }
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: box.x + dx, y: box.y + dy, button: 'left', buttons: 0, clickCount: 1 })
+  }
   try {
     await waitHttp(`http://127.0.0.1:${previewPort}/`)
     const launched = launchChrome({ chromePath, port: chromePort, url: `http://127.0.0.1:${previewPort}/`, width: 1280, height: 800 })
@@ -181,6 +192,21 @@ export async function pdfReaderGate(ctx = {}) {
     metrics.spread = { ...spread, ...spreadNext }
     add('双页模式', spread.canvases === 2 && spreadNext.canvases === 2, `一屏两页（${spread.pages}，页码 ${spread.page}），点「下一页」→ ${spreadNext.pages}，缩略图高亮 ${spreadNext.active}`)
     await cdp.screenshot(join(outDir, 'pdf-double.png'))
+
+    // 双页左右滑：手机上「滑不到下一组」是 2026-12-09 用户报的，按钮能翻不代表手势能翻
+    const swipeBackTo = await cdp.evaluate(`document.querySelector('.pdf-spread')?.dataset.pages || ''`)
+    await swipeStage(-320)
+    const spreadSwipe = await waitUntil(async () => {
+      const state = await cdp.evaluate(`({ pages: document.querySelector('.pdf-spread')?.dataset.pages || '', canvases: document.querySelectorAll('.pdf-spread canvas').length })`)
+      return state.canvases === 2 && state.pages && state.pages !== swipeBackTo ? state : null
+    }, { timeout: 12000, label: '双页滑动翻页' }).catch(error => ({ error }))
+    add('双页滑动翻页', !spreadSwipe.error, spreadSwipe.error ? `左滑没换屏：${spreadSwipe.error.message.slice(0, 120)}` : `左滑 ${swipeBackTo} → ${spreadSwipe.pages}`)
+    await swipeStage(320)
+    const spreadBack = await waitUntil(async () => {
+      const pages = await cdp.evaluate(`document.querySelector('.pdf-spread')?.dataset.pages || ''`)
+      return pages && pages === swipeBackTo ? pages : null
+    }, { timeout: 12000, label: '双页右滑回退' }).catch(error => ({ error }))
+    add('双页右滑回退', !spreadBack.error, spreadBack.error ? `右滑没回去：${spreadBack.error.message.slice(0, 120)}` : `右滑回到 ${swipeBackTo}`)
 
     // 键盘：正文上空格翻页；文本框里空格不翻页
     await clickTab('单页')

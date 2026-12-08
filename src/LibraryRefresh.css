@@ -124,3 +124,21 @@
 .pdf-password-card .button { width:100%; justify-content:center; }
 
 @media (max-width: 760px) { .mobile-tabbar { height: calc(68px + var(--safe-bottom, 0px)) !important; padding: 6px 18px calc(var(--safe-bottom, 0px) + 8px) !important; } }
+
+/* 手机里的文档：格式筛选 + 搜索 + 多选 */
+.local-docs-tabs { display: flex; gap: 6px; overflow-x: auto; padding: 2px 0 10px; scrollbar-width: none; }
+.local-docs-tabs::-webkit-scrollbar { display: none; }
+.local-docs-tabs button { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 5px; border: 0; background: #f3f4f6; color: #5a5f67; border-radius: 999px; padding: 7px 12px; font-size: 13px; cursor: pointer; }
+.local-docs-tabs button small { font-size: 11px; color: #9aa0a8; }
+.local-docs-tabs button.active { background: #eef4ff; color: #1f6fe0; font-weight: 600; }
+.local-docs-tabs button.active small { color: #4d8ce8; }
+.local-docs-search { display: flex; align-items: center; gap: 8px; background: #f5f6f8; border-radius: 12px; padding: 0 10px; height: 40px; }
+.local-docs-search input { flex: 1; border: 0; background: none; outline: none; font-size: 14px; color: #22252a; min-width: 0; }
+.local-docs-search button { border: 0; background: none; padding: 4px; display: grid; place-items: center; color: #92969d; cursor: pointer; }
+.local-docs-bar { display: flex; align-items: center; justify-content: space-between; padding: 10px 2px 2px; font-size: 12px; color: #8a8f97; }
+.local-docs-bar button { border: 0; background: none; color: #1f6fe0; font-size: 12px; cursor: pointer; padding: 4px 2px; }
+.local-docs-list li.on { background: #f2f7ff; border-radius: 10px; }
+.local-doc-check { color: #1f6fe0; flex: 0 0 auto; }
+.local-docs-footer { display: flex; gap: 10px; justify-content: flex-end; padding-top: 10px; border-top: 1px solid #f0f0f0; margin-top: 8px; }
+.local-docs-footer .button { min-height: 40px; }
+.local-docs-footer .button[disabled] { opacity: .45; }

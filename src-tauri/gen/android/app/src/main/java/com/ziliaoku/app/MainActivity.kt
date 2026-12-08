@@ -34,6 +34,7 @@ class MainActivity : TauriActivity() {
   override val handleBackNavigation = false
   private var lastBack = 0L
   private var webViewRef: WebView? = null
+  private var pendingOpenPage: String? = null
   private var nativeAsr: NativeAsr? = null
   private var localAsr: LocalAsr? = null
   private var speakerDiarizer: SpeakerDiarizer? = null
@@ -405,10 +406,29 @@ class MainActivity : TauriActivity() {
     }
   }
 
-  override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); acceptFiles(intent) }
+  override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); acceptFiles(intent); openPageFromIntent(intent) }
+
+  /** 悬浮窗「返回」带上来的页面：等前端挂载好了再切，不然 evaluate 时 window.__zlkOpenPage 还没挂上 */
+  private fun openPageFromIntent(intent: Intent?) {
+    val target = intent?.getStringExtra("zlkOpenPage") ?: return
+    pendingOpenPage = target
+    webViewRef?.postDelayed({
+      pendingOpenPage?.let { page ->
+        pendingOpenPage = null
+        webViewRef?.evaluateJavascript("window.__zlkOpenPage && window.__zlkOpenPage(${org.json.JSONObject.quote(page)})", null)
+      }
+    }, 900)
+  }
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
     webViewRef = webView
+    // 冷启动直接由悬浮窗「返回」拉起来的，这条要等 WebView 建好才有人接
+    pendingOpenPage?.let { page ->
+      webView.postDelayed({
+        pendingOpenPage = null
+        webView.evaluateJavascript("window.__zlkOpenPage && window.__zlkOpenPage(${org.json.JSONObject.quote(page)})", null)
+      }, 1200)
+    }
     // 一加 / OPPO 的「小布识屏」（传送门）会抢长按：手指按住卡片 300ms 本该弹菜单、
     // 继续按住进拖拽，结果系统先一步把屏幕内容 OCR 出来盖住界面。
     // 把 WebView 自己的长按吃掉并关掉长按震动，能少一大半误触发；
@@ -492,6 +512,7 @@ class MainActivity : TauriActivity() {
     bustWebViewCacheOnUpdate()
     super.onCreate(savedInstanceState)
     acceptFiles(intent)
+    openPageFromIntent(intent)
   }
 
   /**

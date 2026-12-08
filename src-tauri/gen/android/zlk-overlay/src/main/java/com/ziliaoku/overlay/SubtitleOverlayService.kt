@@ -746,6 +746,9 @@ class SubtitleOverlayService : Service() {
         runCatching {
             packageManager.getLaunchIntentForPackage(packageName)?.let {
                 it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                // 悬浮窗是在别的应用上看的字幕，点「返回」要回到录音那一页，
+                // 不是回到书架（2026-12-09 用户报的就是这个）
+                it.putExtra("zlkOpenPage", "record")
                 startActivity(it)
             }
         }
