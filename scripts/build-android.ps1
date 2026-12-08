@@ -34,6 +34,16 @@ npx vite build --outDir 'E:/zlk-build/dist' --emptyOutDir
 if ($LASTEXITCODE -ne 0) { throw '前端构建失败' }
 
 if (-not $SkipRust) {
+  # 真根因（2026-12-08）：tauri.conf.json 的 frontendDist 是 "../dist"，指向仓库根 dist；
+  # 而 vite 的 outDir 是 E:\zlk-build\dist。两份 dist 各走各的，so 永远内嵌仓库根那份旧前端。
+  # 编译前先把新产物镜像到仓库根 dist，so 才可能带上本次前端。
+  $repoDist = Join-Path $root 'dist'
+  robocopy 'E:\zlk-build\dist' $repoDist /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
+  if ($LASTEXITCODE -ge 8) { throw "同步 dist 到仓库根失败（robocopy 退出码 $LASTEXITCODE）" }
+  $expected = (Get-ChildItem 'E:\zlk-build\dist\assets\index-*.js').Name
+  $actual = (Get-ChildItem (Join-Path $repoDist 'assets\index-*.js')).Name
+  if ($expected -ne $actual) { throw "仓库根 dist 没同步成功：期望 $expected，实际 $actual" }
+  Write-Output ("   仓库根 dist 已同步：" + $actual)
   Write-Output '-- 2/6 rust 编译（前端被编译期内嵌进 so，必须重编才能带上最新前端）'
   # Tauri 用 generate_context! 在编译期把 dist 嵌进 libapp_lib.so，安卓运行时从 so 取前端。
   # cargo 不一定感知 dist 变化，强制清掉 app crate 再编，确保新前端真的进 so。

@@ -33,8 +33,10 @@ const fail = []
 const ok = m => console.log('  ✓ ' + m)
 const bad = m => { fail.push(m); console.log('  ✗ ' + m) }
 
-// 期望的主 js：从刚打包进 assets 的 index.html 里读（它就是 APK 里那份）
-const assetsHtml = readFileSync(join(ROOT, 'src-tauri/gen/android/app/src/main/assets/index.html'), 'utf8')
+// 期望的主 js：从真正会被打进 APK 的 index.html 里读（E 盘打包目录）
+// 旧的 src-tauri/gen/android/app/src/main/assets 已被 build.gradle.kts 的 setSrcDirs 换掉，
+// 那里躺着的是历史文件，读它只会误判「WebView 命中旧缓存」。
+const assetsHtml = readFileSync('E:/zlk-build/android-assets/index.html', 'utf8')
 const expectedJs = (assetsHtml.match(/index-[A-Za-z0-9_-]+\.js/) || [])[0]
 
 if (!serial) {

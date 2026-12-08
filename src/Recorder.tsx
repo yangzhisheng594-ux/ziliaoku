@@ -101,7 +101,7 @@ const RECORD_MODES: { id: RecordMode; title: string; desc: string; maxHours: num
 ]
 const MODE_LABEL: Record<RecordMode, string> = { note: '语音速记', meeting: '多人会议', class: '课堂录音', device: '手机内录' }
 /**
- * 本机（安卓）模型是 Paraformer 流式识别，**不带声纹**：它只能告诉你「说了什么」，不能告诉你「是谁说的」。
+ * 本机（安卓）模型是中文流式 zipformer 识别，**不带声纹**：它只能告诉你「说了什么」，不能告诉你「是谁说的」。
  * 以前按静音间隔 1→2→3→6 轮换编号，一个人连着说也会被标成「说话人二、说话人三」，纯属编造，已删掉。
  * 桌面端走 sidecar（带 CAM++ 声纹）时，说话人仍来自引擎的 speaker 字段。
  */

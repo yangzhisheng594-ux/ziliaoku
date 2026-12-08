@@ -79,8 +79,13 @@ async function collectRound(serial, size) {
   const shotDir = join(OUT, stamp)
   mkdirSync(shotDir, { recursive: true })
 
-  // 清账：crash / events / main 三本账一起清
-  adb(serial, 'logcat', '-c')
+  // 清账：先记本机当前时间，再清。
+  // `logcat -c` 在 Android 11+ 非 root 机器上对 events 账本常常清不掉（返回 0 但内容还在），
+  // 结果上一轮的旧崩溃会被算进这一轮（2026-12-08 重装包时的 Native crash 就反复被误报成 ANR）。
+  // 所以清完之后再按时间戳过滤一道，只认本轮开始之后的行。
+  const startStampRaw = adb(serial, 'shell', 'date', '+%m-%d %H:%M:%S').stdout.trim()
+  const startStamp = startStampRaw.length >= 14 ? startStampRaw.slice(0, 14) : ''
+  adb(serial, 'logcat', '-b', 'all', '-c')
   await sleep(400)
 
   const coldStarts = []
@@ -108,10 +113,11 @@ async function collectRound(serial, size) {
   // 底部三个 tab：坐标按屏宽百分比算，换了手机也不会偏
   const tabY = Math.round(size.height * 0.937)
   const tabs = [
-    { name: '书架', x: Math.round(size.width * 0.165) },
-    { name: '录音', x: Math.round(size.width * 0.499) },
-    { name: '我', x: Math.round(size.width * 0.796) },
-    { name: '回书架', x: Math.round(size.width * 0.165) },
+    { name: '书架', x: Math.round(size.width * 0.1) },
+    { name: '课表', x: Math.round(size.width * 0.5) },
+    { name: '录音', x: Math.round(size.width * 0.7) },
+    { name: '我', x: Math.round(size.width * 0.9) },
+    { name: '回书架', x: Math.round(size.width * 0.1) },
   ]
   const tabShots = []
   for (const tab of tabs) {
@@ -130,8 +136,10 @@ async function collectRound(serial, size) {
   const eventLog = adb(serial, 'logcat', '-d', '-b', 'events').stdout
   const mainLog = adb(serial, 'logcat', '-d', '-t', '3000').stdout
 
-  const crashes = crashLog.split('\n').filter(line => line.includes(PACKAGE))
-  const anrs = eventLog.split('\n').filter(line => /am_anr|am_crash/.test(line) && line.includes(PACKAGE))
+  // 只认本轮之后的行：logcat 行首就是 "MM-DD HH:MM:SS.mmm"，前 14 位直接字典序比较即可
+  const sinceStart = line => !startStamp || line.slice(0, 14) >= startStamp
+  const crashes = crashLog.split('\n').filter(line => line.includes(PACKAGE) && sinceStart(line))
+  const anrs = eventLog.split('\n').filter(line => /am_anr|am_crash/.test(line) && line.includes(PACKAGE) && sinceStart(line))
   const fatals = mainLog.split('\n').filter(line => /FATAL EXCEPTION|AndroidRuntime: FATAL/.test(line) && line.includes(PACKAGE))
   const uncaught = mainLog.split('\n').filter(line => /chromium/i.test(line) && /Uncaught|TypeError|ReferenceError/.test(line))
 

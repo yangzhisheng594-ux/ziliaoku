@@ -31,7 +31,7 @@ import com.k2fsa.sherpa.onnx.EndpointConfig
 import com.k2fsa.sherpa.onnx.EndpointRule
 import com.k2fsa.sherpa.onnx.FeatureConfig
 import com.k2fsa.sherpa.onnx.OnlineModelConfig
-import com.k2fsa.sherpa.onnx.OnlineParaformerModelConfig
+import com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig
 import com.k2fsa.sherpa.onnx.OnlineRecognizer
 import com.k2fsa.sherpa.onnx.OnlineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OnlineStream
@@ -50,7 +50,7 @@ import kotlin.math.sqrt
  *
  * 之前手机版走系统 SpeechRecognizer，国产 ROM 上没有 Google 语音服务时
  * isRecognitionAvailable() 直接 false，界面只能显示「无系统语音服务」，录音等于废的。
- * 这里把桌面版同一套 sherpa-onnx 流式 paraformer 模型打进 APK assets，
+ * 这里把 sherpa-onnx 的中文流式 zipformer 模型打进 APK assets，
  * 自己开 AudioRecord 采音：一路喂识别，一路编码成 m4a，麦克风只有一个占用者。
  *
  * 线程模型（0.8.14 起分开，之前挤在一条线程上）：
@@ -114,7 +114,7 @@ class LocalAsr(private val activity: Activity, private val webViewProvider: () -
   /** 模型在包里就算可用；有没有系统语音服务与此无关。 */
   fun isAvailable(): Boolean = try {
     val names = activity.assets.list(ASSET_DIR) ?: emptyArray()
-    names.contains("encoder.int8.onnx") && names.contains("decoder.int8.onnx") && names.contains("tokens.txt")
+    names.contains("encoder.int8.onnx") && names.contains("decoder.onnx") && names.contains("joiner.int8.onnx") && names.contains("tokens.txt")
   } catch (_: Exception) { false }
 
   fun onPermissionResult(requestCode: Int, grantResults: IntArray) {
@@ -300,9 +300,12 @@ class LocalAsr(private val activity: Activity, private val webViewProvider: () -
       val config = OnlineRecognizerConfig(
         featConfig = FeatureConfig(sampleRate = SAMPLE_RATE, featureDim = 80),
         modelConfig = OnlineModelConfig(
-          paraformer = OnlineParaformerModelConfig(
+          // 流式识别换成中文 zipformer transducer（2025-06-30 int8）：
+          // 同体积档里比 paraformer int8 准一档，仍是边说边出字，模型还小 66MB。
+          transducer = OnlineTransducerModelConfig(
             encoder = "$ASSET_DIR/encoder.int8.onnx",
-            decoder = "$ASSET_DIR/decoder.int8.onnx",
+            decoder = "$ASSET_DIR/decoder.onnx",
+            joiner = "$ASSET_DIR/joiner.int8.onnx",
           ),
           tokens = "$ASSET_DIR/tokens.txt",
           // 八核给四线程，四核给两线程：解码追得上实时，又不和界面抢成一团
