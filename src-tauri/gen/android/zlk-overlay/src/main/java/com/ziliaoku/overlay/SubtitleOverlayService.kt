@@ -137,6 +137,10 @@ class SubtitleOverlayService : Service() {
     private var subtitleScroll: android.widget.ScrollView? = null
     private var subtitleList: LinearLayout? = null
     private var settingsPanel: LinearLayout? = null
+    // 只有这三个按钮算「控件区」，顶部其余空白一律算拖动区
+    private var btnSettings: View? = null
+    private var btnBack: View? = null
+    private var btnCancel: View? = null
     private var fontSeek: SeekBar? = null
     private var fontValue: TextView? = null
     private var params: WindowManager.LayoutParams? = null
@@ -449,9 +453,9 @@ class SubtitleOverlayService : Service() {
             if (bottom - top != oldBottom - oldTop) scrollToBottom()
         }
 
-        container.findViewById<View>(R.id.zlk_btn_settings).setOnClickListener { toggleSettings() }
-        container.findViewById<View>(R.id.zlk_btn_back).setOnClickListener { goApp() }
-        container.findViewById<View>(R.id.zlk_btn_cancel).setOnClickListener { teardown() }
+        container.findViewById<View>(R.id.zlk_btn_settings).apply { setOnClickListener { toggleSettings() }; btnSettings = this }
+        container.findViewById<View>(R.id.zlk_btn_back).apply { setOnClickListener { goApp() }; btnBack = this }
+        container.findViewById<View>(R.id.zlk_btn_cancel).apply { setOnClickListener { teardown() }; btnCancel = this }
 
         // 设置面板：原地展开，不跳页
         val panel = buildSettingsPanel()
@@ -646,8 +650,11 @@ class SubtitleOverlayService : Service() {
                     startX = layoutParams.x; startY = layoutParams.y
                     startW = layoutParams.width; startH = layoutParams.height
                     dragging = false; resizing = false
-                    // 顶部按钮区与设置面板里的手势交给子 view（滑条要能拖），不许整窗劫持
-                    inControls = hit(topArea, rootView, event.x, event.y) ||
+                    // 只有三个按钮和设置面板让给子 view；顶部那条 44dp 的空白（含拖动条两侧）
+                    // 也要能拖——以前整块 topArea 都被当控件区，用户抓着拖动条反而拖不动。
+                    inControls = hit(btnSettings, rootView, event.x, event.y) ||
+                        hit(btnBack, rootView, event.x, event.y) ||
+                        hit(btnCancel, rootView, event.x, event.y) ||
                         hit(settingsPanel, rootView, event.x, event.y)
                     ownGesture = !inControls
                     val w = rootView.width

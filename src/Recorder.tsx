@@ -17,6 +17,7 @@ import {
   type Mark, type Recording, type RecordingDraft, type TranscriptEntry,
 } from './lib/localStore'
 import { parseTranscriptLines } from './lib/transcript'
+import { copyWithStamp, stripTimestamps } from './lib/recorderPrefs'
 import {
   overlayPermissionGranted, pushSubtitleLine, pushSubtitleState, requestOverlayPermission,
   setSubtitleVisible, subtitleSupported,
@@ -141,6 +142,15 @@ export function Recorder({ initialOpenId }: { initialOpenId?: string } = {}) {
   const transcriptEndRef = useRef<HTMLDivElement | null>(null)
   const [nativeState, setNativeState] = useState<'unknown' | 'ready' | 'missing' | 'listening' | 'unavailable' | 'denied'>('unknown')
   const [hint, setHint] = useState('')
+  // 复制 / 保存这类一次性反馈走底部浮条：详情卡里点按钮时，页面顶部的 hint 早被滚出屏幕了
+  const [toast, setToast] = useState('')
+  const toastTimer = useRef(0)
+  const showToast = (text: string) => {
+    setToast(text)
+    window.clearTimeout(toastTimer.current)
+    toastTimer.current = window.setTimeout(() => setToast(''), 1800)
+  }
+  useEffect(() => () => window.clearTimeout(toastTimer.current), [])
   // 安卓系统语音服务可能被录音占用（小米/华为部分机型同时只允许一个采集源），
   // 连续两次音频类错误就把转写降级掉、保住录音文件，并明确提示，而不是让用户干等。
   const nativeAudioFailures = useRef(0)
@@ -1018,9 +1028,6 @@ if (recovered) { await load(); setHint(`已自动找回 ${recovered} 条没存�
     setAudioUrl(record.blob ? URL.createObjectURL(record.blob) : '')
   }
 
-  /** 页内短提示：复用 hint，不弹系统对话框 */
-  const setToastless = (text: string) => { setHint(text); window.setTimeout(() => setHint(''), 2200) }
-
   /** 一键复制整份文稿。WebView 里 navigator.clipboard 常常没有，退回 execCommand。
    *  连点会重复弹提示，1 秒内只认第一次。 */
   const copyLockRef = useRef(0)
@@ -1029,10 +1036,15 @@ if (recovered) { await load(); setHint(`已自动找回 ${recovered} 条没存�
     if (now - copyLockRef.current < 1000) return
     copyLockRef.current = now
     const names = record.speakerNames ?? speakerNames
-    const text = (record.lines?.length ? renderTranscript(record.lines, names) : record.transcript).trim()
-    if (!text) { setToastless('这条还没有文稿'); return }
+    const raw = (record.lines?.length ? renderTranscript(record.lines, names) : record.transcript).trim()
+    // 设置里可以选带不带 [00:12] 时间戳，默认只复制正文
+    const text = (copyWithStamp() ? raw : stripTimestamps(raw)).trim()
+    if (!text) { showToast('这条还没有文稿'); return }
     try {
-      if (navigator.clipboard?.writeText) {
+      const nativeClipboard = (window as unknown as { ZlkClipboard?: { copy?: (value: string) => boolean } }).ZlkClipboard
+      if (nativeClipboard?.copy) {
+        if (!nativeClipboard.copy(text)) throw new Error('native copy rejected')
+      } else if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(text)
       } else {
         const area = document.createElement('textarea')
@@ -1040,14 +1052,15 @@ if (recovered) { await load(); setHint(`已自动找回 ${recovered} 条没存�
         area.style.position = 'fixed'
         area.style.opacity = '0'
         document.body.appendChild(area)
+        area.focus()
         area.select()
         const ok = document.execCommand('copy')
         document.body.removeChild(area)
         if (!ok) throw new Error('copy rejected')
       }
-      setToastless(`已复制 ${text.length} 字`)
+      showToast(`已复制 ${text.length} 字`)
     } catch {
-      setToastless('复制没成功，可以展开「编辑文稿文字」手动全选')
+      showToast('复制没成功，可以展开「编辑文稿文字」手动全选')
     }
   }
 
@@ -1060,7 +1073,7 @@ if (recovered) { await load(); setHint(`已自动找回 ${recovered} 条没存�
     const lines = reparsed.length ? reparsed : current.lines
     await put('recordings', { ...current, title: draftTitle.trim() || current.title, transcript: draftTranscript, lines, speakerNames })
     await load()
-    setToastless('文稿已保存')
+    showToast('文稿已保存')
   }
 
   /* ───── 左滑删除 + 撤销 ─────
@@ -1358,6 +1371,7 @@ if (recovered) { await load(); setHint(`已自动找回 ${recovered} 条没存�
           </div>}
         </article></div>) : <div className="community-empty">还没有录音</div>}
       </div>
+      {toast && <div className="recorder-toast" role="status">{toast}</div>}
       {undoRecord && <div className="recorder-undo"><div role="status"><span>已删除「{undoRecord.title}」</span><button onClick={undoDelete}>撤销</button></div></div>}
     </section>
   </>

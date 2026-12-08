@@ -48,6 +48,11 @@
 .weread-me .personal-symbol.pink { background: #f27983; }
 .weread-me .personal-symbol.teal { background: #2fc6c6; }
 .weread-me .personal-symbol.blue { background: #5a9cf8; }
+/* 设置里的开关：胶囊 + 圆点，不引第三方组件 */
+.weread-me .me-switch { position: relative; flex: 0 0 auto; width: 38px; height: 22px; border-radius: 999px; background: #dcdfe3; transition: background .18s ease; }
+.weread-me .me-switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .18s ease; }
+.weread-me .me-switch.on { background: #2fc6c6; }
+.weread-me .me-switch.on::after { transform: translateX(16px); }
 .weread-me .me-review { padding: 19px 18px; }
 .weread-me .me-review-head { display: flex; justify-content: space-between; align-items: center; font-size: 16px; font-weight: 600; color: var(--wr-text); }
 .weread-me .me-review-head small { font-size: 13px; font-weight: 500; color: var(--wr-accent); }
@@ -212,11 +217,11 @@ button, .document-tile, .book-add-tile, .reference-add-book { -webkit-tap-highli
 .pdf-reader .pdf-stage {
   flex: 1; min-height: 0; width: 100%;
   display: flex; align-items: safe center; justify-content: safe center;
-  overflow: auto; padding: 44px 12px 46px;
+  overflow: auto; padding: 52px 12px 46px;
 }
 .pdf-reader .pdf-toolbar {
   position: absolute; top: 8px; left: 50%; transform: translateX(-50%);
-  z-index: 4; height: 34px; flex: 0 0 auto;
+  z-index: 4; height: 42px; flex: 0 0 auto;
   gap: 12px; padding: 0 9px;
   border: 1px solid #e3e8ed; border-radius: 12px;
   background: rgba(255,255,255,.94); box-shadow: none;
@@ -226,6 +231,28 @@ button, .document-tile, .book-add-tile, .reference-add-book { -webkit-tap-highli
   border: 0; border-radius: 12px; background: transparent; color: #637182;
 }
 .pdf-reader .pdf-thumbs-toggle:hover, .pdf-reader .pdf-thumbs-toggle[aria-pressed="true"] { background: #eaf4fd; color: #2589e8; }
+
+/* 顶部翻页器：上/下一页 34×34，中间页码可直接敲，回车跳转 */
+.pdf-reader .pdf-page-nav { gap: 2px; padding: 2px; border-radius: 11px; }
+.pdf-reader .pdf-page-nav .pdf-page-step {
+  width: 34px; height: 34px; display: grid; place-items: center;
+  border: 0; border-radius: 9px; background: transparent; color: #5f6d7c;
+  transition: background .15s ease, color .15s ease, transform .12s ease;
+}
+.pdf-reader .pdf-page-nav .pdf-page-step:hover:not(:disabled) { background: #edf3f9; color: #1f6fb2; }
+.pdf-reader .pdf-page-nav .pdf-page-step:active:not(:disabled) { transform: scale(.95); }
+.pdf-reader .pdf-page-nav .pdf-page-step:disabled { opacity: .34; cursor: default; }
+.pdf-reader .pdf-page-count { display: flex; align-items: center; gap: 2px; padding: 0 3px; line-height: 1; }
+.pdf-reader .pdf-page-count input {
+  width: 34px; height: 32px; padding: 0 2px; border: 0; border-radius: 8px;
+  background: transparent; color: #344152; font-size: 15px; font-weight: 600;
+  text-align: center; font-variant-numeric: tabular-nums; outline: none;
+}
+.pdf-reader .pdf-page-count input:focus { background: #fff; box-shadow: inset 0 0 0 1px #cfdfee; }
+.pdf-reader .pdf-page-sep { color: #a2acb8; font-size: 12px; }
+.pdf-reader .pdf-page-total { min-width: 18px; color: #78838f; font-size: 12px; }
+.pdf-reader .pdf-page-count input::-webkit-outer-spin-button,
+.pdf-reader .pdf-page-count input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 .pdf-reader .pdf-bottom-controls {
   position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%);
   z-index: 4; max-width: calc(100% - 16px);
@@ -244,6 +271,9 @@ button, .document-tile, .book-add-tile, .reference-add-book { -webkit-tap-highli
       现在双页是左右两页并排（各自带批注层），连续滚动是全部页面竖排、滚到附近才渲染 */
 .pdf-reader .pdf-spread { display: flex; gap: 12px; align-items: flex-start; justify-content: center; flex: 0 0 auto; }
 .pdf-reader .pdf-scroll { display: flex; flex-direction: column; align-items: center; gap: 16px; flex: 1 1 100%; min-width: 100%; }
+/* 连续滚动必须是一个真正可滚的块级容器：flex 的 safe center 在 WebView 里会把超长内容裁住，滚不到底 */
+.pdf-reader.mode-scroll .pdf-stage { display: block; overflow-x: auto; overflow-y: auto; }
+.pdf-reader.mode-scroll .pdf-scroll { width: fit-content; min-width: 100%; margin: 0 auto; }
 .pdf-reader .pdf-scroll-page { flex: 0 0 auto; background: #fff; outline: 1px solid #e5e8ec; line-height: 0; }
 .pdf-reader .pdf-scroll-page canvas { display: block; }
 .pdf-reader .pdf-page-placeholder { display: grid; place-items: center; background: #f4f6f8; color: #9aa7b4; font-size: 13px; line-height: 1; }
@@ -254,8 +284,13 @@ button, .document-tile, .book-add-tile, .reference-add-book { -webkit-tap-highli
 
 /* 6) 小屏：留出底部工具栏与标签栏空间，工具栏仍横向紧凑 */
 @media (max-width: 760px) {
-  .pdf-reader .pdf-stage { padding: 42px 10px 62px; }
-  .pdf-reader .pdf-toolbar { gap: 6px; padding: 0 6px; }
+  .pdf-reader .pdf-stage { padding: 54px 10px 62px; }
+  .pdf-reader .pdf-toolbar { height: 44px; padding: 0 8px; gap: 5px; }
+  .pdf-reader .pdf-page-nav { gap: 0; padding: 0; }
+  .pdf-reader .pdf-page-nav .pdf-page-step { width: 34px; height: 34px; }
+  .pdf-reader .pdf-page-count { padding: 0 1px; }
+  .pdf-reader .pdf-page-count input { width: 32px; height: 32px; font-size: 14px; }
+  .pdf-reader .pdf-page-total { font-size: 11px; min-width: 14px; }
   .pdf-reader .pdf-bottom-controls { bottom: 8px; overflow-x: auto; white-space: nowrap; }
   .pdf-reader .pdf-side-button { opacity: .75; }
 }
@@ -283,8 +318,8 @@ button, .document-tile, .book-add-tile, .reference-add-book { -webkit-tap-highli
 /* 收藏：主星转一圈；旁边甩出一颗极小的星屑，边飞边按档长大再消失 */
 .document-star .star-glyph { display: block; transform-origin: 50% 50%; will-change: transform; }
 .document-star.has-burst .star-glyph { animation: star-twirl .5s cubic-bezier(.22, .9, .28, 1.12); }
-.document-star .star-spark { position: absolute; left: 50%; top: 50%; display: block; width: 6px; height: 6px; line-height: 0; color: #e8a33d; pointer-events: none; will-change: transform, opacity; animation: star-fly .6s cubic-bezier(.16, .8, .3, 1) forwards; }
-/* 多停几帧，肉眼才看得见它在长大；只靠两个关键帧，60fps 下每帧只差零点几像素，等于没动 */
+.document-star .star-spark { position: absolute; left: 50%; top: 50%; display: block; width: 6px; height: 6px; line-height: 0; color: #e8a33d; pointer-events: none; will-change: transform, opacity; animation: star-fly .34s cubic-bezier(.2, .7, .3, 1) forwards; }
+/* 多停几帧，肉眼才看得出它在缩；只靠两个关键帧，60fps 下每帧只差零点几像素，等于没动 */
 @keyframes star-twirl {
   0% { transform: rotate(0deg) scale(1); }
   28% { transform: rotate(120deg) scale(1.38); }
@@ -292,10 +327,11 @@ button, .document-tile, .book-add-tile, .reference-add-book { -webkit-tap-highli
   78% { transform: rotate(312deg) scale(1.06); }
   100% { transform: rotate(360deg) scale(1); }
 }
+/* 星屑只甩出去一小段：起手比主星略大，随后一边缩小一边淡出，不再飞半张卡片那么远 */
 @keyframes star-fly {
-  0% { opacity: .95; transform: translate(-50%, -50%) scale(.26) rotate(0deg); }
-  32% { opacity: .9; transform: translate(calc(-50% + 7px), calc(-50% - 9px)) scale(.5) rotate(70deg); }
-  62% { opacity: .72; transform: translate(calc(-50% + 15px), calc(-50% - 20px)) scale(.8) rotate(145deg); }
-  100% { opacity: 0; transform: translate(calc(-50% + 26px), calc(-50% - 34px)) scale(1.08) rotate(235deg); }
+  0% { opacity: 1; transform: translate(-50%, -50%) scale(1.18); }
+  35% { opacity: .86; transform: translate(calc(-50% + 5px), calc(-50% - 5px)) scale(.72); }
+  70% { opacity: .45; transform: translate(calc(-50% + 9px), calc(-50% - 9px)) scale(.34); }
+  100% { opacity: 0; transform: translate(calc(-50% + 12px), calc(-50% - 12px)) scale(.08); }
 }
 @media (prefers-reduced-motion: reduce) { .document-star.has-burst .star-glyph { animation: none; } .document-star .star-spark { display: none; } }

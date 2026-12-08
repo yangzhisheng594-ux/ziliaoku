@@ -13,6 +13,9 @@ import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebSettings
 import android.content.pm.PackageManager
+import android.content.ClipboardManager
+import android.content.ClipData
+import android.content.Context
 import android.widget.Toast
 import android.os.SystemClock
 import android.content.Intent
@@ -37,6 +40,23 @@ class MainActivity : TauriActivity() {
   private val incoming = mutableMapOf<String, PendingImport>()
   private val exports = mutableMapOf<String, File>()
   data class PendingImport(val file: File, val mime: String, val hash: String)
+  /** WebView 的 navigator.clipboard 在部分机型上静默失败，复制直接交给系统剪贴板。 */
+  inner class ClipboardBridge {
+    @JavascriptInterface fun copy(text: String): Boolean = try {
+      val manager = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+      runOnUiThread { manager.setPrimaryClip(ClipData.newPlainText("资料哭文稿", text)) }
+      true
+    } catch (error: Exception) {
+      false
+    }
+    /** 只用于自检：确认写进去的字真能从系统剪贴板读回来。 */
+    @JavascriptInterface fun read(): String = try {
+      val manager = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+      manager.primaryClip?.getItemAt(0)?.text?.toString() ?: ""
+    } catch (error: Exception) {
+      ""
+    }
+  }
   inner class ImportBridge {
     @JavascriptInterface fun beginExport(name: String): String {
       val id = java.util.UUID.randomUUID().toString()
@@ -447,6 +467,7 @@ class MainActivity : TauriActivity() {
     }
     ViewCompat.requestApplyInsets(rootView)
     webView.addJavascriptInterface(ImportBridge(), "LibraryImport")
+    webView.addJavascriptInterface(ClipboardBridge(), "ZlkClipboard")
     webView.addJavascriptInterface(FilesBridge(), "LocalFiles")
     // 悬浮字幕：WebView 里的 DOM 出不了自己的窗口，必须由原生服务往系统层画
     webView.addJavascriptInterface(SubtitleBridge(), "ZlkSubtitle")

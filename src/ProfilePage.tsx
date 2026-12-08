@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react'
-import { Clock, Check, BookOpen, NotebookPen, Library, History, ChevronLeft, ChevronRight, Trash2, Repeat2, ShieldCheck } from 'lucide-react'
+import { Clock, Check, BookOpen, NotebookPen, Library, History, ChevronLeft, ChevronRight, Trash2, Repeat2, ShieldCheck, ClipboardCopy } from 'lucide-react'
 import type { DocumentRecord } from './lib/storage'
 import { nativeBuildInfo, clearWebCache } from './lib/buildInfo'
+import { copyWithStamp, setCopyWithStamp } from './lib/recorderPrefs'
 export function ProfilePage({ documents, noteCount, shelfCount, trashCount, onNavigate, onOpen }: { documents: DocumentRecord[]; noteCount:number; shelfCount:number; trashCount:number; onNavigate:(page:'notes'|'shelf'|'trash'|'review'|'privacy')=>void; onOpen:(doc:DocumentRecord)=>void }) {
   const [filter,setFilter] = useState<'reading'|'finished'|'history'|'time'|null>(null)
+  // 复制文稿带不带 [00:12] 时间戳：存本机，录音页每次复制时现读
+  const [copyStamp,setCopyStamp] = useState(copyWithStamp)
   useEffect(() => {
     const back = (event: Event) => { if (filter) { event.preventDefault(); setFilter(null) } }
     window.addEventListener('library-back', back)
@@ -39,6 +42,11 @@ export function ProfilePage({ documents, noteCount, shelfCount, trashCount, onNa
     <div className="me-group me-list">
       <button onClick={()=>setFilter('finished')}><span className="personal-symbol coral"><Check/></span><span className="me-list-text"><b>读完</b><small>{finished.length} 本</small></span><ChevronRight size={18}/></button>
       <button onClick={()=>onNavigate('notes')}><span className="personal-symbol pink"><NotebookPen/></span><span className="me-list-text"><b>笔记</b><small>{noteCount} 条</small></span><ChevronRight size={18}/></button>
+      <button role="switch" aria-checked={copyStamp} aria-label="复制文稿带时间戳" onClick={()=>{ const next = !copyStamp; setCopyStamp(next); setCopyWithStamp(next) }}>
+        <span className="personal-symbol orange"><ClipboardCopy/></span>
+        <span className="me-list-text"><b>复制文稿带时间戳</b><small>{copyStamp ? '每行开头带 [00:12]' : '只复制正文，不带时间戳'}</small></span>
+        <span className={`me-switch${copyStamp ? ' on' : ''}`} aria-hidden="true" />
+      </button>
     </div>
     <div className="me-group me-review">
       <div className="me-review-head"><b>复习进度</b><small>{documents.length ? Math.round(documents.reduce((sum,d)=>sum+(d.progress||0),0)/documents.length) : 0}%</small></div>

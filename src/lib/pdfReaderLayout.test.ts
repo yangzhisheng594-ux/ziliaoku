@@ -1,0 +1,48 @@
+import { readFileSync } from 'node:fs'
+import { describe, expect, it } from 'vitest'
+import { defaultReaderMode, nextPageTarget, prevPageTarget, spreadPagesFor, spreadStartFor } from './pdfReaderLayout'
+
+describe('PDF 阅读器属性：默认连续滚动、双页整屏不重复', () => {
+  it('无论上次存了什么版式，打开都回到连续滚动', () => {
+    for (const saved of ['single', 'double', 'scroll', null, 'garbage']) {
+      try { localStorage.setItem('ziliaoku-reader-mode-v2', String(saved)) } catch { /* jsdom 可能没有 localStorage */ }
+      expect(defaultReaderMode()).toBe('scroll')
+    }
+  })
+
+  it('双页：封面一屏，之后每屏两页，页页覆盖且只出现一次', () => {
+    for (let total = 1; total <= 100; total += 1) {
+      const starts: number[] = []
+      let page = 1
+      while (true) {
+        starts.push(page)
+        const next = nextPageTarget('double', page, total)
+        if (next <= page || next > total) break
+        expect(next).toBeGreaterThan(page)
+        page = next
+      }
+      const seen: number[] = []
+      for (const start of starts) {
+        expect(start === 1 || start % 2 === 0).toBe(true)
+        expect(spreadStartFor(start, total)).toBe(start)
+        const pages = spreadPagesFor(start, total)
+        expect(pages.length === 1 || pages.length === 2).toBe(true)
+        expect(pages[0]).toBe(start)
+        seen.push(...pages)
+      }
+      expect(seen).toEqual(Array.from({ length: total }, (_, index) => index + 1))
+      // 最后一屏之后没有下一页；往回走能一屏一屏退回去
+      const lastNext = nextPageTarget('double', starts[starts.length - 1], total)
+      expect(lastNext > total || lastNext <= starts[starts.length - 1]).toBe(true)
+      for (let index = 1; index < starts.length; index += 1) {
+        expect(prevPageTarget('double', starts[index])).toBe(starts[index - 1])
+      }
+    }
+  })
+
+  it('连续滚动容器必须能纵向滚动，不能把内容裁在中间', () => {
+    const css = readFileSync(new URL('../WeReadAlign.css', import.meta.url), 'utf8')
+    expect(css).toMatch(/\.pdf-reader\.mode-scroll \.pdf-stage\s*\{[^}]*overflow-y:\s*auto/)
+    expect(css).toMatch(/\.pdf-reader\.mode-scroll \.pdf-stage\s*\{[^}]*display:\s*block/)
+  })
+})

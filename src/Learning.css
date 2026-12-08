@@ -310,6 +310,11 @@
 .recorder-undo button { flex-shrink: 0; border: 0; background: transparent; color: #7fd6a4; font-size: 13px; font-weight: 650; padding: 3px 2px; }
 @keyframes recorder-undo-in { from { opacity: 0; transform: translateY(10px) scale(.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
 @media (min-width: 761px) { .recorder-undo { bottom: 26px; } }
+/* 复制 / 保存这种一次性反馈：底部浮一条，1.8 秒自己消失，不用用户去页面顶部找 */
+.recorder-toast { position: fixed; left: 50%; bottom: calc(96px + env(safe-area-inset-bottom)); z-index: 60; transform: translateX(-50%); max-width: min(320px, calc(100vw - 40px)); padding: 9px 15px; border-radius: 12px; background: rgba(28, 34, 30, .94); color: #fff; font-size: 13px; line-height: 1.4; text-align: center; box-shadow: 0 10px 26px rgba(18, 26, 21, .28); pointer-events: none; animation: recorder-toast-in .18s cubic-bezier(.4, 0, .2, 1); }
+@keyframes recorder-toast-in { from { opacity: 0; transform: translate(-50%, 8px); } to { opacity: 1; transform: translate(-50%, 0); } }
+@media (min-width: 761px) { .recorder-toast { bottom: 34px; } }
+@media (prefers-reduced-motion: reduce) { .recorder-toast { animation: none; } }
 @media (prefers-reduced-motion: reduce) { .recorder-swipe > .recorder-item { transition: none; } .recorder-undo > div { animation: none; } }
 
 .power-tip { margin: 0 0 12px; padding: 13px 15px; border-radius: 14px; background: #fff8ea; border: 1px solid #f3e3c3; }.power-tip b { font-size: 14px; }.power-tip p { margin: 6px 0 10px; font-size: 12px; line-height: 1.7; color: #7a6a4d; }.power-tip-actions { display: flex; gap: 8px; }.power-tip-actions .button { height: 34px; padding: 0 13px; font-size: 12px; }

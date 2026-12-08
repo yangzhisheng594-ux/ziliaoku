@@ -155,6 +155,11 @@ export function getAll<T>(store: StoreName): Promise<T[]> {
   return requestResult<T[]>(store, 'readonly', s => s.getAll())
 }
 
+/** 按主键取单条：连续滚动里一页挂一个批注层，用 getAll 全表扫会把主线程拖住。 */
+export function get<T>(store: StoreName, id: string): Promise<T | undefined> {
+  return requestResult<T | undefined>(store, 'readonly', s => s.get(id) as IDBRequest<T | undefined>)
+}
+
 export function put(store: StoreName, record: unknown): Promise<IDBValidKey> {
   return requestResult<IDBValidKey>(store, 'readwrite', s => s.put(record as Record<string, unknown>))
 }
