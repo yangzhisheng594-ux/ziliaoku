@@ -105,6 +105,12 @@ export type ReviewItem = {
   wrongCount: number
   favorite: number
   updatedAt: number
+  /** 间隔重复的调度状态；旧数据没有这三个字段，读的时候按「今天到期」处理 */
+  reps?: number
+  intervalDays?: number
+  ease?: number
+  dueAt?: number
+  lapses?: number
 }
 
 export type Comment = {

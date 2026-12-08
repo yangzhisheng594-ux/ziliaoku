@@ -14,6 +14,7 @@ import {
   QUESTION_SETS, formatDuration, getAll, newId, put,
   type Comment, type QuizAttempt, type QuizQuestion, type ReviewItem,
 } from './lib/localStore'
+import { EMPTY_SCHEDULE, dueScore, nextSchedule, type Grade, type Schedule } from './lib/spacedRepetition'
 import './Quiz.css'
 
 type Paper = {
@@ -31,7 +32,7 @@ export function QuizPage() {
   const [attempts, setAttempts] = useState<QuizAttempt[]>([])
   const [reviews, setReviews] = useState<ReviewItem[]>([])
   const [comments, setComments] = useState<Comment[]>([])
-  const [tab, setTab] = useState<'sets' | 'wrong' | 'star'>('sets')
+  const [tab, setTab] = useState<'sets' | 'due' | 'wrong' | 'star'>('sets')
   const [paper, setPaper] = useState<Paper | null>(null)
   const [answers, setAnswers] = useState<number[]>([])
   const [submitted, setSubmitted] = useState<AttemptView | null>(null)
@@ -113,11 +114,25 @@ export function QuizPage() {
     for (const [index, question] of paper.questions.entries()) {
       const wrong = answers[index] !== question.answer
       const current = nextReviews.find(item => item.questionId === question.id)
+      // 只有答错、或本来就在复习队列里的题才排期，否则整套卷子答对也全进队列，明天直接爆仓
+      const shouldSchedule = wrong || Boolean(current?.dueAt) || Boolean(current?.wrongCount)
+      const schedule: Schedule = nextSchedule(
+        current?.dueAt ? { ...EMPTY_SCHEDULE, ...current } : EMPTY_SCHEDULE,
+        shouldSchedule ? (wrong ? 'again' : 'good') : 'good',
+        Date.now(),
+      )
       const merged: ReviewItem = {
         questionId: question.id,
         wrongCount: (current?.wrongCount ?? 0) + (wrong ? 1 : 0),
         favorite: current?.favorite ?? 0,
         updatedAt: Date.now(),
+        ...(shouldSchedule ? {
+          reps: schedule.reps,
+          intervalDays: schedule.intervalDays,
+          ease: schedule.ease,
+          dueAt: schedule.dueAt,
+          lapses: schedule.lapses,
+        } : {}),
       }
       if (current) Object.assign(current, merged)
       else nextReviews.push(merged)
@@ -158,6 +173,44 @@ export function QuizPage() {
 
   const wrongList = questions.filter(question => (reviewOf(question.id)?.wrongCount ?? 0) > 0)
   const starList = questions.filter(question => reviewOf(question.id)?.favorite)
+
+  /** 今日该复习的题：没排期的新错题 + 到期题，错得多的排前面 */
+  const dueList = useMemo(() => {
+    const now = Date.now()
+    return questions
+      .filter(question => {
+        const item = reviews.find(entry => entry.questionId === question.id)
+        if (!item) return false
+        if (!item.dueAt) return item.wrongCount > 0 || item.favorite > 0
+        return item.dueAt <= now
+      })
+      .sort((a, b) => {
+        const left = reviews.find(item => item.questionId === a.id) ?? EMPTY_SCHEDULE
+        const right = reviews.find(item => item.questionId === b.id) ?? EMPTY_SCHEDULE
+        return dueScore({ ...EMPTY_SCHEDULE, ...right }, now) - dueScore({ ...EMPTY_SCHEDULE, ...left }, now)
+      })
+  }, [questions, reviews])
+
+  /** 三档自评：只改排期，不动对错统计（对错已经被交卷那一刻定了） */
+  const gradeReview = async (questionId: string, grade: Grade) => {
+    const current = reviews.find(item => item.questionId === questionId)
+    const schedule = nextSchedule({ ...EMPTY_SCHEDULE, ...current }, grade, Date.now())
+    const next: ReviewItem = {
+      questionId,
+      wrongCount: current?.wrongCount ?? 0,
+      favorite: current?.favorite ?? 0,
+      updatedAt: Date.now(),
+      reps: schedule.reps,
+      intervalDays: schedule.intervalDays,
+      ease: schedule.ease,
+      dueAt: schedule.dueAt,
+      lapses: schedule.lapses,
+    }
+    await put('reviews', next)
+    setReviews(previous => previous.some(item => item.questionId === questionId)
+      ? previous.map(item => (item.questionId === questionId ? next : item))
+      : [...previous, next])
+  }
 
   /* ───── 答题 / 复盘 ───── */
   if (paper) {
@@ -236,7 +289,6 @@ export function QuizPage() {
 
   /* ───── 列表 ───── */
   const list = tab === 'wrong' ? wrongList : tab === 'star' ? starList : null
-
   return <section className="quiz">
     <header className="quiz-head">
       <div className="quiz-head-main">
@@ -246,7 +298,7 @@ export function QuizPage() {
     </header>
 
     <div className="quiz-tabs" role="tablist">
-      {([['sets', '套题'], ['wrong', `错题本${wrongList.length ? ` ${wrongList.length}` : ''}`], ['star', `收藏${starList.length ? ` ${starList.length}` : ''}`]] as const).map(([id, label]) =>
+      {([['sets', '套题'], ['due', `今日${dueList.length ? ` ${dueList.length}` : ''}`], ['wrong', `错题本${wrongList.length ? ` ${wrongList.length}` : ''}`], ['star', `收藏${starList.length ? ` ${starList.length}` : ''}`]] as const).map(([id, label]) =>
         <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? 'active' : ''} onClick={() => setTab(id)}>{label}</button>)}
     </div>
 
@@ -265,7 +317,23 @@ export function QuizPage() {
         })}
       </div>
       {hint && <p className="quiz-hint">{hint}</p>}
-    </> : <div className="quiz-bank">
+    </> : tab === 'due' ? <div className="quiz-bank">
+      {dueList.length ? <>
+        <p className="quiz-hint">答不上来点「忘了」，明天再来；答得顺点「会了」，下次隔更久。</p>
+        {dueList.map(question => <article className="quiz-bank-item" key={question.id}>
+          <p>{question.stem}</p>
+          <small>{question.course} · 已连对 {reviewOf(question.id)?.reps ?? 0} 次 · 错过 {reviewOf(question.id)?.lapses ?? 0} 次</small>
+          <details><summary>看答案与解析</summary>
+            <p className="quiz-bank-answer">{LETTERS[question.answer] ?? question.answer}. {question.options[question.answer]}</p>
+            <p>{question.analysis || '暂无解析。'}</p>
+          </details>
+          <div className="quiz-grade">
+            {([['again', '忘了'], ['good', '一般'], ['easy', '会了']] as const).map(([grade, label]) =>
+              <button key={grade} className={`quiz-grade-${grade}`} onClick={() => void gradeReview(question.id, grade)}>{label}</button>)}
+          </div>
+        </article>)}
+      </> : <div className="quiz-empty">今天没有要复习的题</div>}
+    </div> : <div className="quiz-bank">
       {list?.length ? list.map(question => <article className="quiz-bank-item" key={question.id}>
         <p>{question.stem}</p>
         <small>{question.course} · {reviewOf(question.id)?.wrongCount ? `错 ${reviewOf(question.id)!.wrongCount} 次` : '收藏'}</small>

@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { BookOpen, ChevronRight, Headphones, NotebookPen } from 'lucide-react'
 import { getAll, put, type QuizQuestion, type ReviewItem, type Recording } from './lib/localStore'
+import { countDue } from './lib/spacedRepetition'
 import { REVIEW_LABELS, type DocumentRecord, type ReviewStatus } from './lib/storage'
 import './Review.css'
 
@@ -43,6 +44,7 @@ export function ReviewPage({ documents, onMark, onOpenDocument, onOpenRecording,
 }) {
   const [recordings, setRecordings] = useState<Recording[]>([])
   const [wrongCount, setWrongCount] = useState(0)
+  const [dueCount, setDueCount] = useState(0)
   const [filter, setFilter] = useState<Filter>('all')
   const [loading, setLoading] = useState(true)
 
@@ -55,6 +57,8 @@ export function ReviewPage({ documents, onMark, onOpenDocument, onOpenRecording,
     setRecordings(nextRecordings)
     const wrongIds = new Set(reviews.filter(item => item.wrongCount > 0).map(item => item.questionId))
     setWrongCount(questions.filter(item => wrongIds.has(item.id)).length)
+    const known = new Set(questions.map(item => item.id))
+    setDueCount(countDue(reviews.filter(item => known.has(item.questionId)), Date.now()))
     setLoading(false)
   }, [])
 
@@ -110,8 +114,10 @@ export function ReviewPage({ documents, onMark, onOpenDocument, onOpenRecording,
     <button className="review-wrong" onClick={() => onNavigate('quiz')}>
       <span className="review-wrong-icon"><NotebookPen size={17} /></span>
       <span>
-        <b>{wrongCount ? `${wrongCount} 道错题等你再看` : '还没有错题'}</b>
-        <small>{wrongCount ? '交过卷的错题都在这里，点进去逐题看解析' : '去真题里做一套，答错的会自动进错题本'}</small>
+        <b>{dueCount ? `今天该复习 ${dueCount} 道` : (wrongCount ? '错题都复习过了' : '还没有错题')}</b>
+        <small>{dueCount
+          ? '按你答得怎么样自动排的，答错明天再来，答对就往后推'
+          : (wrongCount ? `${wrongCount} 道错题已排进复习计划，到点会提醒你` : '去真题里做一套，答错的会自动进错题本')}</small>
       </span>
       <ChevronRight size={17} />
     </button>

@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { invoke } from '@tauri-apps/api/core'
 import { ErrorBoundary } from './ErrorBoundary'
 import {
-  Archive, ArrowDownUp, BookOpen, Check, ChevronLeft, ChevronRight, ClipboardList,
+  Archive, ArrowDownUp, BookOpen, CalendarDays, Check, ChevronLeft, ChevronRight, ClipboardList,
   FileImage, FilePlus2, FileText, Folder, FolderOpen, GraduationCap, Grid2X2, MessageCircle,
   Home, Info, Library, List, ListChecks, Menu, Mic, MoreHorizontal, NotebookPen, Pencil, Plus, Power, QrCode, Repeat2, Search, Settings2,
   Upload, UserRound, X, Trash2, RotateCcw, Star, StarOff, Pin, PinOff,
@@ -15,6 +15,7 @@ import {
 import type { DocumentRecord, NoteRecord, ReviewStatus, ShelfRecord } from './lib/storage'
 import { QuizPage } from './QuizPage'
 import { ReviewPage } from './ReviewPage'
+import { TimetablePage } from './TimetablePage'
 import { PrivacyPage } from './PrivacyPage'
 import { ensureSeed } from './lib/localStore'
 import { nativeBuildInfo, clearWebCache } from './lib/buildInfo'
@@ -42,13 +43,14 @@ import { OfficeReader } from './OfficeReader'
 import { ProfilePage } from './ProfilePage'
 import { Recorder } from './Recorder'
 
-type Page = 'home' | 'shelf' | 'documents' | 'courses' | 'notes' | 'settings' | 'import' | 'trash' | 'record' | 'quiz' | 'review' | 'privacy'
+type Page = 'home' | 'shelf' | 'documents' | 'courses' | 'notes' | 'settings' | 'import' | 'trash' | 'record' | 'quiz' | 'review' | 'timetable' | 'privacy'
 type ViewMode = 'cover' | 'grid' | 'list'
 
 const navItems: { id: Page; label: string; icon: typeof Home }[] = [
   { id: 'record', label: '课堂录音', icon: Mic },
   { id: 'quiz', label: '真题', icon: ClipboardList },
   { id: 'review', label: '我的复习', icon: Repeat2 },
+  { id: 'timetable', label: '课表', icon: CalendarDays },
   { id: 'home', label: '资料', icon: BookOpen },
   { id: 'shelf', label: '分类', icon: Library },
   { id: 'documents', label: '资料库', icon: Archive },
@@ -69,7 +71,7 @@ const refreshedCourseCovers = new Set<string>()
 
 // 导航分组：同组换页滑动，跨组换页淡入淡出
 function navGroup(target: string) {
-  if (['home', 'shelf', 'documents', 'courses', 'import', 'trash', 'review'].includes(target)) return 'library'
+  if (['home', 'shelf', 'documents', 'courses', 'import', 'trash', 'review', 'timetable'].includes(target)) return 'library'
   if (['record', 'quiz'].includes(target)) return 'record'
   return 'me'
 }
@@ -583,7 +585,7 @@ function App() {
     URL.revokeObjectURL(url)
   }
 
-  const pageTitle = page === 'record' ? '课堂录音' : page === 'home' ? '资料' : page === 'shelf' ? '分类' : page === 'documents' ? '资料库' : page === 'courses' ? '课程中心' : page === 'notes' ? '笔记' : page === 'trash' ? '最近删除' : page === 'import' ? '导入' : page === 'quiz' ? '真题' : page === 'review' ? '我的复习' : page === 'privacy' ? '隐私政策' : '我'
+  const pageTitle = page === 'record' ? '课堂录音' : page === 'home' ? '资料' : page === 'shelf' ? '分类' : page === 'documents' ? '资料库' : page === 'courses' ? '课程中心' : page === 'notes' ? '笔记' : page === 'trash' ? '最近删除' : page === 'import' ? '导入' : page === 'quiz' ? '真题' : page === 'review' ? '我的复习' : page === 'timetable' ? '课表' : page === 'privacy' ? '隐私政策' : '我'
 
   // 阅读页用的 blob 地址按「当前打开的资料」建一次，换资料时再释放；以前每次渲染都新建一个，从不释放
   const readerUrl = useMemo(() => (selectedDocument ? URL.createObjectURL(selectedDocument.blob) : ''), [selectedDocument?.id, selectedDocument?.blob])
@@ -634,6 +636,12 @@ function App() {
               onOpenDocument={document => void openDocument(document)}
               onOpenRecording={id => { setRecorderOpenId(id); setPage('record') }}
               onNavigate={target => setPage(target as Page)}
+            />
+          </ErrorBoundary>}
+          {page === 'timetable' && <ErrorBoundary label="课表">
+            <TimetablePage
+              documents={liveDocuments}
+              onOpenCourse={course => { setSearch(course); setPage('documents') }}
             />
           </ErrorBoundary>}
           {page === 'privacy' && <ErrorBoundary label="隐私政策"><PrivacyPage onBack={() => setPage('settings')} /></ErrorBoundary>}
