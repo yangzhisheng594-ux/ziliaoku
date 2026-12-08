@@ -14,7 +14,7 @@ import {
   QUESTION_SETS, formatDuration, getAll, newId, put,
   type Comment, type QuizAttempt, type QuizQuestion, type ReviewItem,
 } from './lib/localStore'
-import { EMPTY_SCHEDULE, dueScore, nextSchedule, type Grade, type Schedule } from './lib/spacedRepetition'
+import { EMPTY_SCHEDULE, dueScore, nextSchedule, scheduleAfterAttempt, type Grade } from './lib/spacedRepetition'
 import './Quiz.css'
 
 type Paper = {
@@ -114,19 +114,14 @@ export function QuizPage() {
     for (const [index, question] of paper.questions.entries()) {
       const wrong = answers[index] !== question.answer
       const current = nextReviews.find(item => item.questionId === question.id)
-      // 只有答错、或本来就在复习队列里的题才排期，否则整套卷子答对也全进队列，明天直接爆仓
-      const shouldSchedule = wrong || Boolean(current?.dueAt) || Boolean(current?.wrongCount)
-      const schedule: Schedule = nextSchedule(
-        current?.dueAt ? { ...EMPTY_SCHEDULE, ...current } : EMPTY_SCHEDULE,
-        shouldSchedule ? (wrong ? 'again' : 'good') : 'good',
-        Date.now(),
-      )
+      // 只排「答错的」和「本来就在队列里的」，不然全卷答对也全进队列，明天直接爆仓
+      const schedule = scheduleAfterAttempt(current, wrong, Date.now())
       const merged: ReviewItem = {
         questionId: question.id,
         wrongCount: (current?.wrongCount ?? 0) + (wrong ? 1 : 0),
         favorite: current?.favorite ?? 0,
         updatedAt: Date.now(),
-        ...(shouldSchedule ? {
+        ...(schedule ? {
           reps: schedule.reps,
           intervalDays: schedule.intervalDays,
           ease: schedule.ease,

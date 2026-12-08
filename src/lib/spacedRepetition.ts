@@ -115,3 +115,30 @@ export function countDue(items: Array<{ schedule?: Schedule }>, now: number): nu
   for (const item of items) if (isDue(item.schedule, now)) total += 1
   return total
 }
+
+/** 交卷时手上那条记录长什么样（只需要排期用得上的字段） */
+export type ReviewLike = {
+  wrongCount?: number
+  favorite?: number
+  reps?: number
+  intervalDays?: number
+  ease?: number
+  dueAt?: number
+  lapses?: number
+} | null | undefined
+
+/**
+ * 交完卷，这道题要不要排期？返回 null 表示不排。
+ *
+ * 规则只有一条：**答错的一定排，答对的不进新队列。**
+ * 反过来说，如果这道题本来就在队列里（有 wrongCount / favorite / dueAt），
+ * 那答对了也要重排——它是来「续期」的，不是来「入队」的。
+ *
+ * 不这么卡的话，一套卷子 30 题全答对，30 道全进明天的队列，第二天直接爆仓。
+ */
+export function scheduleAfterAttempt(current: ReviewLike, wrong: boolean, now: number): Schedule | null {
+  const inQueue = Boolean(current?.dueAt) || Boolean(current?.wrongCount) || Boolean(current?.favorite)
+  if (!wrong && !inQueue) return null
+  const base: Schedule = current?.dueAt ? { ...EMPTY_SCHEDULE, ...current } : EMPTY_SCHEDULE
+  return nextSchedule(base, wrong ? 'again' : 'good', now)
+}
