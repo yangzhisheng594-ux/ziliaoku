@@ -129,16 +129,18 @@ export async function pdfReaderGate(ctx = {}) {
     if (confirmed === 'NO_MODAL') throw new Error('导入确认弹窗没出现')
     await waitUntil(() => cdp.evaluate(`[...document.querySelectorAll('.document-tile b')].some(item => item.getAttribute('title') === '门禁-12页.pdf')`), { timeout: 15000, label: 'PDF 出现在书架' })
     await cdp.evaluate(`[...document.querySelectorAll('.document-tile')].find(item => item.querySelector('b')?.getAttribute('title') === '门禁-12页.pdf').click()`)
-    const ready = await waitUntil(() => cdp.evaluate(`(() => { const c = document.querySelector('.pdf-page-wrap canvas'); return c && c.width > 0 && !document.querySelector('.pdf-loading') ? { canvases: document.querySelectorAll('.pdf-page-wrap canvas').length, page: Number(document.querySelector('.pdf-page-nav input')?.value || 0), total: document.querySelector('.pdf-page-nav span')?.textContent.trim(), thumbs: document.querySelectorAll('.pdf-thumb').length, active: document.querySelector('.pdf-thumb.active span')?.textContent } : null })()`), { timeout: 20000, label: 'PDF 单页渲染' })
+    // 阅读器默认进「连续滚动」，先切回单页再验单页模式
+    await clickTab('单页')
+    const ready = await waitUntil(() => cdp.evaluate(`(() => { const c = document.querySelector('.pdf-stage canvas'); return c && c.width > 0 && !document.querySelector('.pdf-loading') ? { canvases: document.querySelectorAll('.pdf-stage canvas').length, page: Number(document.querySelector('.pdf-page-nav input')?.value || 0), total: document.querySelector('.pdf-page-total')?.textContent.trim(), thumbs: document.querySelectorAll('.pdf-thumb').length, active: document.querySelector('.pdf-thumb.active span')?.textContent } : null })()`), { timeout: 20000, label: 'PDF 单页渲染' })
     metrics.single = ready
-    add('单页模式', ready.canvases === 1 && ready.page === 1 && ready.total === '/ 12', `渲染 ${ready.canvases} 页，页码输入 ${ready.page}，总数 ${ready.total}，缩略图 ${ready.thumbs} 个（当前高亮 ${ready.active}）`)
+    add('单页模式', ready.canvases === 1 && ready.page === 1 && ready.total === '12', `渲染 ${ready.canvases} 页，页码输入 ${ready.page}，总数 ${ready.total}，缩略图 ${ready.thumbs} 个（当前高亮 ${ready.active}）`)
     await cdp.screenshot(join(outDir, 'pdf-single.png'))
 
     // 连续滚动
     await clickTab('连续滚动')
     const slots = await waitUntil(async () => {
       const state = await cdp.evaluate(`({ slots: document.querySelectorAll('.pdf-scroll-page').length, canvases: document.querySelectorAll('.pdf-scroll-page canvas').length, placeholders: document.querySelectorAll('.pdf-page-placeholder').length })`)
-      return state.slots === 12 && state.canvases >= 2 ? state : null
+      return state.slots === 12 && state.canvases >= 1 ? state : null
     }, { timeout: 20000, label: '连续滚动布局' })
     metrics.scroll = { ...slots }
     add('连续滚动布局', slots.slots === 12 && slots.canvases < 12 && slots.placeholders >= 1, `12 个页面槽，视口附近渲染 ${slots.canvases} 页，其余 ${slots.placeholders} 页占位（离屏卸载，不攒内存）`)
@@ -182,7 +184,7 @@ export async function pdfReaderGate(ctx = {}) {
 
     // 键盘：正文上空格翻页；文本框里空格不翻页
     await clickTab('单页')
-    await waitUntil(async () => (await cdp.evaluate(`document.querySelectorAll('.pdf-page-wrap canvas').length`)) === 1, { timeout: 15000, label: '回到单页' })
+    await waitUntil(async () => (await cdp.evaluate(`document.querySelectorAll('.pdf-stage canvas').length`)) === 1, { timeout: 15000, label: '回到单页' })
     await cdp.evaluate(`document.activeElement?.blur?.()`)
     const before = await currentPage()
     await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 })

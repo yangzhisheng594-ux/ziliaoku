@@ -175,6 +175,15 @@ function App() {
       const event = new Event("library-back", { cancelable: true })
       window.dispatchEvent(event)
       if (event.defaultPrevented) return true
+      // 一层一层往回退。以前只认导入菜单和加课弹窗，更新说明/版本自检这类浮层按返回键没反应，
+      // 再按一次直接退出应用（2026-12-09 真机冒烟就这么红的）。
+      if (tileMenu) { setTileMenu(null); return true }
+      if (trashTarget) { setTrashTarget(null); return true }
+      if (renameTarget) { setRenameTarget(null); return true }
+      if (pendingImport) { pendingImportRef.current = null; setPendingImport(null); return true }
+      if (localDocs.open) { setLocalDocs(state => ({ ...state, open: false })); return true }
+      if (showSelfCheck) { localStorage.setItem('zlk-selfcheck', build?.versionName ?? ''); setShowSelfCheck(false); return true }
+      if (showUpdate) { localStorage.setItem('ziliaoku-last-version', __APP_VERSION__); setShowUpdate(false); return true }
       if (importMenu) { setImportMenu(false); return true }
       if (modal) { setModal(null); return true }
       if (selectedDocument) { setSelectedDocument(null); void reload(); return true }
@@ -196,7 +205,7 @@ function App() {
       window.removeEventListener('keydown', onKeyDown)
       delete (window as unknown as { libraryBack?: () => boolean }).libraryBack
     }
-  }, [page, modal, importMenu, selectedDocument])
+  }, [page, modal, importMenu, selectedDocument, tileMenu, trashTarget, renameTarget, pendingImport, localDocs.open, showSelfCheck, showUpdate, build])
 
   // 原生扫盘结果回到这里（Kotlin 侧扫完调用 window.__localDocs）
   useEffect(() => {
