@@ -116,4 +116,24 @@ describe('导入后合并', () => {
     expect(merged.find(block => block.name === '游泳D')?.id).toBe('b')
     expect(merged[0].weekday).toBeLessThanOrEqual(merged[1].weekday)
   })
+
+  it('ics 自带学期起点时按它算周次（第一周没课也不会错一周）', () => {
+    // 第一周是入学教育周，最早一节课在 09-07（第 2 周）
+    const text = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'X-ZLK-TERM-START:20260831',
+      'BEGIN:VEVENT',
+      'SUMMARY:水域生态学',
+      'DTSTART;TZID=Asia/Shanghai:20260907T080000',
+      'DTEND;TZID=Asia/Shanghai:20260907T094000',
+      'END:VEVENT',
+      'END:VCALENDAR',
+    ].join('\r\n')
+    const outcome = parseIcsBlocks(text, { startDate: '', totalWeeks: 19 })
+    expect(outcome.termStart).toBe('2026-08-31')
+    expect(outcome.blocks[0].weeks).toBe('2')
+    expect(outcome.blocks[0].weekday).toBe(1)
+    expect(outcome.blocks[0].startSlot).toBe(1)
+  })
 })

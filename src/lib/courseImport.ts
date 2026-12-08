@@ -186,6 +186,10 @@ function ymd(date: Date): string {
 export function parseIcsBlocks(text: string, term: Term, slots: SlotTime[] = DEFAULT_SLOTS): ImportOutcome {
   const lines = unfoldIcs(text)
   const warnings: string[] = []
+  // 有些学期第一周不上课（入学教育周），最早那节课已经是第二周，
+  // 光靠"最早一节课"倒推就会把整张表算早一周。所以允许 ics 自带学期起点。
+  const hintLine = lines.find(item => /^X-ZLK-TERM-START[:;]/i.test(item.trim()))
+  const hintStart = hintLine ? parseStamp(hintLine.slice(hintLine.indexOf(':') + 1), {})?.date ?? null : null
   const drafts: { name: string; teacher: string; room: string; weekday: number; startSlot: number; endSlot: number; weeks: Set<number>; firstDate: Date }[] = []
   const excluded = new Map<string, Set<string>>() // `${name}|${weekday}` → "yyyy-mm-dd"
 
@@ -212,7 +216,7 @@ export function parseIcsBlocks(text: string, term: Term, slots: SlotTime[] = DEF
       return
     }
 
-    const termMonday = parseYmd(term.startDate)
+    const termMonday = parseYmd(term.startDate) ?? hintStart
     for (const weekday of days) {
       // 这一天的第一次课：从 start 往后的第一个该星期几
       const first = new Date(start.date.getFullYear(), start.date.getMonth(), start.date.getDate())
@@ -321,7 +325,11 @@ export function parseIcsBlocks(text: string, term: Term, slots: SlotTime[] = DEF
   }))
 
   const earliest = drafts.map(item => item.firstDate.getTime()).sort((a, b) => a - b)[0]
-  const termStart = term.startDate ? null : (earliest ? ymd(mondayOf(new Date(earliest))) : null)
+  const termStart = term.startDate
+    ? null
+    : hintStart
+      ? ymd(hintStart)
+      : (earliest ? ymd(mondayOf(new Date(earliest))) : null)
   if (!blocks.length) warnings.push('一个课程块都没认出来：确认文件是课表 ics，不是别的日历')
 
   return { blocks, termStart, events, skipped, warnings }
