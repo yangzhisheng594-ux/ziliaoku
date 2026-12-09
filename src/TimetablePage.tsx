@@ -8,22 +8,28 @@
  * 这是课表在这个 App 里唯一不可替代的价值：不是查几点上课，是从「上什么课」直接走到「看什么资料」。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowRight, CalendarDays, Plus, Trash2, Upload } from 'lucide-react'
+import { ArrowRight, CalendarDays, ChevronRight, Plus, Upload } from 'lucide-react'
 import {
   DEFAULT_SLOTS, WEEKDAY_LABELS, loadBlocks, loadTerm, matchCourseName, saveBlocks, saveTerm,
   slotTime, todayBlocks, weekOf, weekSchedule, weekdayOf,
   type CourseBlock, type Term,
 } from './lib/timetable'
 import { mergeBlocks, parseIcsBlocks } from './lib/courseImport'
+import { loadMaterials } from './lib/courseMaterials'
+import { CourseDetail } from './CourseDetail'
 import './Timetable.css'
 
 const emptyDraft = (weekday: number) => ({
   name: '', teacher: '', weekday, startSlot: 1, endSlot: 2, room: '', weeks: '1-16',
 })
 
-export function TimetablePage({ documents, onOpenCourse }: {
-  documents: { course: string }[]
+type DocLite = { id: string; name: string; extension: string; size: number; importedAt: number; course: string }
+
+export function TimetablePage({ documents, onOpenCourse, onOpenDocument, onOpenRecording }: {
+  documents: DocLite[]
   onOpenCourse: (course: string) => void
+  onOpenDocument: (id: string) => void
+  onOpenRecording: (id: string) => void
 }) {
   const [blocks, setBlocks] = useState<CourseBlock[]>([])
   const [term, setTerm] = useState<Term>(loadTerm)
@@ -31,6 +37,7 @@ export function TimetablePage({ documents, onOpenCourse }: {
   const [adding, setAdding] = useState(false)
   const [editingTerm, setEditingTerm] = useState(false)
   const [importNote, setImportNote] = useState('')
+  const [activeBlock, setActiveBlock] = useState<CourseBlock | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => { setBlocks(loadBlocks()) }, [])
@@ -105,21 +112,21 @@ export function TimetablePage({ documents, onOpenCourse }: {
     const end = slotTime(block.endSlot, slots)
     const matched = matchCourseName(block.name, [...countOf.keys()])
     const count = matched ? countOf.get(matched) ?? 0 : 0
+    const folder = loadMaterials(block.name).length
     return <article className="tt-course">
-      <div className="tt-course-time">
-        <b>{start?.start ?? '—'}</b>
-        <small>{end?.end ?? '—'}</small>
-      </div>
-      <div className="tt-course-main">
-        <b>{block.name}</b>
-        <small>{[block.teacher, block.room, `第 ${block.startSlot}-${block.endSlot} 节`].filter(Boolean).join(' · ')}</small>
-        {count > 0
-          ? <button className="tt-course-link" onClick={() => matched && onOpenCourse(matched)}>
-              {count} 份资料 <ArrowRight size={13} />
-            </button>
-          : <small className="tt-course-none">这门课还没资料</small>}
-      </div>
-      <button className="icon-button tt-del" aria-label={`删除 ${block.name}`} onClick={() => remove(block.id)}><Trash2 size={15} /></button>
+      <button className="tt-course-body" onClick={() => setActiveBlock(block)}>
+        <div className="tt-course-time">
+          <b>{start?.start ?? '—'}</b>
+          <small>{end?.end ?? '—'}</small>
+        </div>
+        <div className="tt-course-main">
+          <b>{block.name}</b>
+          <small>{[block.teacher, block.room, `第 ${block.startSlot}-${block.endSlot} 节`].filter(Boolean).join(' · ')}</small>
+          <small className="tt-course-none">{folder ? `课程资料夹 ${folder} 份` : count ? `${count} 份资料` : '还没放资料'}</small>
+        </div>
+        <ChevronRight size={16} className="tt-course-chevron" />
+      </button>
+      {count > 0 && matched && <button className="tt-course-link" onClick={() => onOpenCourse(matched)}>{count} 份资料 <ArrowRight size={13} /></button>}
     </article>
   }
 
@@ -206,5 +213,15 @@ export function TimetablePage({ documents, onOpenCourse }: {
           <p className="tt-hint">这周没课。检查一下学期开始日，或者课程周次填的对不对。</p>}
       </>
     }
+
+    {activeBlock && <CourseDetail
+      block={activeBlock}
+      documents={documents}
+      onClose={() => setActiveBlock(null)}
+      onSave={next => { persist(blocks.map(item => item.id === next.id ? next : item)); setActiveBlock(next) }}
+      onDelete={id => { remove(id); setActiveBlock(null) }}
+      onOpenDocument={onOpenDocument}
+      onOpenRecording={onOpenRecording}
+    />}
   </section>
 }
