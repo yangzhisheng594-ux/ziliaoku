@@ -22,6 +22,16 @@ async function waitHttp(url, timeout = 20000) {
   throw new Error('预览服务没起来')
 }
 
+async function waitUntil(probe, { timeout = 12000, interval = 250, label = '条件' } = {}) {
+  const deadline = Date.now() + timeout
+  let last
+  while (Date.now() < deadline) {
+    try { last = await probe(); if (last) return last } catch (error) { last = error }
+    await sleep(interval)
+  }
+  throw new Error(`等待「${label}」超时：${last instanceof Error ? last.message : JSON.stringify(last)}`)
+}
+
 async function main() {
   mkdirSync(outDir, { recursive: true })
   const checks = []
@@ -47,7 +57,7 @@ async function main() {
     // 造两节课，保证不依赖真机上已有的课表
     await cdp.evaluate(`(() => {
       localStorage.setItem('ziliaoku-timetable-blocks', JSON.stringify([
-        { id: 'c-demo-1', name: '动物生理学实验', teacher: '呼光富', weekday: 3, startSlot: 5, endSlot: 8, room: '水产楼A411', weeks: '3,10,15' },
+        { id: 'c-demo-1', name: '动物生理学实验', teacher: '呼光富', weekday: 3, startSlot: 5, endSlot: 8, room: '水产楼A411', weeks: '' },
         { id: 'c-demo-2', name: '鱼类学实验', teacher: '张三', weekday: 4, startSlot: 5, endSlot: 7, room: '水产楼A403', weeks: '1-16' },
       ]))
       localStorage.setItem('ziliaoku-timetable-term', JSON.stringify({ startDate: '2026-08-31', totalWeeks: 18 }))
@@ -55,7 +65,7 @@ async function main() {
     })()`)
     // 浏览器预览没有原生书架的种子数据，直接往 IndexedDB 里塞一份真记录给选择器用
     await cdp.evaluate(`(async () => {
-      const db = await new Promise((resolve, reject) => { const request = indexedDB.open('ziliaoku-library', 1); request.onupgradeneeded = () => { if (!request.result.objectStoreNames.contains('documents')) request.result.createObjectStore('documents', { keyPath: 'id' }) }; request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error) })
+      const db = await new Promise((resolve, reject) => { const request = indexedDB.open('ziliaoku-library', 1); request.onupgradeneeded = () => { const db = request.result; ['documents', 'shelves', 'notes'].forEach(name => { if (!db.objectStoreNames.contains(name)) db.createObjectStore(name, { keyPath: 'id' }) }) }; request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error) })
       await new Promise((resolve, reject) => {
         const tx = db.transaction('documents', 'readwrite')
         tx.objectStore('documents').put({ id: 'doc-demo-1', name: '第3章 血液循环.pptx', extension: 'pptx', size: 5242880, hash: 'demo', importedAt: Date.now(), lastReadAt: null, progress: 0, shelfIds: [], course: '', deletedAt: null, starredAt: null, pinnedAt: null, blob: new Blob(['demo'], { type: 'text/plain' }), cover: null })
@@ -70,10 +80,11 @@ async function main() {
     await sleep(300)
     await clickText('课表')
     await sleep(900)
-    const rows = await cdp.evaluate(`document.querySelectorAll('.tt-course-body').length`)
+    const rows = await cdp.evaluate(`document.querySelectorAll('.tt-block').length`)
     add('课表块可点', rows > 0, `渲染 ${rows} 节课`)
+    await cdp.screenshot(join(outDir, 'timetable.png'))
 
-    await cdp.evaluate(`document.querySelector('.tt-course-body')?.click()`)
+    await cdp.evaluate(`document.querySelector('.tt-block')?.click()`)
     await sleep(500)
     const detail = await cdp.evaluate(`({ open: Boolean(document.querySelector('.cd-sheet')), rows: [...document.querySelectorAll('.cd-info-row span')].map(item => item.textContent), values: [...document.querySelectorAll('.cd-info-row b')].map(item => item.textContent) })`)
     await cdp.screenshot(join(outDir, 'course-detail.png'))
@@ -92,7 +103,8 @@ async function main() {
     const picker = await cdp.evaluate(`({ open: Boolean(document.querySelector('.cd-picker')), docs: document.querySelectorAll('.cd-picker .cd-item').length })`)
     await cdp.screenshot(join(outDir, 'course-picker.png'))
     add('资料选择器打开', picker.open, `可选资料 ${picker.docs} 条`)
-    await cdp.evaluate(`document.querySelector('.cd-picker .cd-item')?.click()`)
+    await cdp.evaluate(`document.querySelectorAll('.cd-picker .cd-item')[0]?.click()`)
+    await cdp.evaluate(`document.querySelectorAll('.cd-picker .cd-item')[1]?.click()`)
     await sleep(200)
     const picked = await cdp.evaluate(`({ selected: document.querySelector('.cd-picker-foot span')?.textContent || '', disabled: document.querySelector('.cd-picker-foot button')?.disabled, kindActive: [...document.querySelectorAll('.cd-kind-pick button.active')].map(b => b.textContent).join(',') })`)
     process.stdout.write(`  选择器状态：${JSON.stringify(picked)}\n`)
@@ -103,16 +115,16 @@ async function main() {
     const storedMaterials = await cdp.evaluate(`localStorage.getItem('ziliaoku-course-materials')`)
     process.stdout.write(`  资料夹存储：${storedMaterials}\n`)
     const added = await cdp.evaluate(`({ tabs: [...document.querySelectorAll('.cd-materials-head .cd-materials-head')].length, count: document.querySelectorAll('.cd-list .cd-item').length, kind: document.querySelector('.cd-kind')?.textContent || '' })`)
-    add('资料能加入课程', added.count >= 1, `资料夹 ${added.count} 条，分类角标：${added.kind}`)
+    add('资料能加入课程', added.count >= 2, `多选加入后资料夹 ${added.count} 条，分类角标：${added.kind}`)
 
     await evaluateText(cdp, '真题', '.cd-sheet .cd-tabs')
     await sleep(300)
     const examTab = await cdp.evaluate(`({ items: document.querySelectorAll('.cd-list .cd-item').length, empty: document.querySelector('.cd-empty b')?.textContent || '' })`)
-    add('分类筛选生效', examTab.items === 1, `真题分栏 ${examTab.items} 条`)
+    add('分类筛选生效', examTab.items === 2, `真题分栏 ${examTab.items} 条`)
     await evaluateText(cdp, '全部', '.cd-sheet .cd-tabs')
     await sleep(200)
 
-    await cdp.evaluate(`document.querySelector('.cd-item-del')?.click()`)
+    await cdp.evaluate(`(() => { document.querySelectorAll('.cd-item-del').forEach(button => button.click()); return true })()`)
     await sleep(300)
     const removed = await cdp.evaluate(`({ items: document.querySelectorAll('.cd-list .cd-item').length, empty: document.querySelector('.cd-empty b')?.textContent || '' })`)
     add('资料能移除', removed.items === 0, `移除后 ${removed.items} 条（${removed.empty}）`)
@@ -141,6 +153,36 @@ async function main() {
     await cdp.evaluate(`document.querySelector('.cd-back')?.click()`)
     await sleep(300)
     add('返回课表', !(await cdp.evaluate(`Boolean(document.querySelector('.cd-sheet'))`)), '详情已关闭')
+
+    // 空资料夹直接上传：不是跳资料库挑，而是点「可导入」→ 文件选择器 → 确认后自动挂到这门课
+    await cdp.evaluate(`document.querySelectorAll('.tt-block')[1]?.click()`)
+    await sleep(500)
+    const emptyImport = await cdp.evaluate(`({ label: document.querySelector('.cd-empty-drop b')?.textContent || '', input: Boolean(document.querySelector('.cd-empty-import input[type=file]')) })`)
+    add('空资料夹可导入', emptyImport.label === '可导入' && emptyImport.input, `空状态按钮「${emptyImport.label}」，文件输入 ${emptyImport.input ? '在' : '缺失'}`)
+    await cdp.evaluate(`(() => {
+      const input = document.querySelector('.cd-empty-import input[type=file]')
+      const transfer = new DataTransfer()
+      transfer.items.add(new File(['课程资料直传测试'], '鱼类学实验-课件.txt', { type: 'text/plain' }))
+      input.files = transfer.files
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+      return true
+    })()`)
+    const uploadConfirm = await cdp.evaluate(`(async () => {
+      for (let i = 0; i < 80; i += 1) {
+        const button = [...document.querySelectorAll('.import-confirm-modal button')].find(item => item.textContent.includes('确认导入'))
+        if (button) { button.click(); return 'CONFIRMED' }
+        await new Promise(resolve => setTimeout(resolve, 100))
+      }
+      return 'NO_MODAL'
+    })()`)
+    const uploaded = await waitUntil(async () => {
+      const state = await cdp.evaluate(`({ items: document.querySelectorAll('.cd-list .cd-item').length, title: document.querySelector('.cd-list .cd-item b')?.textContent || '' })`)
+      return state.items > 0 ? state : null
+    }, { timeout: 12000, label: '直传后资料夹落库' }).catch(error => ({ error }))
+    add('直传后自动进资料夹', !uploaded.error && uploaded.items === 1 && uploaded.title.includes('鱼类学实验-课件'), uploaded.error ? uploaded.error.message.slice(0, 120) : `确认 ${uploadConfirm}，资料夹 ${uploaded.items} 条：${uploaded.title}`)
+    await cdp.evaluate(`document.querySelector('.cd-back')?.click()`)
+    await sleep(300)
+
     add('控制台无错误', errors.length === 0, errors.slice(0, 2).join(' | ') || '0 errors')
   } finally {
     try { cdp?.close?.() } catch {}

@@ -47,6 +47,23 @@ describe('课表导入：ics', () => {
     expect(parseWeeks(first?.weeks ?? '')?.size).toBe(15)
   })
 
+  it('UNTIL 只写日期时，最后一天当天的课不会被丢掉', () => {
+    const text = [
+      'BEGIN:VCALENDAR',
+      'BEGIN:VEVENT',
+      'SUMMARY:水域生态学',
+      'DTSTART:20260907T080000',
+      'DTEND:20260907T094000',
+      'RRULE:FREQ=WEEKLY;BYDAY=MO;UNTIL=20261214',
+      'END:VEVENT',
+      'END:VCALENDAR',
+    ].join('\n')
+    const result = parseIcsBlocks(text, { startDate: '2026-09-07', totalWeeks: 18 })
+    const weeks = parseWeeks(result.blocks[0].weeks)
+    expect(weeks?.has(15)).toBe(true)
+    expect(weeks?.size).toBe(15)
+  })
+
   it('COUNT=8 只排 8 周，周二 10:00 落到第 3-4 节', () => {
     const result = parseIcsBlocks(ics, { startDate: '2026-09-07', totalWeeks: 18 })
     const second = result.blocks.find(block => block.name === '动物生理学')
@@ -66,14 +83,14 @@ describe('课表导入：ics', () => {
       'BEGIN:VCALENDAR',
       'BEGIN:VEVENT',
       'SUMMARY:鱼类学实验',
-      'DTSTART:20260909T140000',
-      'DTEND:20260909T154000',
+      'DTSTART:20260909T143000',
+      'DTEND:20260909T160000',
       'RRULE:FREQ=WEEKLY;BYDAY=WE;UNTIL=20261020T000000',
       'END:VEVENT',
       'BEGIN:VEVENT',
       'SUMMARY:鱼类学实验',
-      'DTSTART:20261103T140000',
-      'DTEND:20261103T154000',
+      'DTSTART:20261103T143000',
+      'DTEND:20261103T160000',
       'RRULE:FREQ=WEEKLY;BYDAY=WE;COUNT=4',
       'END:VEVENT',
       'END:VCALENDAR',
@@ -83,6 +100,22 @@ describe('课表导入：ics', () => {
     const weeks = parseWeeks(result.blocks[0].weeks)
     expect(weeks?.has(1)).toBe(true)
     expect(weeks?.has(9)).toBe(true)
+  })
+
+  it('全天日程（节假日）不当成课程塞进第 1-2 节', () => {
+    const holiday = [
+      'BEGIN:VCALENDAR',
+      'BEGIN:VEVENT',
+      'SUMMARY:国庆节',
+      'DTSTART;VALUE=DATE:20261001',
+      'DTEND;VALUE=DATE:20261002',
+      'END:VEVENT',
+      'END:VCALENDAR',
+    ].join('\n')
+    const result = parseIcsBlocks(holiday, { startDate: '2026-08-31', totalWeeks: 18 })
+    expect(result.blocks).toHaveLength(0)
+    expect(result.skipped).toBe(1)
+    expect(result.warnings.join()).toContain('全天日程')
   })
 
   it('没有开始时间的日程跳过并给提示', () => {

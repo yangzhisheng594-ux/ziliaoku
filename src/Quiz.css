@@ -47,6 +47,10 @@
 }
 .quiz-tabs button.active { background: var(--wr-accent-weak); color: var(--wr-accent); font-weight: 500; }
 
+.quiz-section-title { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-top: 4px; padding-top: 2px; }
+.quiz-section-title b { color: var(--wr-text); font-size: var(--wr-fs-body); font-weight: 500; }
+.quiz-section-title small { color: var(--wr-text-3); font-size: var(--wr-fs-cap); }
+
 /* ── 套题列表 ── */
 .quiz-sets { display: grid; gap: 10px; }
 .quiz-set {

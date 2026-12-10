@@ -9,12 +9,14 @@
  * 交卷前不给任何对错反馈——这是需求里写死的，考场感就靠这一点。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, BookmarkCheck, Bookmark, Check, Clock3, RotateCcw, X } from 'lucide-react'
+import { ArrowLeft, BookmarkCheck, Bookmark, Check, Clock3, RotateCcw, Search, X } from 'lucide-react'
 import {
-  QUESTION_SETS, formatDuration, getAll, newId, put,
+  formatDuration, getAll, newId, put,
   type Comment, type QuizAttempt, type QuizQuestion, type ReviewItem,
 } from './lib/localStore'
 import { EMPTY_SCHEDULE, dueScore, nextSchedule, scheduleAfterAttempt, type Grade } from './lib/spacedRepetition'
+import { PaperLibrary } from './PaperLibrary'
+import { ShelfTabs } from './ShelfTabs'
 import './Quiz.css'
 
 type Paper = {
@@ -29,10 +31,13 @@ const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F']
 
 export function QuizPage() {
   const [questions, setQuestions] = useState<QuizQuestion[]>([])
-  const [attempts, setAttempts] = useState<QuizAttempt[]>([])
+  const [, setAttempts] = useState<QuizAttempt[]>([])
   const [reviews, setReviews] = useState<ReviewItem[]>([])
   const [comments, setComments] = useState<Comment[]>([])
   const [tab, setTab] = useState<'sets' | 'due' | 'wrong' | 'star'>('sets')
+  // 搜索框跟书架一样放页面最顶端，输入直接筛真题资料
+  const [query, setQuery] = useState('')
+  const [paperOpen, setPaperOpen] = useState(false)
   const [paper, setPaper] = useState<Paper | null>(null)
   const [answers, setAnswers] = useState<number[]>([])
   const [submitted, setSubmitted] = useState<AttemptView | null>(null)
@@ -69,17 +74,6 @@ export function QuizPage() {
   }, [paper, submitted])
 
   const reviewOf = (questionId: string) => reviews.find(item => item.questionId === questionId)
-
-  const openSet = (setId: string) => {
-    const meta = QUESTION_SETS.find(item => item.id === setId)
-    const list = questions.filter(item => item.setId === setId)
-    if (!list.length) { setHint('这套题还没导进来'); return }
-    setPaper({ setId, title: meta?.title ?? '套题', questions: list })
-    setAnswers(new Array(list.length).fill(-1))
-    setSubmitted(null)
-    submittedRef.current = false
-    setHint('')
-  }
 
   const pick = (index: number, choice: number) => {
     if (submitted) return
@@ -161,10 +155,6 @@ export function QuizPage() {
     await put('comments', comment)
     setComments(previous => [...previous, comment])
   }
-
-  const lastAttemptOf = (setId: string) => attempts
-    .filter(item => item.setId === setId)
-    .sort((a, b) => b.submittedAt - a.submittedAt)[0]
 
   const wrongList = questions.filter(question => (reviewOf(question.id)?.wrongCount ?? 0) > 0)
   const starList = questions.filter(question => reviewOf(question.id)?.favorite)
@@ -284,35 +274,22 @@ export function QuizPage() {
 
   /* ───── 列表 ───── */
   const list = tab === 'wrong' ? wrongList : tab === 'star' ? starList : null
-  return <section className="quiz">
-    <header className="quiz-head">
-      <div className="quiz-head-main">
-        <h1>真题</h1>
-        <small>全离线，作答记录只存本机</small>
+  return <section className={`quiz${!paperOpen ? ' quiz-home' : ''}`}>
+    {!paperOpen && <>
+    {tab === 'sets' && <div className="mobile-home-search"><Search size={18} /><input value={query} onChange={event => setQuery(event.target.value)} placeholder="搜真题、题干" aria-label="搜索真题" /></div>}
+    {tab === 'sets' && <ShelfTabs current="quiz" />}
+    <div className="quiz-tabs-row">
+      <div className="quiz-tabs" role="tablist">
+        {([['sets', '资料'], ['due', '今日'], ['wrong', '错题本'], ['star', '收藏']] as const).map(([id, label]) =>
+          <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? 'active' : ''} onClick={() => setTab(id)}>{label}</button>)}
       </div>
-    </header>
-
-    <div className="quiz-tabs" role="tablist">
-      {([['sets', '套题'], ['due', `今日${dueList.length ? ` ${dueList.length}` : ''}`], ['wrong', `错题本${wrongList.length ? ` ${wrongList.length}` : ''}`], ['star', `收藏${starList.length ? ` ${starList.length}` : ''}`]] as const).map(([id, label]) =>
-        <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? 'active' : ''} onClick={() => setTab(id)}>{label}</button>)}
+      <div id="quiz-tools-slot" className="quiz-tools-slot" />
     </div>
+    </>}
 
-    {loading ? <div className="quiz-empty">正在读取题库…</div> : tab === 'sets' ? <>
-      <div className="quiz-sets">
-        {QUESTION_SETS.map(meta => {
-          const count = questions.filter(item => item.setId === meta.id).length
-          const last = lastAttemptOf(meta.id)
-          return <button className="quiz-set" key={meta.id} onClick={() => openSet(meta.id)} disabled={!count}>
-            <span>
-              <b>{meta.title}</b>
-              <small>{count ? `${count} 题` : '暂无题目'}{last ? ` · 上次 ${last.correct}/${last.total} · ${formatDuration(last.elapsedMs)}` : ''}</small>
-            </span>
-            <span className="quiz-set-go">开始</span>
-          </button>
-        })}
-      </div>
-      {hint && <p className="quiz-hint">{hint}</p>}
-    </> : tab === 'due' ? <div className="quiz-bank">
+    {loading ? <div className="quiz-empty">正在读取题库…</div> : tab === 'sets' ? (
+      <PaperLibrary onActiveChange={setPaperOpen} query={query} onQuery={setQuery} />
+    ) : tab === 'due' ? <div className="quiz-bank">
       {dueList.length ? <>
         <p className="quiz-hint">答不上来点「忘了」，明天再来；答得顺点「会了」，下次隔更久。</p>
         {dueList.map(question => <article className="quiz-bank-item" key={question.id}>

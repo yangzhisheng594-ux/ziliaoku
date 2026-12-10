@@ -19,11 +19,14 @@ import android.os.Looper
 import android.provider.Settings
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.RelativeLayout
@@ -68,11 +71,11 @@ class SubtitleOverlayService : Service() {
         private const val LINE_ROW_GAP_DP = 10
         private const val DEFAULT_HEIGHT_RATIO = 0.20f
         private const val DEFAULT_WIDTH_RATIO = 0.90f
-        /** 预算 10 行槽位（1 最新 + 9 历史），与 EyeOpener 的 MAX_SUBTITLE_ROWS 一致。
-            超出由 ScrollView 滚动，永远丢不出内容。 */
-        private const val MAX_ROWS = 10
-        /** 自动贴合高度时最多容纳的「两条」高度，再多就固定窗口、内部滚动 */
-        private const val FIT_MAX_ROWS = 2
+        /** 只留最近 3 条：窗口最多长到 3 条的高度，历史再往前就不占地方了。
+            原来留 10 条靠 ScrollView 兜，真机上滚动到底部经常停不稳，后面的字反而看不到。 */
+        private const val MAX_ROWS = 3
+        /** 窗口最多长到 3 条的高度，再多也不长了 */
+        private const val FIT_MAX_ROWS = 3
         private const val DEFAULT_FONT_SP = 16f
         /** 窗口默认高度：屏高 20%，但至少 220dp，否则放不下顶栏 + 两三条字幕 */
         private const val MIN_WINDOW_HEIGHT_DP = 220
@@ -137,6 +140,8 @@ class SubtitleOverlayService : Service() {
     private var subtitleScroll: android.widget.ScrollView? = null
     private var subtitleList: LinearLayout? = null
     private var settingsPanel: LinearLayout? = null
+    private var settingsScroll: android.widget.ScrollView? = null
+    private var onTranslateChanged: (() -> Unit)? = null
     // 只有这三个按钮算「控件区」，顶部其余空白一律算拖动区
     private var btnSettings: View? = null
     private var btnBack: View? = null
@@ -157,8 +162,8 @@ class SubtitleOverlayService : Service() {
     private var recording = false
     private var engineReady = false
 
-    private class Line(var text: String, var done: Boolean)
-    private class Row(val root: LinearLayout, val tv: TextView, val bar: View)
+    private class Line(var text: String, var done: Boolean, var translated: String? = null)
+    private class Row(val root: LinearLayout, val tv: TextView, val tvTrans: TextView, val bar: View)
     private val lines = mutableListOf<Line>()
     private val rows = mutableListOf<Row>()
     private var lastBottom = ""
@@ -224,8 +229,30 @@ class SubtitleOverlayService : Service() {
                     while (lines.size > MAX_ROWS) lines.removeAt(0)
                 }
                 refreshRows()
+                // 定稿一句就翻一句；半句跳字不翻，省流量也不让译文跟原文打架
+                val cfg = TranslatePrefs.read(this)
+                if (cfg.usable) {
+                    val last = lines.lastOrNull()
+                    if (last != null && last.done && last.text.isNotBlank() && last.translated == null) maybeTranslate(cfg, last)
+                }
             }
         }
+    }
+
+    /** 翻过的句子记下来，避免同一句反复请求。译文直接挂在那一行上，不新开一行。 */
+    private val translated = HashSet<String>()
+
+    private fun maybeTranslate(cfg: TranslatePrefs.Config, line: Line) {
+        val src = line.text
+        if (!translated.add(src)) return
+        Thread {
+            val out = TranslateClient.translate(cfg, src)
+            handler.post {
+                if (out.isNullOrBlank() || root == null) return@post
+                line.translated = out
+                refreshRows()
+            }
+        }.apply { isDaemon = true }.start()
     }
 
     private fun emptyHint(): String = when {
@@ -275,9 +302,11 @@ class SubtitleOverlayService : Service() {
 
     private fun updateRowContents() {
         val d = resources.displayMetrics.density
-        val winW = params?.width ?: resources.displayMetrics.widthPixels
-        // 文本可用宽度：窗口 − 根 padding − 卡片 padding − 侧边条 − 条与字间距
-        val textW = (winW - (8 * 2 + 12 * 2) * d - 4 * d - 8 * d).coerceAtLeast(80f)
+        // 文本可用宽度：优先量真实控件宽；还没布局就用窗口宽兜底
+        val measured = subtitleList?.width ?: 0
+        val winW = if (measured > 0) measured else (params?.width ?: resources.displayMetrics.widthPixels)
+        val chromePx = (16 + 24) * d + 4 * d + 8 * d
+        val textW = (winW - chromePx).coerceAtLeast(120f)
         var sumH = 0
         for (i in lines.indices) {
             val row = rows.getOrNull(i) ?: continue
@@ -286,15 +315,33 @@ class SubtitleOverlayService : Service() {
             val isHint = line.text == EMPTY_IDLE || line.text == EMPTY_LISTENING || line.text == EMPTY_NO_ENGINE
             val sizeSp = if (isHint) 14f else bodySp
             val lineCount = if (isHint) 1 else 2
-            // 真机上 maxLines 根本没生效（实测 lineCount=7），所以在数据层直接把文字切到能放下的行数里，
-            // 中文按 1 字宽≈1 个字号估算，再留 1 个字余量。
-            val perLine = ((textW / (sizeSp * d)).toInt() - 1).coerceAtLeast(6)
-            val maxChars = perLine * lineCount
-            val shown = if (line.text.length > maxChars) line.text.take(maxChars - 1) + "…" else line.text
+            // 真机上 maxLines 不稳（实测 lineCount=7），数据层先掐到能放下的字数：
+            // 中文按 1 字宽＝1 个字号，英文数字按 0.55 个字宽折算，再留一个字余量。
+            val charPx = sizeSp * d
+            val perLine = ((textW / charPx).toInt() - 1).coerceAtLeast(4)
+            val budget = perLine * lineCount
+            val shown = if (charBudgetOverflow(line.text, budget)) tailOf(line.text, budget) else line.text
             if (row.tv.text.toString() != shown) row.tv.text = shown
             row.tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
+            // 译文：小一档、压暗，原文下面跟一行
+            val trans = line.translated
+            var transH = 0
+            if (trans.isNullOrBlank() || isHint) {
+                if (row.tvTrans.visibility != View.GONE) row.tvTrans.visibility = View.GONE
+            } else {
+                row.tvTrans.visibility = View.VISIBLE
+                val tSizeSp = (sizeSp * 0.82f).coerceAtLeast(11f)
+                row.tvTrans.setTextSize(TypedValue.COMPLEX_UNIT_SP, tSizeSp)
+                val tPerLine = ((textW / (tSizeSp * d)).toInt() - 1).coerceAtLeast(4)
+                val tBudget = tPerLine * 2
+                val tShown = if (charBudgetOverflow(trans, tBudget)) tailOf(trans, tBudget) else trans
+                if (row.tvTrans.text.toString() != tShown) row.tvTrans.text = tShown
+                val tColor = if (isLatest) 0xCCFFFFFF.toInt() else 0x99FFFFFF.toInt()
+                if (row.tvTrans.currentTextColor != tColor) row.tvTrans.setTextColor(tColor)
+                transH = (tSizeSp * d * 1.6f * 2 + 2 * d).toInt()
+            }
             // 行高也写死：不靠 TextView 自动测量。
-            val rowH = (sizeSp * d * 1.6f * lineCount).toInt()
+            val rowH = (sizeSp * d * 1.6f * lineCount).toInt() + transH
             val rlp = row.root.layoutParams as? LinearLayout.LayoutParams
             if (rlp != null && rlp.height != rowH) {
                 rlp.height = rowH
@@ -327,7 +374,7 @@ class SubtitleOverlayService : Service() {
         val chrome = (8 * 2 + 12 * 2 + 44 + 8) * d
         // 自动贴合最多长到 FIT_MAX_ROWS 条的高度：再多窗口就不长了，交给 ScrollView 内部滚动。
         // 不封顶的话窗口会一直长到屏幕底，永远轮不到滚动。
-        val capContent = (bodySp * d * 1.6f * 2 * FIT_MAX_ROWS +
+        val capContent = ((bodySp * d * 1.6f * 2 + bodySp * 0.82f * d * 1.6f * 2) * FIT_MAX_ROWS +
             LINE_ROW_GAP_DP * d * (FIT_MAX_ROWS - 1)).toInt()
         val want = (contentH.coerceAtMost(capContent) + chrome).toInt()
             .coerceIn((MIN_HEIGHT_DP * d).toInt(), resources.displayMetrics.heightPixels - p.y)
@@ -335,6 +382,30 @@ class SubtitleOverlayService : Service() {
             p.height = want
             root?.let { runCatching { windowManager.updateViewLayout(it, p) } }
         }
+    }
+
+    /** 按「中文 1、英文 0.55」折算宽度，判断这句放不放得下。 */
+    private fun charBudgetOverflow(text: String, budget: Int): Boolean {
+        var used = 0f
+        for (ch in text) {
+            used += if (ch.code < 128) 0.55f else 1f
+            if (used > budget) return true
+        }
+        return false
+    }
+
+    /** 超了就从尾部留最近的字——用户要看的是刚说出口那句的结尾。 */
+    private fun tailOf(text: String, budget: Int): String {
+        var used = 0f
+        var start = text.length
+        while (start > 0) {
+            val ch = text[start - 1]
+            val w = if (ch.code < 128) 0.55f else 1f
+            if (used + w > budget - 1) break
+            used += w
+            start -= 1
+        }
+        return "…" + text.substring(start)
     }
 
     /** 滚到内容最底部（ScrollView 自己会收敛到合法范围）——EyeOpener 同款。 */
@@ -347,19 +418,34 @@ class SubtitleOverlayService : Service() {
         val tv = TextView(this).apply {
             setLineSpacing(3 * density, 1.0f)
             maxLines = 2
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
-                .apply { marginStart = (8 * density).toInt() }
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            includeFontPadding = true
+        }
+        // 译文单独一行，字号小一档、颜色压暗——和通义千问的悬浮字幕一样：原文在上，译文在下
+        val tvTrans = TextView(this).apply {
+            setLineSpacing(2 * density, 1.0f)
+            maxLines = 2
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                .apply { topMargin = (2 * density).toInt() }
             includeFontPadding = true
         }
         val bar = View(this)
         bar.layoutParams = LinearLayout.LayoutParams((4 * density).toInt(), LinearLayout.LayoutParams.MATCH_PARENT)
         ContextCompat.getDrawable(this, R.drawable.zlk_sidebar_gradient)?.let { bar.background = it }
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                .apply { marginStart = (8 * density).toInt() }
+            addView(tv); addView(tvTrans)
+        }
         val rowRoot = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            addView(bar); addView(tv)
+            addView(bar); addView(column)
         }
-        return Row(rowRoot, tv, bar)
+        return Row(rowRoot, tv, tvTrans, bar)
     }
 
     /** 新一条落位：只让「最新那一行」淡入上浮，不整列位移。
@@ -457,10 +543,35 @@ class SubtitleOverlayService : Service() {
         container.findViewById<View>(R.id.zlk_btn_back).apply { setOnClickListener { goApp() }; btnBack = this }
         container.findViewById<View>(R.id.zlk_btn_cancel).apply { setOnClickListener { teardown() }; btnCancel = this }
 
-        // 设置面板：原地展开，不跳页
+        // 翻译入口保留位置，但 1.0 不开放：点一下只提示尚未开发
+        val trBtn = container.findViewById<TextView>(R.id.zlk_btn_translate)
+        fun refreshTranslateChip() {
+            trBtn.text = "译"
+            trBtn.alpha = 0.55f
+        }
+        trBtn.setOnClickListener {
+            android.widget.Toast.makeText(this, "悬浮字幕自动翻译尚未开发，敬请期待", android.widget.Toast.LENGTH_SHORT).show()
+        }
+        trBtn.setOnLongClickListener {
+            if (settingsScroll?.visibility != View.VISIBLE) toggleSettings()
+            android.widget.Toast.makeText(this, "翻译尚未开发，敬请期待", android.widget.Toast.LENGTH_SHORT).show()
+            true
+        }
+        refreshTranslateChip()
+        onTranslateChanged = { refreshTranslateChip() }
+
+        // 设置面板：原地展开，不跳页。外面套一层可滚动容器：
+        // 窗口缩到再小，字号/背景/字色/翻译也能上下滚到，不会被裁掉。
         val panel = buildSettingsPanel()
         settingsPanel = panel
-        cardView.addView(panel, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        val panelScroll = android.widget.ScrollView(this).apply {
+            isFillViewport = false
+            isVerticalScrollBarEnabled = false
+            visibility = View.GONE
+            addView(panel, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
+        }
+        settingsScroll = panelScroll
+        cardView.addView(panelScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
 
         // 背景用代码设一次，才能让「透明」滑条生效（与 XML 的 #A6000000/20dp 完全等价）
         cardView.background = GradientDrawable().apply {
@@ -612,7 +723,30 @@ class SubtitleOverlayService : Service() {
 
         panel.addView(fontRow)
         panel.addView(alphaRow)
-        panel.addView(colorRow)
+        // 字色横排：窗口窄的时候横向滚，别把后面几个色号挤没
+        panel.addView(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(colorRow)
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+
+        // 翻译只保留占位：1.0 尚未开发，点一下明确告知
+        val transRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(12), 0, dp(6))
+        }
+        transRow.addView(label("悬浮字幕自动翻译"))
+        transRow.addView(TextView(this).apply {
+            text = "尚未开发，敬请期待"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextColor(0x99FFFFFF.toInt())
+            gravity = Gravity.END
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        transRow.setOnClickListener {
+            android.widget.Toast.makeText(this, "悬浮字幕自动翻译尚未开发，敬请期待", android.widget.Toast.LENGTH_SHORT).show()
+        }
+        panel.addView(transRow)
         return panel
     }
 
@@ -627,6 +761,9 @@ class SubtitleOverlayService : Service() {
         val resizeSize = (RESIZE_TOUCH_DP * density).toInt()
         val threshold = (4 * density).toInt()
         val metric = resources.displayMetrics
+        val dragHandle = rootView.findViewById<View>(R.id.zlk_drag_handle)
+        // 默认半透明；手指一按就亮起来，给一个“这里能拖”的即时反馈，而不是等拖起来才发现。
+        dragHandle?.alpha = 0.72f
         var startRawX = 0f
         var startRawY = 0f
         var startX = 0
@@ -657,6 +794,9 @@ class SubtitleOverlayService : Service() {
                         hit(btnCancel, rootView, event.x, event.y) ||
                         hit(settingsPanel, rootView, event.x, event.y)
                     ownGesture = !inControls
+                    if (ownGesture) {
+                        dragHandle?.animate()?.alpha(1f)?.scaleX(1.12f)?.scaleY(1.12f)?.setDuration(100)?.start()
+                    }
                     val w = rootView.width
                     val h = rootView.height
                     mayResize = !inControls && w > 0 && h > 0 &&
@@ -669,6 +809,10 @@ class SubtitleOverlayService : Service() {
                     val dy = event.rawY - startRawY
                     if (!dragging && !resizing && !inControls && dx * dx + dy * dy > threshold * threshold) {
                         if (mayResize) resizing = true else dragging = true
+                        if (dragging) {
+                            rootView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            rootView.animate().alpha(0.96f).setDuration(90).start()
+                        }
                     }
                     if (resizing) {
                         layoutParams.width = (startW + dx.toInt()).coerceIn(minW, metric.widthPixels)
@@ -696,6 +840,8 @@ class SubtitleOverlayService : Service() {
                             .apply()
                     }
                     dragging = false; resizing = false; mayResize = false; ownGesture = false
+                    dragHandle?.animate()?.alpha(0.72f)?.scaleX(1f)?.scaleY(1f)?.setDuration(140)?.start()
+                    rootView.animate().alpha(1f).setDuration(120).start()
                 }
             }
         }
@@ -726,19 +872,12 @@ class SubtitleOverlayService : Service() {
 
     private fun toggleSettings() {
         val panel = settingsPanel ?: return
-        val opening = panel.visibility != View.VISIBLE
-        panel.visibility = if (opening) View.VISIBLE else View.GONE
-        val p = params ?: return
-        val r = root ?: return
-        if (opening) {
-            // 面板一开至少要 240dp 高，否则字幕区被压成 0、滑条也看不见
-            val density = resources.displayMetrics.density
-            val need = (240 * density).toInt()
-            if (p.height < need) {
-                p.height = need.coerceAtMost((resources.displayMetrics.heightPixels - p.y).coerceAtLeast(need))
-            }
-        }
-        runCatching { windowManager.updateViewLayout(r, p) }
+        val panelScroll = settingsScroll ?: return
+        val opening = panelScroll.visibility != View.VISIBLE
+        panelScroll.visibility = if (opening) View.VISIBLE else View.GONE
+        panel.visibility = View.VISIBLE
+        // 面板和字幕二选一占满剩余高度：窗口再小也不靠自动撑高，交给面板自己滚
+        subtitleScroll?.visibility = if (opening) View.GONE else View.VISIBLE
     }
 
     /** 回宿主 App（launcher intent，singleTask 下保持原页面＝录音页）。 */

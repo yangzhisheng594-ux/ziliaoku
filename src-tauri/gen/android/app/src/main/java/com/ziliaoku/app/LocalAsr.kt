@@ -308,6 +308,7 @@ class LocalAsr(private val activity: Activity, private val webViewProvider: () -
             joiner = "$ASSET_DIR/joiner.int8.onnx",
           ),
           tokens = "$ASSET_DIR/tokens.txt",
+          modelType = "zipformer2",
           // 八核给四线程，四核给两线程：解码追得上实时，又不和界面抢成一团
           numThreads = (cores / 2).coerceIn(2, 4),
           provider = "cpu",
@@ -323,6 +324,7 @@ class LocalAsr(private val activity: Activity, private val webViewProvider: () -
       emit("engine", "state" to "ready")
       true
     } catch (error: Throwable) {
+      Log.e("ZlkAsr", "engine init failed: " + error.message, error)
       emit("error", "code" to 21, "message" to "本机识别引擎启动失败")
       emit("engine", "state" to "failed")
       false
@@ -668,3 +670,4 @@ class LocalAsr(private val activity: Activity, private val webViewProvider: () -
     main.post { webView.evaluateJavascript(script, null) }
   }
 }
+

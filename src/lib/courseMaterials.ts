@@ -80,6 +80,12 @@ export function addMaterial(existing: CourseMaterial[], incoming: CourseMaterial
   return [...existing, incoming]
 }
 
+/** 一次加入多份（资料选择器多选确认）。逐条去重，不能用多次 addMaterial 拼——
+ *  每次调用都基于同一份旧数组，最后一次会把前面的覆盖掉。 */
+export function addMaterials(existing: CourseMaterial[], incoming: CourseMaterial[]): CourseMaterial[] {
+  return incoming.reduce((list, item) => addMaterial(list, item), existing)
+}
+
 export function removeMaterial(existing: CourseMaterial[], id: string): CourseMaterial[] {
   return existing.filter(item => item.id !== id)
 }

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import {
   ChevronLeft, ChevronRight, BookOpen, PenLine, Mic, HardDrive, Info,
-  FileText, ShieldCheck, Trash2, RotateCcw,
+  FileText, ShieldCheck, Trash2, RotateCcw, Download, Languages,
 } from 'lucide-react'
 import { copyWithStamp, setCopyWithStamp } from './lib/recorderPrefs'
 import {
@@ -12,6 +12,7 @@ import {
 } from './lib/appPrefs'
 import { formatGroups, formatSummary } from './lib/readerFormats'
 import { clearWebCache, nativeBuildInfo } from './lib/buildInfo'
+import { UpdatePanel } from './UpdatePanel'
 import './Settings.css'
 
 /**
@@ -31,6 +32,8 @@ export function SettingsPage({
   const [stamp, setStamp] = useState(copyWithStamp)
   const [seconds, setSeconds] = useState(totalReadingSeconds)
   const [showFormats, setShowFormats] = useState(false)
+  const [showUpdate, setShowUpdate] = useState(false)
+  const [toast, setToast] = useState('')
   const build = nativeBuildInfo()
   const summary = formatSummary()
   const groups = formatGroups()
@@ -41,6 +44,12 @@ export function SettingsPage({
     window.addEventListener('library-back', back)
     return () => window.removeEventListener('library-back', back)
   }, [onBack])
+
+  useEffect(() => {
+    if (!toast) return
+    const timer = window.setTimeout(() => setToast(''), 1800)
+    return () => window.clearTimeout(timer)
+  }, [toast])
 
   const minutes = Math.floor(seconds / 60)
 
@@ -103,6 +112,18 @@ export function SettingsPage({
     </div>
 
     <div className="settings-group">
+      <p className="settings-title"><Languages size={15} />翻译</p>
+      <div className="settings-row">
+        <span className="settings-row-text"><b>悬浮字幕自动翻译</b><small>尚未开发，敬请期待</small></span>
+        <button
+          type="button" role="switch" aria-checked={false} aria-label="悬浮字幕自动翻译（尚未开发）"
+          className="settings-switch"
+          onClick={() => setToast('尚未开发，敬请期待')}
+        />
+      </div>
+    </div>
+
+    <div className="settings-group">
       <p className="settings-title"><HardDrive size={15} />存储与数据</p>
       <div className="settings-row">
         <span className="settings-row-text"><b>阅读时长</b><small>{minutes >= 1 ? `${minutes} 分钟` : seconds > 0 ? `${seconds} 秒` : '还没开始计时'}</small></span>
@@ -126,6 +147,10 @@ export function SettingsPage({
       <div className="settings-row">
         <span className="settings-row-text"><b>资料哭</b><small>{build ? `安装包 ${build.versionName} · ${build.packageName}` : '界面版本'} · {__APP_VERSION__}</small></span>
       </div>
+      <button type="button" className="settings-row settings-row-button" onClick={() => setShowUpdate(true)}>
+        <span className="settings-row-text"><b>检查更新</b><small>从 GitHub Release 获取新版本，安卓可直接下载安装</small></span>
+        <Download size={17} className="settings-row-end" />
+      </button>
       <button type="button" className="settings-row settings-row-button" onClick={() => setShowFormats(value => !value)} aria-expanded={showFormats}>
         <span className="settings-row-text"><b>支持的格式</b><small>App 内 {summary.inline} 种 · 交给系统应用 {summary.external} 种，共 {summary.total} 种</small></span>
         <ChevronRight size={17} className={`settings-row-end${showFormats ? ' open' : ''}`} />
@@ -146,5 +171,7 @@ export function SettingsPage({
     </div>
 
     <p className="settings-foot">资料哭 · 友友校园 · 杨志胜</p>
+    {toast && <div className="msg-toast">{toast}</div>}
+    {showUpdate && <UpdatePanel onClose={() => setShowUpdate(false)} />}
   </section>
 }

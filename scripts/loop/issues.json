@@ -391,13 +391,15 @@
         "R9 回归失败：底部导航 3 个（应为 4）：书架/录音/我；底部导航文案为 书架/录音/我；首页首个控件 top=23，顶部安全区没留够（应 ≥34）",
         "R13 门禁通过自动关闭",
         "R25 回归失败：CHANGELOG 首条「## 1.0.1 — 上架前补隐私政策与后台录音保障」不等于 package.json 1.0.2",
-        "R26 门禁通过自动关闭"
+        "R26 门禁通过自动关闭",
+        "R56 回归失败：底部导航 5 个（应为 4）：书架/真题/课表/录音/我；底部导航文案为 书架/真题/课表/录音/我；更新日志弹窗版本不对：「更新到 1.0.57（待测） 本次新增功能 课表空白格第一次点只出灰色加号，再点加号进「手动添课」，不再直接弹小表",
+        "R56 门禁通过自动关闭"
       ],
       "roundCreated": 48,
       "id": "GATE-SPEC",
       "title": "版本/更新日志/导航/安全区未通过：更新日志弹窗版本不对：「更新到 0.7.8 本次新增功能 课堂录音：本机录音、手动时间点标记、回放与文稿编辑 PDF /",
       "area": "gate:spec",
-      "roundClosed": 26
+      "roundClosed": 56
     },
     {
       "status": "verified",
@@ -491,13 +493,15 @@
         "R9 首次失败",
         "R10 门禁通过自动关闭",
         "R25 回归失败：文案违规 1 → PrivacyPage.tsx:64 [正文含操作指令] ：锁屏或切到其他应用时录音不被系统中断。只在你在应用内点击引导后跳转系统设置",
-        "R26 门禁通过自动关闭"
+        "R26 门禁通过自动关闭",
+        "R56 回归失败：文案违规 9 → PaperLibrary.tsx:373 [机器视角文案] 演示版先用占位链接，换成真实链接就能直接跳转。；PaperLibrary.tsx:193 [空状态文案过长（≤16字）] 还没有留言。做完这题，留一句给后来人避坑",
+        "R58 门禁通过自动关闭"
       ],
       "roundCreated": 9,
       "id": "GATE-UX",
       "title": "UX 巡检（文案 + 底部导航布局）未通过：文案违规 2 → App.tsx:807 [机器视角文案] 还没拿到教务系统的课表接口。接通后，这一周的课会直接排在这里",
       "area": "gate:ux",
-      "roundClosed": 26
+      "roundClosed": 58
     },
     {
       "status": "verified",
@@ -532,20 +536,55 @@
       "roundClosed": 16
     },
     {
-      "status": "verified",
+      "status": "open",
       "severity": "P1",
       "evidence": [
         "adb.exe: unknown host service '43345    device product:PJZ110 model:PJZ110 device:OP5D0DL1 transport_id:1:features'"
       ],
       "notes": [
         "R32 首次失败",
-        "R36 门禁通过自动关闭"
+        "R36 门禁通过自动关闭",
+        "R56 回归失败："
       ],
       "roundCreated": 32,
       "id": "GATE-DEVICE",
       "title": "真机安装启动未通过：adb.exe: unknown host service '43345    device product:PJZ11",
       "area": "gate:device",
       "roundClosed": 36
+    },
+    {
+      "status": "verified",
+      "severity": "P1",
+      "evidence": [
+        "资料哭-1.0.52-android-arm64.apk（266MB）前端没打进包：so 内嵌的不是当前前端（应 index-CYwBoF4r.js，实 index-3LRAJP5v.js）—— rust 没重编，装上必白屏 —— 装上就是白屏"
+      ],
+      "notes": [
+        "R52 首次失败",
+        "R53 门禁通过自动关闭",
+        "R54 回归失败：资料哭-1.0.57-android-arm64.apk（277MB）前端没打进包：so 内嵌的不是当前前端（应 index-BlPk2qg1.js，实 index-DH-564Ce.js）—— rust 没重编，装上必白屏 —— 装上就是",
+        "R55 门禁通过自动关闭"
+      ],
+      "roundCreated": 52,
+      "id": "GATE-APK",
+      "title": "安装包内容（APK 里必须有前端）未通过：资料哭-1.0.52-android-arm64.apk（266MB）前端没打进包：so 内嵌的不是当前前端（应 ind",
+      "area": "gate:apk",
+      "roundClosed": 55
+    },
+    {
+      "status": "verified",
+      "severity": "P1",
+      "evidence": [
+        "隔离测试版构建失败（exit 1）：src/UpdatePanel.tsx(56,48): error TS18047: 'latest.apk' is possibly 'null'."
+      ],
+      "notes": [
+        "R56 首次失败",
+        "R59 后单独复跑 recorder-e2e 19/19 通过（e2e-rerun2.log），隔离测试版构建已修复"
+      ],
+      "roundCreated": 56,
+      "id": "GATE-RECORDER-E2E",
+      "title": "录音端到端（真应用·真引擎·真语音出字）未通过：隔离测试版构建失败（exit 1）：src/UpdatePanel.tsx(56,48): error TS18047:",
+      "area": "gate:recorder-e2e",
+      "roundClosed": 0
     }
   ]
 }

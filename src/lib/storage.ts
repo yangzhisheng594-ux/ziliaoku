@@ -71,7 +71,7 @@ async function requestResult<T>(storeName: string, mode: IDBTransactionMode, ope
     request.onerror = () => reject(request.error)
     tx.oncomplete = () => { db.close(); resolve(result) }
     tx.onabort = () => { db.close(); reject(tx.error ?? new Error('保存事务已取消')) }
-    tx.onerror = () => reject(tx.error)
+    tx.onerror = () => { db.close(); reject(tx.error ?? new Error('保存事务失败')) }
   })
 }
 
@@ -180,7 +180,10 @@ export async function deleteDocument(document: DocumentRecord) {
 
 export async function deleteShelf(id: string) {
   if (!isNative()) return requestResult<undefined>('shelves', 'readwrite', store => store.delete(id))
-  return (await getNativeDatabase()).execute('DELETE FROM shelves WHERE id=$1', [id])
+  const db = await getNativeDatabase()
+  // 只删 shelves 会留下 shelf_documents 里的孤儿行，文档永久带着一个不存在的书架 id
+  await db.execute('DELETE FROM shelf_documents WHERE shelf_id=$1', [id])
+  return db.execute('DELETE FROM shelves WHERE id=$1', [id])
 }
 
 export async function deleteNote(id: string) {

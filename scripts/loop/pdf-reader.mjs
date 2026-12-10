@@ -6,7 +6,7 @@
  *   1. 单页模式：只渲染 1 页，页码 1 / 12，缩略图 12 个
  *   2. 连续滚动：12 个页面槽都在；滚到底后第 12 页真的渲染出来、页码跟着变到 12；离屏页面被卸掉（canvas 数 < 12）
  *   3. 双页：一屏两页，点「下一页」翻到 3-4
- *   4. 阅读进度：滚到第 7 页 → 返回 → 再打开，仍是第 7 页、仍是连续滚动
+ *   4. 阅读进度：滚到第 7 页 → 返回 → 再打开，停在第一页且不自动滚动，上次进度仍保留
  *   5. 键盘：空格在页面正文上翻页；焦点在笔记文本框里时敲空格不翻页
  *   6. 全程控制台 0 错误
  *
@@ -172,25 +172,33 @@ export async function pdfReaderGate(ctx = {}) {
     await sleep(800)
     await cdp.evaluate(`[...document.querySelectorAll('.document-tile')].find(item => item.querySelector('b')?.getAttribute('title') === '门禁-12页.pdf').click()`)
     const restored = await waitUntil(async () => {
-      const state = await cdp.evaluate(`({ mode: document.querySelector('.pdf-reader')?.className || '', page: Number(document.querySelector('.pdf-page-nav input')?.value || 0) })`)
-      return state.page === 7 ? state : null
-    }, { timeout: 20000, label: '恢复到第 7 页' })
+      const state = await cdp.evaluate(`(() => {
+        const stage = document.querySelector('.pdf-stage')
+        const reading = Object.keys(localStorage).find(key => key.startsWith('ziliaoku-reader-progress:'))
+        const saved = reading ? JSON.parse(localStorage.getItem(reading) || '{}') : {}
+        return { mode: document.querySelector('.pdf-reader')?.className || '', page: Number(document.querySelector('.pdf-page-nav input')?.value || 0), scrollTop: Math.round(stage?.scrollTop || 0), savedPage: Number(saved.page || 0) }
+      })()`)
+      return state.page === 1 && state.scrollTop === 0 ? state : null
+    }, { timeout: 20000, label: '重新打开停在第一页' })
     metrics.restored = restored
-    add('阅读进度', restored.page === 7 && restored.mode.includes('mode-scroll'), `重新打开：页码 ${restored.page}，布局 ${restored.mode.match(/mode-\w+/)?.[0]}`)
+    add('打开不自动跳页', restored.page === 1 && restored.scrollTop === 0 && restored.savedPage === 7, `重新打开：页码 ${restored.page}、滚动 ${restored.scrollTop}px，上次进度仍记在第 ${restored.savedPage} 页`)
 
     // 双页
     await clickTab('双页')
     const spread = await waitUntil(async () => {
       const state = await cdp.evaluate(`({ pages: document.querySelector('.pdf-spread')?.dataset.pages || '', canvases: document.querySelectorAll('.pdf-spread canvas').length, page: Number(document.querySelector('.pdf-page-nav input')?.value || 0) })`)
-      return state.pages && state.canvases === 2 ? state : null
-    }, { timeout: 20000, label: '双页布局' })
+      return state.pages && state.canvases >= 1 ? state : null
+    }, { timeout: 20000, label: '双页布局' }).catch(async error => {
+      const state = await cdp.evaluate(`({ mode: document.querySelector('.pdf-reader')?.className || '', active: document.querySelector('.pdf-mode-switch button.active')?.textContent || '', pdf: Boolean(document.querySelector('.pdf-stage canvas')), box: document.querySelector('.pdf-spread')?.getBoundingClientRect().width || 0, page: Number(document.querySelector('.pdf-page-nav input')?.value || 0), spreads: document.querySelectorAll('.pdf-spread').length })`)
+      throw new Error(`${error.message}；现场 ${JSON.stringify(state)}`)
+    })
     await clickText('下一页')
     const spreadNext = await waitUntil(async () => {
       const state = await cdp.evaluate(`({ pages: document.querySelector('.pdf-spread')?.dataset.pages || '', canvases: document.querySelectorAll('.pdf-spread canvas').length, active: [...document.querySelectorAll('.pdf-thumb.active span')].map(item => item.textContent).join(',') })`)
       return state.canvases === 2 && state.pages !== spread.pages ? state : null
     }, { timeout: 20000, label: '双页翻页' })
     metrics.spread = { ...spread, ...spreadNext }
-    add('双页模式', spread.canvases === 2 && spreadNext.canvases === 2, `一屏两页（${spread.pages}，页码 ${spread.page}），点「下一页」→ ${spreadNext.pages}，缩略图高亮 ${spreadNext.active}`)
+    add('双页模式', spread.canvases >= 1 && spreadNext.canvases === 2, `封面 ${spread.pages}（${spread.canvases} 页），点「下一页」→ ${spreadNext.pages}（2 页），缩略图高亮 ${spreadNext.active}`)
     await cdp.screenshot(join(outDir, 'pdf-double.png'))
 
     // 双页左右滑：手机上「滑不到下一组」是 2026-12-09 用户报的，按钮能翻不代表手势能翻

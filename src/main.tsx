@@ -10,6 +10,8 @@ import App from './App.tsx'
 import { SubtitleOverlay } from './SubtitleOverlay.tsx'
 // 手机端专用层：必须最后加载，前面十几个历史样式文件一律不动
 import './Mobile.css'
+// 1.0.59 覆盖层：列数密度、顶部留白、三段切换，必须压在 Mobile.css 之后
+import './Zlk1059.css'
 import { clearWebCache, nativeBuildInfo } from './lib/buildInfo'
 import { currentWindowLabel } from './lib/subtitleBridge'
 

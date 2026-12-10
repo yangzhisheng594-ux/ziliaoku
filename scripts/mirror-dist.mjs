@@ -2,11 +2,17 @@
 // 两份 dist 分家就是「改了界面没变 / 白屏」的老根因，这里把镜像固化成构建的一部分。
 // 注意：这台机器上 fs.cpSync 拷目录会“返回成功但文件没过去”，所以手写递归拷贝并自检。
 import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 
 const root = process.cwd()
-const from = 'E:/zlk-build/dist'
+const from = process.env.ZLK_DIST_DIR || (process.platform === 'win32' ? 'E:/zlk-build/dist' : 'dist')
 const to = join(root, 'dist')
+
+// 只有在两处产物不是同一个目录时才镜像；否则 rmSync 会把刚构建的 dist 删掉
+if (resolve(from) === resolve(to)) {
+  console.log(`[mirror-dist] 源和目标同为 ${to}，跳过镜像`)
+  process.exit(0)
+}
 
 function copyTree(source, target) {
   mkdirSync(target, { recursive: true })

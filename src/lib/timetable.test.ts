@@ -27,6 +27,14 @@ describe('课表骨架', () => {
     expect(parseWeeks('乱写')).toBeNull()
   })
 
+  it('手写的「第3周」「3周,10周」和全角破折号也能认', () => {
+    expect(parseWeeks('3周,10周,15周')).toEqual(new Set([3, 10, 15]))
+    expect(parseWeeks('第1-16周')?.size).toBe(16)
+    expect(parseWeeks('1—16')?.size).toBe(16)
+    expect(parseWeeks('第 3 周')?.has(3)).toBe(true)
+    expect(parseWeeks('１-８')?.size).toBe(8)
+  })
+
   it('周次区间反着写也认', () => {
     expect(parseWeeks('16-1')?.size).toBe(16)
   })

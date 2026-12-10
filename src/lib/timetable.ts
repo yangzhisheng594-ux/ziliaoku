@@ -38,14 +38,14 @@ export const DEFAULT_SLOTS: SlotTime[] = [
   { slot: 2, start: '08:55', end: '09:40' },
   { slot: 3, start: '10:00', end: '10:45' },
   { slot: 4, start: '10:55', end: '11:40' },
-  { slot: 5, start: '14:00', end: '14:45' },
-  { slot: 6, start: '14:55', end: '15:40' },
-  { slot: 7, start: '16:00', end: '16:45' },
-  { slot: 8, start: '16:55', end: '17:40' },
+  { slot: 5, start: '14:30', end: '15:15' },
+  { slot: 6, start: '15:25', end: '16:10' },
+  { slot: 7, start: '16:30', end: '17:15' },
+  { slot: 8, start: '17:25', end: '18:10' },
   { slot: 9, start: '19:00', end: '19:45' },
-  { slot: 10, start: '19:55', end: '20:40' },
-  { slot: 11, start: '20:50', end: '21:35' },
-  { slot: 12, start: '21:45', end: '22:30' },
+  { slot: 10, start: '19:50', end: '20:35' },
+  { slot: 11, start: '20:40', end: '21:25' },
+  { slot: 12, start: '21:30', end: '22:15' },
 ]
 
 export const WEEKDAY_LABELS = ['一', '二', '三', '四', '五', '六', '日']
@@ -55,15 +55,28 @@ const KEY_TERM = 'ziliaoku-timetable-term'
 
 export const DEFAULT_TERM: Term = { startDate: '', totalWeeks: 18 }
 
+/** 把用户手写的周次收拾成解析器认的写法。
+ *  学校页面常写成「第 3 周」「3周,10周,15周」，直接 Number() 会全变 NaN，
+ *  整门课就被当成「每周都上」——这是最隐蔽的一种课表错位。 */
+function normalizeWeekChunk(raw: string): string {
+  return raw
+    .trim()
+    .replace(/[０-９]/g, char => String(char.charCodeAt(0) - 0xFF10))
+    .replace(/^第\s*/, '')
+    .replace(/\s*(?:周次|周)\s*$/, '')
+    .replace(/[—–−]/g, '-')
+    .replace(/\s+/g, '')
+}
+
 /** 把 "1-16" 或 "1-8,10-16" 展开成周次集合；空串表示每周 */
 export function parseWeeks(spec: string): Set<number> | null {
   const text = (spec || '').trim()
   if (!text) return null
   const weeks = new Set<number>()
-  for (const part of text.split(/[,，、]/)) {
-    const chunk = part.trim()
+  for (const part of text.split(/[,，、;；]/)) {
+    const chunk = normalizeWeekChunk(part)
     if (!chunk) continue
-    const range = chunk.match(/^(\d+)\s*[-~到]\s*(\d+)$/)
+    const range = chunk.match(/^(\d+)[-~到](\d+)$/)
     if (range) {
       const from = Number(range[1])
       const to = Number(range[2])

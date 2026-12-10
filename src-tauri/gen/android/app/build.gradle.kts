@@ -95,9 +95,8 @@ dependencies {
     // 悬浮字幕独立模块：App 只认 OverlayBridge 接口，UI 全在模块里，可整包抽走
     implementation(project(":zlk-overlay"))
     // 本机离线语音识别（sherpa-onnx JNI + Kotlin API），模型在 src/main/assets/asr
-    // 注意：libs/sherpa-onnx.aar 里的 libsherpa-onnx-jni.so 是【动态链接】onnxruntime 的，
-    // 必须同时把 libs/libonnxruntime-arm64.so 放进 jniLibs/arm64-v8a/libonnxruntime.so，
-    // 否则运行期 dlopen 报 "library libonnxruntime.so not found"，引擎永远起不来（0.8.5~0.8.14 的事故）。
+    // sherpa-onnx.aar 2.0.3 已自带 16KB 对齐的 libonnxruntime.so，不要再往 jniLibs 塞旧 ORT，
+    // 否则旧 4KB 库会覆盖它，16KB 页手机上的语音转文字又会被打回“只存录音”。
     implementation(files("libs/sherpa-onnx.aar"))
     implementation("androidx.webkit:webkit:1.14.0")
     implementation("androidx.appcompat:appcompat:1.7.1")

@@ -5,13 +5,13 @@
  * 下半是这门课的资料夹：课件、电子教材、历年真题、课堂录音都挂在这里，
  * 录音直接引到录音页原记录，文档直接引到资料库原文件，不复制第二份。
  */
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { BookOpen, Check, ChevronLeft, FileText, Mic, Plus, Search, Trash2, X } from 'lucide-react'
-import { DEFAULT_SLOTS, WEEKDAY_LABELS, type CourseBlock } from './lib/timetable'
-import { getAll, type Recording } from './lib/localStore'
+import { Check, ChevronLeft, FileText, Mic, Plus, Search, Trash2, X } from 'lucide-react'
+import { DEFAULT_SLOTS, WEEKDAY_LABELS, courseKey, parseWeeks, type CourseBlock } from './lib/timetable'
+import { getAll, getAllKeys, type Recording } from './lib/localStore'
 import {
-  MATERIAL_LABELS, addMaterial, countByKind, loadMaterials, makeMaterial, removeMaterial, saveMaterials,
+  MATERIAL_LABELS, addMaterials, countByKind, loadMaterials, makeMaterial, removeMaterial, saveMaterials,
   type CourseMaterial, type CourseMaterialKind,
 } from './lib/courseMaterials'
 
@@ -26,7 +26,7 @@ type DocLite = {
 
 const KINDS: CourseMaterialKind[] = ['slide', 'book', 'exam', 'recording', 'other']
 
-export function CourseDetail({ block, documents, onClose, onSave, onDelete, onOpenDocument, onOpenRecording }: {
+export function CourseDetail({ block, documents, onClose, onSave, onDelete, onOpenDocument, onOpenRecording, onImport }: {
   block: CourseBlock
   documents: DocLite[]
   onClose: () => void
@@ -34,6 +34,7 @@ export function CourseDetail({ block, documents, onClose, onSave, onDelete, onOp
   onDelete: (id: string) => void
   onOpenDocument: (id: string) => void
   onOpenRecording: (id: string) => void
+  onImport: (files: File[]) => void
 }) {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(block)
@@ -42,20 +43,51 @@ export function CourseDetail({ block, documents, onClose, onSave, onDelete, onOp
   const [picking, setPicking] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [recordings, setRecordings] = useState<Recording[]>([])
+  // 只取录音主键，不把整段音频读进内存；用来判断资料夹里引用的录音还在不在
+  const [recordingIds, setRecordingIds] = useState<Set<string> | null>(null)
+  const uploadRef = useRef<HTMLInputElement>(null)
+  const uploadWatchRef = useRef<number | null>(null)
 
   useEffect(() => { setDraft(block); setMaterials(loadMaterials(block.name)) }, [block])
+
+  // 直传是异步落库的：点完文件选择器先盯着这门课的资料夹，落库了立刻换上。
+  // 不靠父组件广播，导入确认、写入、刷新谁先谁后都不影响。
+  const watchUpload = () => {
+    const before = JSON.stringify(loadMaterials(block.name))
+    const startedAt = Date.now()
+    if (uploadWatchRef.current) window.clearInterval(uploadWatchRef.current)
+    uploadWatchRef.current = window.setInterval(() => {
+      const next = loadMaterials(block.name)
+      if (JSON.stringify(next) !== before || Date.now() - startedAt > 60000) {
+        setMaterials(next)
+        if (uploadWatchRef.current) window.clearInterval(uploadWatchRef.current)
+        uploadWatchRef.current = null
+      }
+    }, 300)
+  }
+  useEffect(() => () => {
+    if (uploadWatchRef.current) window.clearInterval(uploadWatchRef.current)
+  }, [])
+
+  useEffect(() => {
+    let live = true
+    void getAllKeys('recordings')
+      .then(keys => { if (live) setRecordingIds(new Set(keys.map(key => String(key)))) })
+      .catch(() => undefined)
+    return () => { live = false }
+  }, [])
 
   // 安卓返回键：先收选择器，再收详情，别让返回直接退回书架
   useEffect(() => {
     const handler = (event: Event) => {
       event.preventDefault()
       if (picking) setPicking(false)
-      else if (editing) setEditing(false)
+      else if (editing) { setEditing(false); setDraft(block) }
       else onClose()
     }
     window.addEventListener('library-back', handler)
     return () => window.removeEventListener('library-back', handler)
-  }, [picking, editing, onClose])
+  }, [picking, editing, block, onClose])
 
   useEffect(() => {
     if (!picking) return
@@ -64,10 +96,29 @@ export function CourseDetail({ block, documents, onClose, onSave, onDelete, onOp
     return () => { live = false }
   }, [picking])
 
-  const persist = (next: CourseMaterial[]) => { setMaterials(next); saveMaterials(block.name, next) }
+  // 多选确认一次加一批：用函数式更新，避免同一轮里每份都基于旧 materials 覆盖前一份
+  const persistAdd = (items: CourseMaterial[]) => setMaterials(previous => {
+    const next = addMaterials(previous, items)
+    saveMaterials(block.name, next)
+    return next
+  })
+  const persistRemove = (id: string) => setMaterials(previous => {
+    const next = removeMaterial(previous, id)
+    saveMaterials(block.name, next)
+    return next
+  })
   const counts = useMemo(() => countByKind(materials), [materials])
   const visible = materials.filter(item => tab === 'all' || item.kind === tab)
-  const sameCourseDocs = documents.filter(document => document.course && document.course.trim() === block.name.trim()).length
+  // 资料夹按 courseKey 归并（忽略空格/括号），这里也得用同一套口径，不然提示的数对不上
+  const sameCourseDocs = documents.filter(document => document.course && courseKey(document.course) === courseKey(block.name)).length
+  const weeksInvalid = Boolean(draft.weeks.trim()) && !parseWeeks(draft.weeks)
+  const isMissing = (item: CourseMaterial) => item.source === 'recording'
+    ? Boolean(recordingIds && !recordingIds.has(item.refId))
+    : !documents.some(document => document.id === item.refId)
+  const toggleEdit = () => {
+    if (editing) setDraft(block)
+    setEditing(value => !value)
+  }
 
   const saveInfo = () => {
     const name = draft.name.trim()
@@ -79,10 +130,13 @@ export function CourseDetail({ block, documents, onClose, onSave, onDelete, onOp
       endSlot: Math.max(draft.startSlot, draft.endSlot),
     }
     onSave(next)
-    if (next.name === block.name) setMaterials(loadMaterials(next.name))
-    else {
+    if (courseKey(next.name) === courseKey(block.name)) {
+      // 只改了空格/括号这类写法，资料夹 key 没变，重新读一遍就行；
+      // 不能走下面的「搬到新 key 再清空旧 key」，否则两个写法算出同一个 key 会把资料全删掉。
+      setMaterials(loadMaterials(next.name))
+    } else {
       // 改课程名时把资料夹跟着搬过去，不然旧名字的资料全成孤儿
-      const merged = materials.reduce((list, item) => addMaterial(list, item), loadMaterials(next.name))
+      const merged = addMaterials(loadMaterials(next.name), materials)
       saveMaterials(next.name, merged)
       saveMaterials(block.name, [])
       setMaterials(merged)
@@ -95,7 +149,7 @@ export function CourseDetail({ block, documents, onClose, onSave, onDelete, onOp
       <header className="cd-head">
         <button className="cd-back" aria-label="返回课表" onClick={onClose}><ChevronLeft size={22} /></button>
         <b>课程详情</b>
-        <button className="cd-edit" onClick={() => setEditing(value => !value)}>{editing ? '取消' : '编辑'}</button>
+        <button className="cd-edit" onClick={toggleEdit}>{editing ? '取消' : '编辑'}</button>
       </header>
 
       {!editing ? <div className="cd-info">
@@ -110,6 +164,7 @@ export function CourseDetail({ block, documents, onClose, onSave, onDelete, onOp
         <label><span>课程名</span><input value={draft.name} onChange={event => setDraft({ ...draft, name: event.target.value })} /></label>
         <label><span>教室</span><input placeholder="如 水产楼A411" value={draft.room} onChange={event => setDraft({ ...draft, room: event.target.value })} /></label>
         <label><span>周数</span><input placeholder="如 3,10,15 或 1-16" value={draft.weeks} onChange={event => setDraft({ ...draft, weeks: event.target.value })} /></label>
+        {weeksInvalid && <small className="cd-warn">周次看不懂，保存后会按「每周都上」处理。用 1-16 或 3,10,15 这种写法。</small>}
         <label><span>教师</span><input placeholder="可不填" value={draft.teacher} onChange={event => setDraft({ ...draft, teacher: event.target.value })} /></label>
         <div className="cd-form-row">
           <select value={draft.weekday} aria-label="星期" onChange={event => setDraft({ ...draft, weekday: Number(event.target.value) })}>
@@ -136,13 +191,31 @@ export function CourseDetail({ block, documents, onClose, onSave, onDelete, onOp
         </button>)}
       </div>
 
-      {visible.length ? <ul className="cd-list">{visible.map(item => <li key={item.id}>
-        <button className="cd-item" onClick={() => item.source === 'recording' ? onOpenRecording(item.refId) : onOpenDocument(item.refId)}>
-          <span className={`cd-kind kind-${item.kind}`}>{MATERIAL_LABELS[item.kind].slice(0, 2)}</span>
-          <span className="cd-item-text"><b>{item.title}</b><small>{item.source === 'recording' ? '课堂录音 · 点开看文稿' : `${(item.size ?? 0) > 0 ? `${Math.round((item.size ?? 0) / 1024 / 1024 * 10) / 10} MB · ` : ''}资料库文档`}</small></span>
+      {visible.length ? <ul className="cd-list">{visible.map(item => {
+        const missing = isMissing(item)
+        return <li key={item.id}>
+          <button className={`cd-item${missing ? ' is-missing' : ''}`} disabled={missing}
+            onClick={() => !missing && (item.source === 'recording' ? onOpenRecording(item.refId) : onOpenDocument(item.refId))}>
+            <span className={`cd-kind kind-${item.kind}`}>{MATERIAL_LABELS[item.kind].slice(0, 2)}</span>
+            <span className="cd-item-text"><b>{item.title}</b><small>{missing ? (item.source === 'recording' ? '录音已删除 · 点右侧移除' : '原文件已删除或移入最近删除') : item.source === 'recording' ? '课堂录音 · 点开看文稿' : `${(item.size ?? 0) > 0 ? `${Math.round((item.size ?? 0) / 1024 / 1024 * 10) / 10} MB · ` : ''}资料库文档`}</small></span>
+          </button>
+          <button className="cd-item-del" aria-label={`从课程移除 ${item.title}`} onClick={() => persistRemove(item.id)}><X size={16} /></button>
+        </li>
+      })}</ul> : <div className="cd-empty cd-empty-import">
+        <p className="cd-empty-state">这门课还没有资料</p>
+        <button type="button" className="cd-empty-drop" aria-label="上传文件放进这门课" onClick={() => uploadRef.current?.click()}>
+          <span className="cd-empty-plus"><Plus size={24} /></span>
+          <b>可导入</b>
+          <small>点这里上传课件、教材、真题</small>
         </button>
-        <button className="cd-item-del" aria-label={`从课程移除 ${item.title}`} onClick={() => persist(removeMaterial(materials, item.id))}><X size={16} /></button>
-      </li>)}</ul> : <div className="cd-empty"><BookOpen size={26} /><b>{tab === 'all' ? '这门课还没放资料' : `还没有${MATERIAL_LABELS[tab]}`}</b><small>点右上角「添加」，从资料库或录音里挑</small></div>}
+        <input ref={uploadRef} className="visually-hidden" type="file" multiple
+          accept=".pdf,.ppt,.pptx,.doc,.docx,.txt,.md,.epub,.jpg,.jpeg,.png,.zip"
+          onChange={event => {
+            const files = Array.from(event.target.files ?? [])
+            event.target.value = ''
+            if (files.length) { watchUpload(); onImport(files) }
+          }} />
+      </div>}
 
       <div className="cd-danger">
         {!confirmDelete ? <button onClick={() => setConfirmDelete(true)}><Trash2 size={15} />删除这门课</button>
@@ -153,18 +226,16 @@ export function CourseDetail({ block, documents, onClose, onSave, onDelete, onOp
         courseDocuments={documents}
         recordings={recordings}
         onClose={() => setPicking(false)}
-        onAdd={(source, refId, title, kind, size) => {
-          persist(addMaterial(materials, makeMaterial(source, refId, title, kind, size)))
-        }} />}
+        onAddMany={items => persistAdd(items)} />}
     </div>
   </div>, document.body)
 }
 
-function MaterialPicker({ courseDocuments, recordings, onClose, onAdd }: {
+function MaterialPicker({ courseDocuments, recordings, onClose, onAddMany }: {
   courseDocuments: DocLite[]
   recordings: Recording[]
   onClose: () => void
-  onAdd: (source: 'document' | 'recording', refId: string, title: string, kind: CourseMaterialKind, size?: number) => void
+  onAddMany: (items: CourseMaterial[]) => void
 }) {
   const [source, setSource] = useState<'document' | 'recording'>('document')
   const [query, setQuery] = useState('')
@@ -183,15 +254,17 @@ function MaterialPicker({ courseDocuments, recordings, onClose, onAdd }: {
 
   const confirm = () => {
     if (!selected.size) return
+    const items: CourseMaterial[] = []
     for (const id of selected) {
       if (source === 'document') {
         const document = courseDocuments.find(item => item.id === id)
-        if (document) onAdd('document', document.id, document.name, kind, document.size)
+        if (document) items.push(makeMaterial('document', document.id, document.name, kind, document.size))
       } else {
         const record = recordings.find(item => item.id === id)
-        if (record) onAdd('recording', record.id, record.title, 'recording')
+        if (record) items.push(makeMaterial('recording', record.id, record.title, 'recording'))
       }
     }
+    onAddMany(items)
     onClose()
   }
 
@@ -199,8 +272,8 @@ function MaterialPicker({ courseDocuments, recordings, onClose, onAdd }: {
     <div className="cd-picker" role="dialog" aria-modal="true" aria-label="添加课程资料">
       <header className="cd-picker-head"><b>添加资料</b><button aria-label="关闭" onClick={onClose}><X size={18} /></button></header>
       <div className="cd-tabs">
-        <button className={source === 'document' ? 'active' : ''} onClick={() => { setSource('document'); setSelected(new Set()) }}><FileText size={14} />资料库<small>{courseDocuments.length}</small></button>
-        <button className={source === 'recording' ? 'active' : ''} onClick={() => { setSource('recording'); setSelected(new Set()) }}><Mic size={14} />课堂录音<small>{recordings.length}</small></button>
+        <button className={source === 'document' ? 'active' : ''} onClick={() => { setSource('document'); setQuery(''); setSelected(new Set()) }}><FileText size={14} />资料库<small>{courseDocuments.length}</small></button>
+        <button className={source === 'recording' ? 'active' : ''} onClick={() => { setSource('recording'); setQuery(''); setSelected(new Set()) }}><Mic size={14} />课堂录音<small>{recordings.length}</small></button>
       </div>
       <div className="cd-search"><Search size={16} /><input value={query} onChange={event => setQuery(event.target.value)} placeholder={source === 'document' ? '搜文件名' : '搜录音标题'} aria-label="搜索要加入的资料" /></div>
       {source === 'document' && <div className="cd-kind-pick">

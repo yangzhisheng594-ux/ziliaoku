@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { addMaterial, countByKind, inferMaterialKind, makeMaterial, removeMaterial, type CourseMaterial } from './courseMaterials'
+import { addMaterial, addMaterials, countByKind, inferMaterialKind, makeMaterial, removeMaterial, type CourseMaterial } from './courseMaterials'
 
 const material = (kind: CourseMaterial['kind'], refId: string): CourseMaterial => ({
   id: `id-${refId}`, kind, source: kind === 'recording' ? 'recording' : 'document', refId, title: refId, addedAt: 1,
@@ -26,6 +26,12 @@ describe('课程资料夹', () => {
   it('不同来源同 refId 不当成同一条（文档和录音可能撞 id）', () => {
     const list = addMaterial([material('slide', 'x')], { ...material('recording', 'x'), source: 'recording' })
     expect(list).toHaveLength(2)
+  })
+
+  it('一次多选加入多份，不会只留下最后一份', () => {
+    const list = addMaterials([], [material('slide', 'a'), material('book', 'b'), material('exam', 'c')])
+    expect(list.map(item => item.refId)).toEqual(['a', 'b', 'c'])
+    expect(addMaterials(list, [material('exam', 'b')])).toHaveLength(3)
   })
 
   it('删除只删指定那条', () => {

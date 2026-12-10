@@ -168,6 +168,7 @@ export function PdfReader({ blob, documentId, onProgress }: { blob: Blob; docume
   // 以前把上次的版式存在 localStorage，结果用户切过一次单页，之后每次打开都回不到连续滚动。
   const [mode, setModeState] = useState<ReaderMode>(defaultReaderMode)
   const setMode = useCallback((next: ReaderMode) => {
+    interacted.current = true
     setModeState(next)
   }, [])
   const [activeTool, setActiveTool] = useState<AnnotationTool>('select')
@@ -195,10 +196,15 @@ export function PdfReader({ blob, documentId, onProgress }: { blob: Blob; docume
   const [singleWidth, setSingleWidth] = useState(0)
   const centerBounds = useRef<Box | null>(null)
   const scrollLock = useRef(0)
-  const pendingScroll = useRef(0)
+  // 打开时不自动跳上次页码：以前 pendingScroll 会用 smooth 滚动一路滑到底，
+  // 用户以为阅读器抽风。现在先停在第一页，用户自己滚/翻才更新进度。
+  // 为避免“刚打开还没看就把旧进度清零”，进度写回要等第一次真实操作。
+  const interacted = useRef(false)
+  const interactionReadyAt = useRef(0)
   const total = pdf?.numPages ?? 1
   const clampPage = (next: number) => Math.max(1, Math.min(total, next))
   const go = useCallback((next: number) => {
+    interacted.current = true
     const target = clampPage(next)
     if (mode === 'scroll') scrollToPage(target)
     setPage(mode === 'double' ? spreadStartFor(target, total) : target)
@@ -225,6 +231,7 @@ export function PdfReader({ blob, documentId, onProgress }: { blob: Blob; docume
    *  手指往左划 = 下一屏（跟微信读书、GoodNotes 一致），往右划 = 上一屏。 */
   const swipeStart = useRef<{ x: number; y: number; lastX: number; lastY: number; time: number } | null>(null)
   const onStagePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    interacted.current = true
     if (mode === 'scroll' || !pdf) return
     const target = event.target as HTMLElement
     if (target.closest('button, input, textarea, .annotation-overlay:not(.is-idle)')) return
@@ -291,6 +298,7 @@ export function PdfReader({ blob, documentId, onProgress }: { blob: Blob; docume
   /** 滚动手势每秒能来上百个事件，每帧只量一次：逐事件量全部页面会把滚动拖成幻灯片 */
   const scrollFrame = useRef(0)
   function onStageScroll() {
+    if (Date.now() > interactionReadyAt.current) interacted.current = true
     if (scrollFrame.current) return
     scrollFrame.current = requestAnimationFrame(() => {
       scrollFrame.current = 0
@@ -309,6 +317,8 @@ export function PdfReader({ blob, documentId, onProgress }: { blob: Blob; docume
     let task: pdfjs.PDFDocumentLoadingTask | undefined
     setError(''); setPage(1); setPdf(null); setLoading(true); setRatios([])
     setNeedPassword(false); setPasswordWrong(false); setPasswordInput('')
+    interacted.current = false
+    interactionReadyAt.current = Date.now() + 900
     boxCache.current.clear()
     const saved = loadProgress(documentId)
     void blob.arrayBuffer().then(data => {
@@ -325,13 +335,13 @@ export function PdfReader({ blob, documentId, onProgress }: { blob: Blob; docume
         if (!live) return
         setPdf(result); setLoading(false)
         if (saved) {
-          // 接着上次读：只恢复页码和缩放。版式不再沿用旧记录——
-          // 老版本默认单页，一旦沿用，用户永远看不到新的连续滚动
+          // 只恢复缩放比例；页码和版式不恢复，统一从第 1 页连续滚动开始。
           setZoom(saved.zoom)
-          const effective = mode
-          const target = Math.max(1, Math.min(result.numPages, saved.page))
-          setPage(effective === 'double' ? spreadStartFor(target, result.numPages) : target)
-          if (effective === 'scroll') pendingScroll.current = target
+        }
+        setPage(1)
+        if (stage.current) {
+          stage.current.scrollTop = 0
+          stage.current.scrollLeft = 0
         }
         // 预取每页高宽比（pdf.js 会缓存页对象，后面真正渲染不用再解析）
         void Promise.all(Array.from({ length: result.numPages }, (_, index) => result.getPage(index + 1).then(item => {
@@ -343,15 +353,15 @@ export function PdfReader({ blob, documentId, onProgress }: { blob: Blob; docume
     return () => { live = false; void task?.destroy() }
   }, [blob, documentId])
 
-  // 阅读进度：页码 / 布局 / 缩放一变就记下来
+  // 阅读进度：只有用户真的翻过/滚过才写，避免一打开就把旧进度冲成第 1 页
   useEffect(() => {
-    if (!pdf || loading) return
+    if (!pdf || loading || !interacted.current) return
     saveProgress(documentId, { page, mode, zoom })
   }, [pdf, loading, page, mode, zoom, documentId])
 
   // 页码还要回写到资料库记录上：只存 reader-progress 的话，封面进度条和「按进度排序」永远是 0
   useEffect(() => {
-    if (!pdf || loading || !onProgress) return
+    if (!pdf || loading || !interacted.current || !onProgress) return
     const total = pdf.numPages || 1
     const percent = Math.max(0, Math.min(100, Math.round((page / total) * 100)))
     if (percent === reportedProgress.current) return
@@ -361,14 +371,6 @@ export function PdfReader({ blob, documentId, onProgress }: { blob: Blob; docume
 
   // 翻页后撤销默认作用于新页，避免上一页留下的「最后落笔页」把撤销带偏
   useEffect(() => { setAnnotPage(page) }, [page])
-
-  // 连续滚动模式下等页面都排好（拿到高宽比）再滚到上次读到的页
-  useEffect(() => {
-    if (mode !== 'scroll' || !pdf || !ratios.length || !pendingScroll.current) return
-    const target = pendingScroll.current
-    pendingScroll.current = 0
-    requestAnimationFrame(() => scrollToPage(target))
-  }, [mode, pdf, ratios])
 
   useEffect(() => {
     const element = stage.current
@@ -567,6 +569,7 @@ export function PdfReader({ blob, documentId, onProgress }: { blob: Blob; docume
         <button className="pdf-thumbs-toggle" aria-label="页面缩略图" aria-pressed={showThumbs} title="页面缩略图" onClick={() => setShowThumbs(value => !value)}><List size={15} /></button>
       </header>
       <div className="pdf-stage" ref={stage} onScroll={mode === 'scroll' ? onStageScroll : undefined}
+        onWheel={() => { interacted.current = true }}
         onPointerDown={onStagePointerDown} onPointerMove={onStagePointerMove} onPointerUp={finishSwipe} onPointerCancel={finishSwipe}>
         {mode !== 'scroll' && <button className="pdf-side-button left" aria-label="上一页" disabled={!canPrev} onClick={() => go(prevTarget)}><ChevronLeft size={23} /></button>}
         {pdf && pageProps && mode === 'single' && singleWidth > 0 && <div className="pdf-page-wrap"><PageCanvas key={page} index={page} width={singleWidth} {...pageProps} onInteract={() => setAnnotPage(page)} /></div>}

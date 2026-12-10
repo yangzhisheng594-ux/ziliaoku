@@ -294,10 +294,44 @@
 
 
 /* ───── 录音列表：左滑删除 + 撤销条（0.8.25） ───── */
-.recorder-swipe { position: relative; overflow: hidden; border-radius: 12px; background: #fff; margin-bottom: 8px; }
+.recorder-swipe { position: relative; overflow: hidden; border-radius: 12px; background: #fff; margin-bottom: 8px; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .recorder-swipe-actions { position: absolute; inset: 0 0 0 auto; width: 92px; display: flex; border-radius: 0 12px 12px 0; }
 .recorder-swipe-delete { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; border: 0; background: #ff3b30; color: #fff; font-size: 12px; font-weight: 500; border-radius: 0 12px 12px 0; }
 .recorder-swipe-delete:active { background: #e03127; }
+/* 滑开时把白卡的右圆角收平，别在红块左边留两个白色月牙 */
+.recorder-swipe.is-open > .recorder-item {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+  border-right-color: transparent;
+}
+.recorder-swipe.is-selected > .recorder-item { background: #f2f7ff; border-color: #cfe0f8; }
+.recorder-select-check {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin-right: 2px;
+  display: grid;
+  place-items: center;
+  border: 1.5px solid #cfd6dd;
+  border-radius: 50%;
+  background: #fff;
+  color: #fff;
+}
+.recorder-select-check.is-on { border-color: var(--accent, #2f6bff); background: var(--accent, #2f6bff); }
+.recorder-select-tools { margin-left: auto; display: flex; align-items: center; gap: 14px; }
+.recorder-select-tools button {
+  border: 0;
+  background: none;
+  padding: 4px 0;
+  color: var(--accent, #2f6bff);
+  font-size: 13px;
+  font-weight: 600;
+}
+.recorder-select-tools button.danger { color: #e5484d; }
+.recorder-select-tools button:disabled { color: #c6cbd1; }
+.recorder-list.is-selecting .recorder-subhead { align-items: center; }
+.recorder-list.is-selecting .recorder-subhead b { font-size: 13px; color: var(--ink-2); }
+.recorder-list.is-selecting .recorder-subhead small { margin-left: 8px; font-size: 12px; color: var(--ink-3); }
 /* 色值写死：WeReadSkin 的 --wr-line 在录音页没定义，fallback 成 currentColor 会出黑框 */
 .recorder-swipe > .recorder-item { position: relative; z-index: 1; width: 100%; box-sizing: border-box; background: #fff; border: 1px solid #e8ece9; border-bottom: 1px solid #eceff0; border-radius: 12px; transition: transform .22s cubic-bezier(.4, 0, .2, 1); touch-action: pan-y; }
 .recorder-swipe.is-dragging > .recorder-item { transition: none; }
@@ -311,9 +345,9 @@
 @keyframes recorder-undo-in { from { opacity: 0; transform: translateY(10px) scale(.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
 @media (min-width: 761px) { .recorder-undo { bottom: 26px; } }
 /* 复制 / 保存这种一次性反馈：底部浮一条，1.8 秒自己消失，不用用户去页面顶部找 */
-.recorder-toast { position: fixed; left: 50%; bottom: calc(96px + env(safe-area-inset-bottom)); z-index: 60; transform: translateX(-50%); max-width: min(320px, calc(100vw - 40px)); padding: 9px 15px; border-radius: 12px; background: rgba(28, 34, 30, .94); color: #fff; font-size: 13px; line-height: 1.4; text-align: center; box-shadow: 0 10px 26px rgba(18, 26, 21, .28); pointer-events: none; animation: recorder-toast-in .18s cubic-bezier(.4, 0, .2, 1); }
-@keyframes recorder-toast-in { from { opacity: 0; transform: translate(-50%, 8px); } to { opacity: 1; transform: translate(-50%, 0); } }
-@media (min-width: 761px) { .recorder-toast { bottom: 34px; } }
+.recorder-toast { position: fixed; left: 50%; top: calc(54px + env(safe-area-inset-top)); z-index: 60; transform: translateX(-50%); max-width: min(320px, calc(100vw - 40px)); padding: 9px 15px; border-radius: 12px; background: rgba(28, 34, 30, .94); color: #fff; font-size: 13px; line-height: 1.4; text-align: center; box-shadow: 0 10px 26px rgba(18, 26, 21, .28); pointer-events: none; animation: recorder-toast-in .18s cubic-bezier(.4, 0, .2, 1); }
+@keyframes recorder-toast-in { from { opacity: 0; transform: translate(-50%, -8px); } to { opacity: 1; transform: translate(-50%, 0); } }
+@media (min-width: 761px) { .recorder-toast { top: 24px; } }
 @media (prefers-reduced-motion: reduce) { .recorder-toast { animation: none; } }
 @media (prefers-reduced-motion: reduce) { .recorder-swipe > .recorder-item { transition: none; } .recorder-undo > div { animation: none; } }
 

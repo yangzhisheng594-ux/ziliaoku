@@ -15,7 +15,12 @@ import { apkContentGate } from './apk-content.mjs'
 const isWin = process.platform === 'win32'
 
 export function makeRunner({ root, config, log }) {
-  const baseEnv = { ...process.env }
+  const baseEnv = {
+    ...process.env,
+    // 这个沙箱 Node 的 PATH 被裁过，不含 C:\Windows\System32；子进程里 taskkill / adb 会 ENOENT。
+    // 统一补回系统目录，避免 UX、录音、巡检因为杀进程失败被误判成红灯。
+    PATH: `${process.env.SystemRoot || 'C:\\Windows'}\\System32;${process.env.PATH || ''}`,
+  }
   for (const [key, value] of Object.entries(config.env || {})) {
     if (key === 'CARGO_BIN') continue
     if (value) baseEnv[key] = value
@@ -587,8 +592,8 @@ export const gates = {
         })()`)
         const problems = []
         if (pkg.version && !firstHeading.includes(pkg.version)) problems.push(`CHANGELOG 首条「${firstHeading}」不等于 package.json ${pkg.version}`)
-        if (probe.tabs.length !== 4) problems.push(`底部导航 ${probe.tabs.length} 个（应为 4）：${probe.tabs.join('/')}`)
-        if (probe.tabs.join('/') !== '书架/真题/录音/我') problems.push(`底部导航文案为 ${probe.tabs.join('/')}`)
+        if (probe.tabs.length !== 5) problems.push(`底部导航 ${probe.tabs.length} 个（应为 5）：${probe.tabs.join('/')}`)
+        if (probe.tabs.join('/') !== '书架/真题/课表/录音/我') problems.push(`底部导航文案为 ${probe.tabs.join('/')}`)
         if (probe.active !== '书架') problems.push(`默认落地页是「${probe.active}」（应为书架）`)
         if (probe.top < 34) problems.push(`首页首个控件 top=${probe.top}，顶部安全区没留够（应 ≥34）`)
         if (probe.modalText && (!probe.modalText.includes(pkg.version) || probe.modalText.includes('0.6.0'))) problems.push(`更新日志弹窗版本不对：「${probe.modalText}」`)
@@ -600,7 +605,7 @@ export const gates = {
         await cdp.screenshot(file)
         return {
           status: problems.length ? 'fail' : 'pass',
-          detail: problems.length ? problems.join('；') : `${pkg.version}：4 入口（${probe.tabs.join('/')}）、默认书架、顶部安全区 ${probe.top}px、更新日志版本一致、CHANGELOG 对齐`,
+          detail: problems.length ? problems.join('；') : `${pkg.version}：5 入口（${probe.tabs.join('/')}）、默认书架、顶部安全区 ${probe.top}px、更新日志版本一致、CHANGELOG 对齐`,
           metrics: probe,
           artifacts: [relative(root, file)],
         }

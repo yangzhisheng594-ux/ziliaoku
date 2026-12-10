@@ -241,3 +241,17 @@
   .settings-formats { padding: 2px 15px 14px; }
   .settings-chip { min-width: 56px; padding: 0 13px; }
 }
+/* 翻译配置输入框：和设置页其他行同一个节奏，不要花哨描边 */
+.settings-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  font-size: 14px;
+  color: #14171a;
+  background: #f6f7f8;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  outline: none;
+}
+.settings-input:focus, .settings-input:focus-visible { background: #fff; border-color: #2f6bff; outline: none; box-shadow: none; }
+.settings-input::placeholder { color: #a8adb5; }

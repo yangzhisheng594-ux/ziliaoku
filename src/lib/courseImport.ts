@@ -115,7 +115,12 @@ function parseRule(value: string): Rule | null {
     }
     if (name === 'UNTIL') {
       const stamp = parseStamp(raw, {})
-      rule.until = stamp ? stamp.date : null
+      if (!stamp) { rule.until = null; continue }
+      // UNTIL 只写日期（20261214）时表示「这一整天都算」，不是当天 00:00 截止。
+      // 按 00:00 比会把当天的课当成超界，最后一整周的课被悄悄丢掉。
+      rule.until = stamp.hasTime
+        ? stamp.date
+        : new Date(stamp.date.getFullYear(), stamp.date.getMonth(), stamp.date.getDate(), 23, 59, 59, 999)
     }
     if (name === 'COUNT') rule.count = Math.max(0, Number(raw) || 0)
   }
@@ -126,7 +131,7 @@ function hhmm(date: Date): string {
   return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
 }
 
-/** 时刻 → 第几节：找开始时间最接近的那一节（差 25 分钟以内算命中） */
+/** 时刻 → 第几节：找开始时间最接近的那一节（差 35 分钟以内算命中；上下课时间各校会差半小时） */
 function slotFromTime(time: string, slots: SlotTime[]): number | null {
   const minutes = toMinutes(time)
   let best: { slot: number; diff: number } | null = null
@@ -134,7 +139,7 @@ function slotFromTime(time: string, slots: SlotTime[]): number | null {
     const diff = Math.abs(toMinutes(item.start) - minutes)
     if (!best || diff < best.diff) best = { slot: item.slot, diff }
   }
-  return best && best.diff <= 25 ? best.slot : null
+  return best && best.diff <= 35 ? best.slot : null
 }
 
 function endSlotFromTime(time: string, slots: SlotTime[]): number | null {
@@ -204,6 +209,8 @@ export function parseIcsBlocks(text: string, term: Term, slots: SlotTime[] = DEF
     const { summary, start, end, rule } = current
     if (!summary) { skipped += 1; current = null; return }
     if (!start) { skipped += 1; warnings.push(`${summary}：没有开始时间，跳过`); current = null; return }
+    // 全天日程（节假日、校历事件）不是课：没有具体上课时间，硬塞进第 1-2 节会变成假课
+    if (!start.hasTime) { skipped += 1; warnings.push(`${summary}：全天日程不是课程，跳过`); current = null; return }
 
     const days = rule?.byDay.length ? rule.byDay : [weekdayOf(start.date)]
     const startTime = start.hasTime ? hhmm(start.date) : ''
