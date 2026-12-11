@@ -71,6 +71,25 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:scheme="content" android:mimeType="*/*" />
             </intent-filter>
+            <!-- QQ / 微信「在更多应用打开」有时只带 file:// 路径、甚至不带 MIME；
+                 只声明 content + */* 时这些入口看不到资料哭，所以补两条纯 scheme 匹配。 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="file" />
+            </intent-filter>
+            <!-- QQ 给 file:// 时通常还带 application/pdf 之类 MIME；只有 scheme 的
+                 filter 在带 MIME 查询里不命中，必须再补一条 file + */*。 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="file" android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+            </intent-filter>
         </activity>
 
         <provider

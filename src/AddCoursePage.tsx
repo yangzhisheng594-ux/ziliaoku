@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronLeft, ChevronRight, FileText, Plus, Trash2, X } from 'lucide-react'
 import { DEFAULT_SLOTS, WEEKDAY_LABELS, parseWeeks } from './lib/timetable'
+import { PICKER_ACCEPT } from './lib/filetypes'
 import './AddCoursePage.css'
 
 export type CourseSegment = { weekday: number; startSlot: number; endSlot: number }
@@ -172,7 +173,7 @@ export function AddCoursePage({ initial, week, onBack, onSave }: Props) {
         </div>)}
         <button className="addp-row addp-material" onClick={() => materialRef.current?.click()}>
           <span>课程课件</span>
-          <b>{files.length ? `已选 ${files.length} 个` : '从手机选课件'}</b>
+          <b>{files.length ? `已选 ${files.length} 个` : '从手机里面导入文件'}</b>
           <Plus size={19} />
         </button>
         {files.length > 0 && <div className="addp-files">
@@ -184,7 +185,7 @@ export function AddCoursePage({ initial, week, onBack, onSave }: Props) {
         </div>}
       </div>
       <input ref={materialRef} className="addp-file-input" type="file" multiple
-        accept=".pdf,.ppt,.pptx,.doc,.docx,.txt,.md,.epub,.zip,application/pdf,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,application/epub+zip,application/zip"
+        accept={PICKER_ACCEPT}
         onChange={event => {
           const selected = Array.from(event.target.files ?? [])
           event.target.value = ''

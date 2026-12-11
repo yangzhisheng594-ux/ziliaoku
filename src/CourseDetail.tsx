@@ -10,6 +10,7 @@ import { createPortal } from 'react-dom'
 import { Check, ChevronLeft, FileText, Mic, Plus, Search, Trash2, Upload, X } from 'lucide-react'
 import { DEFAULT_SLOTS, WEEKDAY_LABELS, courseKey, parseWeeks, type CourseBlock } from './lib/timetable'
 import { getAll, getAllKeys, type Recording } from './lib/localStore'
+import { PICKER_ACCEPT } from './lib/filetypes'
 import {
   MATERIAL_LABELS, addMaterials, countByKind, loadMaterials, makeMaterial, materialsForSession,
   removeMaterial, removeMaterialFromSession, saveMaterials,
@@ -29,7 +30,7 @@ type ImportedDoc = { id: string; name: string; size: number }
 type ImportOptions = { onImported?: (documents: ImportedDoc[]) => void }
 type MaterialScope = 'course' | 'session'
 
-const COURSEWARE_ACCEPT = '.pdf,.ppt,.pptx,.doc,.docx,.txt,.md,.epub,.zip,application/pdf,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,application/epub+zip,application/zip'
+const COURSEWARE_ACCEPT = PICKER_ACCEPT
 
 const KINDS: CourseMaterialKind[] = ['slide', 'book', 'exam', 'recording', 'other']
 
@@ -221,11 +222,11 @@ export function CourseDetail({ block, sessionKey, sessionLabel, documents, onClo
       <div className="cd-scope" role="tablist" aria-label="资料目录">
         <button type="button" role="tab" aria-selected={scope === 'course'} className={scope === 'course' ? 'active' : ''}
           onClick={() => { setScope('course'); setTab('all') }}>
-          <b>总课</b><small>{materials.length} 份</small>
+          <span><b>总课</b><small>{materials.length} 份</small></span>
         </button>
         <button type="button" role="tab" aria-selected={scope === 'session'} className={scope === 'session' ? 'active' : ''}
           onClick={() => { setScope('session'); setTab('all') }}>
-          <b>本次课</b><small>{sessionMaterials.length} 份</small>
+          <span><b>本次课</b><small>{sessionMaterials.length} 份</small></span>
         </button>
       </div>
       <p className="cd-scope-note">{scope === 'course'
@@ -257,8 +258,8 @@ export function CourseDetail({ block, sessionKey, sessionLabel, documents, onClo
         <p className="cd-empty-state">{scope === 'course' ? '这门课还没有资料' : `${sessionLabel} 这节课还没有单独资料`}</p>
         <button type="button" className="cd-empty-drop" aria-label={scope === 'course' ? '上传文件放进这门课' : '上传文件放进本次课'} onClick={() => uploadRef.current?.click()}>
           <span className="cd-empty-plus"><Plus size={24} /></span>
-          <b>从手机选课件</b>
-          <small>PDF / PPT / Word / EPUB / TXT / ZIP</small>
+          <b>从手机里面导入文件</b>
+          <small>PDF / Word / PPT / 图片 / 其他文件</small>
         </button>
         <input ref={uploadRef} className="visually-hidden" type="file" multiple
           accept={COURSEWARE_ACCEPT}
@@ -332,7 +333,7 @@ function MaterialPicker({ courseDocuments, recordings, scope, sessionLabel, onIm
       <header className="cd-picker-head"><b>{scope === 'course' ? '添加到总课' : '添加到本次课'}</b><button aria-label="关闭" onClick={onClose}><X size={18} /></button></header>
       <button type="button" className="cd-picker-import" onClick={() => uploadRef.current?.click()}>
         <span className="cd-picker-import-icon"><Upload size={19} /></span>
-        <span><b>从手机选课件</b><small>PDF / PPT / Word / EPUB / TXT / ZIP</small></span>
+        <span><b>从手机里面导入文件</b><small>PDF / Word / PPT / 图片 / 其他文件</small></span>
         <Plus size={17} />
       </button>
       <input ref={uploadRef} className="visually-hidden" type="file" multiple accept={COURSEWARE_ACCEPT}
@@ -359,7 +360,7 @@ function MaterialPicker({ courseDocuments, recordings, scope, sessionLabel, onIm
           <span className="cd-item-text"><b>{title}</b><small>{source === 'document' ? ((row as DocLite).extension || '').toUpperCase() : new Date((row as Recording).createdAt).toLocaleDateString('zh-CN')}</small></span>
           {on ? <Check size={17} className="cd-item-check" /> : <Plus size={17} />}
         </button></li>
-      })}</ul> : <div className="cd-empty"><b>{source === 'document' ? '资料库里没有匹配的文件' : '还没有录音记录'}</b><small>{source === 'document' ? '上面可以直接从手机选课件' : '去录音页录一节课，再回这里添加'}</small></div>}
+      })}</ul> : <div className="cd-empty"><b>{source === 'document' ? '资料库里没有匹配的文件' : '还没有录音记录'}</b><small>{source === 'document' ? '上面可以直接从手机里面导入文件' : '去录音页录一节课，再回这里添加'}</small></div>}
       <footer className="cd-picker-foot"><span>已选 {selected.size}</span><button disabled={!selected.size} onClick={confirm}>{scope === 'course' ? '加入总课' : '加入本次课'}</button></footer>
     </div>
   </div>

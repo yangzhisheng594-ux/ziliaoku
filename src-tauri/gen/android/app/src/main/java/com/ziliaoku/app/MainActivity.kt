@@ -334,23 +334,31 @@ class MainActivity : TauriActivity() {
     if (data.action == Intent.ACTION_SEND_MULTIPLE) data.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?.let { uris.addAll(it) }
     Thread {
       for (uri in uris.distinct()) {
-        if (uri.scheme != "content") continue
+        val scheme = uri.scheme ?: continue
+        // QQ / 微信的「在更多应用打开」有的给 content://，有的给 file://；
+        // 以前只认 content，file:// 直接被跳过，用户看到的就是「打开了但没导进来」。
+        if (scheme != "content" && scheme != "file") continue
         try {
-          var name = "资料"
-          contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor -> if (cursor.moveToFirst()) name = cursor.getString(0) }
+          val sourceFile = if (scheme == "file") uri.path?.let { File(Uri.decode(it)) } else null
+          if (sourceFile != null && (!sourceFile.isFile || sourceFile.length() == 0L)) continue
+          var name = sourceFile?.name ?: "资料"
+          if (sourceFile == null) {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor -> if (cursor.moveToFirst()) name = cursor.getString(0) }
+          }
           val id = java.util.UUID.randomUUID().toString()
           val directory = File(cacheDir, "imports/$id").apply { mkdirs() }
-          val file = File(directory, name.replace(Regex("[/\\\\]"), "_"))
+          val file = File(directory, name.replace(Regex("[/\\\\]"), "_").takeLast(180))
           val digest = java.security.MessageDigest.getInstance("SHA-256")
-          contentResolver.openInputStream(uri)?.use { input ->
-            java.security.DigestInputStream(input, digest).use { hashed ->
+          val input = sourceFile?.inputStream() ?: contentResolver.openInputStream(uri)
+          input?.use { stream ->
+            java.security.DigestInputStream(stream, digest).use { hashed ->
               file.outputStream().use { output -> hashed.copyTo(output) }
             }
           } ?: continue
           val hash = digest.digest().joinToString("") { "%02x".format(it) }
           // 很多相册/文件管理器不给类型（返回 null 或 octet-stream），照片就被前端当文本渲染成乱码。
           // 这里先拿 provider 的声明，再按后缀兜一层。
-          val declared = contentResolver.getType(uri)
+          val declared = if (sourceFile == null) contentResolver.getType(uri) else null
           val byExtension = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase())
           val mime = when {
             declared != null && declared != "application/octet-stream" -> declared
@@ -466,9 +474,33 @@ class MainActivity : TauriActivity() {
   /**
    * WebView 默认不允许网页拿麦克风：不实现 onPermissionRequest 时 getUserMedia 一定抛
    * NotAllowedError，前端只能统一报「被其他应用占用」——用户看到的假故障就是这么来的。
-   * 这里只放行麦克风/摄像头，其余请求（含文件选择）原样交给 Tauri 原来的 client，
-   * 保证 <input type="file"> 还能正常弹系统选择器。
+   * 这里只放行麦克风/摄像头，文件选择统一走下面的 openAnyFileChooser。
    */
+  /**
+   * WebView 的 <input type="file"> 统一走这里：ACTION_GET_CONTENT + 所有文件，
+   * 不再按 accept 过滤。国产 ROM 会按 accept 把「最近」筛成只剩 txt，
+   * PDF、图片全看不见；打开所有文件的「最近文件」混排页，文档、PDF、照片都在一屏。
+   */
+  private fun openAnyFileChooser(callback: ValueCallback<Array<Uri>>?, multiple: Boolean) {
+    if (callback == null) return
+    val picker = Intent(Intent.ACTION_GET_CONTENT).apply {
+      type = "*/*"
+      addCategory(Intent.CATEGORY_OPENABLE)
+      putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple)
+      // 让文件管理器显示「内部存储」入口，能自己翻目录
+      putExtra("android.content.extra.SHOW_ADVANCED", true)
+    }
+    launchActivityForResult(picker) { result ->
+      val data = result?.data
+      val uris = mutableListOf<Uri>()
+      if (result?.resultCode == Activity.RESULT_OK && data != null) {
+        data.clipData?.let { clip -> for (index in 0 until clip.itemCount) uris.add(clip.getItemAt(index).uri) }
+        data.data?.let { uris.add(it) }
+      }
+      callback.onReceiveValue(if (uris.isEmpty()) null else uris.toTypedArray())
+    }
+  }
+
   private class MicPermissionClient(private val activity: MainActivity, private val delegate: WebChromeClient?) : WebChromeClient() {
     override fun onPermissionRequest(request: PermissionRequest) {
       val allowed = request.resources.filter {
@@ -486,8 +518,10 @@ class MainActivity : TauriActivity() {
       }
       request.grant(allowed.toTypedArray())
     }
-    override fun onShowFileChooser(webView: WebView?, callback: ValueCallback<Array<Uri>>?, params: FileChooserParams?): Boolean =
-      delegate?.onShowFileChooser(webView, callback, params) ?: false
+    override fun onShowFileChooser(webView: WebView?, callback: ValueCallback<Array<Uri>>?, params: FileChooserParams?): Boolean {
+      activity.openAnyFileChooser(callback, params?.mode == FileChooserParams.MODE_OPEN_MULTIPLE)
+      return true
+    }
     override fun onConsoleMessage(message: ConsoleMessage?): Boolean =
       if (delegate != null) delegate.onConsoleMessage(message) else super.onConsoleMessage(message)
   }

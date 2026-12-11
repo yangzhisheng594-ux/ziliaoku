@@ -158,7 +158,7 @@ async function main() {
     await cdp.evaluate(`document.querySelectorAll('.tt-block')[1]?.click()`)
     await sleep(500)
     const emptyImport = await cdp.evaluate(`({ label: document.querySelector('.cd-empty-drop b')?.textContent || '', input: Boolean(document.querySelector('.cd-empty-import input[type=file]')) })`)
-    add('空资料夹可导入', emptyImport.label === '从手机选课件' && emptyImport.input, `空状态按钮「${emptyImport.label}」，文件输入 ${emptyImport.input ? '在' : '缺失'}`)
+    add('空资料夹可导入', emptyImport.label === '从手机里面导入文件' && emptyImport.input, `空状态按钮「${emptyImport.label}」，文件输入 ${emptyImport.input ? '在' : '缺失'}`)
     await cdp.evaluate(`(() => {
       const input = document.querySelector('.cd-empty-import input[type=file]')
       const transfer = new DataTransfer()

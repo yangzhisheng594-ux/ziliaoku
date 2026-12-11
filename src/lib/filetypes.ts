@@ -114,6 +114,9 @@ export const PICKER_EXTENSIONS = Array.from(new Set([
   ...TEXT_EXTENSIONS, ...IMAGE_EXTENSIONS,
 ])).sort()
 
+/** <input type="file" accept="..."> 用的扩展名清单；图片也算课件，别再只给 PDF。 */
+export const PICKER_ACCEPT = PICKER_EXTENSIONS.map(extension => `.${extension}`).join(',')
+
 export function extensionOf(name: string): string {
   const dot = name.lastIndexOf('.')
   if (dot <= 0 || dot === name.length - 1) return ''
