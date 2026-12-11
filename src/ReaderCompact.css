@@ -131,6 +131,10 @@
 
 /* 1.0.70 非 PDF 资料统一缩放：图片、PPT/Word/Excel、EPUB、纯文本共用一层。
    缩放只改 transform 和滚动位置，手势期间不重渲染，避免一顿一顿。 */
+/* 缩到最小、内容比屏幕矮时，上下拖会触发整页回弹，露出白底。这里把回弹和滚动链接全部掐断，
+   底色也给成纸区灰，任何多余露出的区域都不是刺眼的白。 */
+.reader-zoom, .reader-zoom-viewport { overscroll-behavior: none; }
+.reader-zoom-viewport { background: #f4f5f7; }
 .reader-zoom {
   position: relative;
   flex: 1 1 auto;

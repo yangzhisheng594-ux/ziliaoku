@@ -34,6 +34,9 @@ export function ReaderZoom({ children, kind, resetKey }: { children: ReactNode; 
   const baseWidth = useRef(1)
   const baseHeight = useRef(1)
   const officeSize = useRef<{ width: number; height: number } | null>(null)
+  // 已经量到的「页 / 幻灯片」块数：只有块数变多（懒加载出新页）才允许更新高度，
+  // 防止测量的高度和 surface 高度互相喂着长。
+  const officeBlocks = useRef(0)
   const surfaceX = useRef(0)
   const surfaceY = useRef(0)
   const anim = useRef(0)
@@ -102,18 +105,28 @@ export function ReaderZoom({ children, kind, resetKey }: { children: ReactNode; 
       // 老 .doc/.ppt/.xls 走的是 core 的兼容渲染，没有上面那些熟悉的类名。
       // 这时退回量 surface 自己的滚动尺寸，否则会按“屏幕宽度”当内容宽度，
       // 一放大就算错锚点，看起来就是缩着缩着贴到左上角。
-      const contentWidth = Math.max(wide?.offsetWidth || 0, wide?.scrollWidth || 0, wide ? 0 : sheet.scrollWidth || 0)
-      const contentHeight = Math.max(wide?.offsetHeight || 0, wide?.scrollHeight || 0, tall?.offsetHeight || 0, tall?.scrollHeight || 0, wide || tall ? 0 : sheet.scrollHeight || 0)
-      if (!officeSize.current && contentWidth > 1 && contentHeight > 1) {
+      // 只用「布局尺寸」（offsetWidth/offsetHeight，不受祖传 transform 影响）。
+      // 以前把 scrollWidth 也取进 Math.max，而 surface 自己带 scale()，缩放后量到的
+      // 是「缩放后的视觉宽度」，一放大就把 baseWidth 越改越大，fit 越算越小：
+      // 50% 时内容被缩到屏幕外（白屏）、70% 时反而比 100% 还大（断片）就是这么来的。
+      const contentWidth = wide ? wide.offsetWidth : sheet.scrollWidth || 0
+      const contentHeight = Math.max(
+        wide?.offsetHeight || 0,
+        tall?.offsetHeight || 0,
+        wide || tall ? 0 : sheet.offsetHeight || 0,
+      )
+      const blockCount = sheet.querySelectorAll('.ofv-docx-page-frame, .ofv-pptx-viewer > div[data-slide-index], .ofv-sheet').length
+      if (!officeSize.current && contentWidth >= 200 && contentHeight > 1) {
         // 只在量到“像一页纸”的宽度时才锁定。插件刚挂载时 docx 有时只有几十 px，
         // 一旦这时锁死，之后整篇 Word 都被摆成一条 98px 的窄缝，锚点怎么算都是错的。
-        if (contentWidth >= 200) officeSize.current = { width: contentWidth, height: contentHeight }
-      } else if (officeSize.current && contentHeight > 1) {
-        // Word/PPT 是分页异步插入的，后几页到了要把高度补上；宽度保持第一次的原始页面宽度，避免越量越宽
-        if (Math.abs(contentHeight - officeSize.current.height) > 24) officeSize.current.height = contentHeight
-        // 极少数情况下第一次量到的是加载中的窄条（<200 没锁成功，锁了也可能偏窄）：
-        // 内容后来明显变宽就纠正一次，而不是一路用错误的宽度去算缩放。
-        if (contentWidth > officeSize.current.width * 1.25) officeSize.current.width = contentWidth
+        officeSize.current = { width: contentWidth, height: contentHeight }
+        officeBlocks.current = blockCount
+      } else if (officeSize.current && blockCount > officeBlocks.current) {
+        // 只有「真的多了新的一页/一张幻灯片」才更新高度。
+        // 旧写法按量到的 contentHeight 增长就改，而 surface 高度又会反过来影响插件量出来的高度，
+        // 两边互相喂：baseHeight 越滚越大 → 缩小时内容跑到视野外（白屏）、70% 时反而巨大（断片）。
+        officeBlocks.current = blockCount
+        if (contentHeight > officeSize.current.height) officeSize.current.height = Math.min(contentHeight, 200000)
       }
       if (officeSize.current) {
         baseWidth.current = officeSize.current.width + 48
@@ -227,6 +240,19 @@ export function ReaderZoom({ children, kind, resetKey }: { children: ReactNode; 
     void view.scrollWidth
     view.scrollLeft = surfaceX.current + localX * scale - px
     view.scrollTop = surfaceY.current + localY * scale - py
+    // 兜底：缩放落定后如果整块内容都不在视野里（曾经出现过 50% 一片白、上下滑都白），
+    // 直接把滚动归零再摆一次，宁可跳一下也不能留白屏。
+    requestAnimationFrame(() => {
+      const sheet = surface.current
+      if (!sheet) return
+      const r = sheet.getBoundingClientRect()
+      const v = view.getBoundingClientRect()
+      const visible = r.right > v.left && r.left < v.right && r.bottom > v.top && r.top < v.bottom
+      if (visible) return
+      view.scrollLeft = 0
+      view.scrollTop = 0
+      layout(scale)
+    })
   }, [layout])
 
   const applyScale = useCallback((value: number, focalX: number, focalY: number) => {
@@ -312,6 +338,7 @@ export function ReaderZoom({ children, kind, resetKey }: { children: ReactNode; 
   useEffect(() => {
     stopAnimation()
     officeSize.current = null
+    officeBlocks.current = 0
     // 换资料从 100% 起：fit 也重置，否则旧文档的 fit 会把 100% 算成 170%+
     fitRef.current = 1
     scaleRef.current = 1
