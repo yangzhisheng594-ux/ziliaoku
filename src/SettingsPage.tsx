@@ -127,7 +127,7 @@ export function SettingsPage({
         <button
           type="button" role="switch" aria-checked={false} aria-label="悬浮字幕自动翻译"
           className="settings-switch"
-          onClick={() => setToast('尚未开发，敬请期待')}
+          onClick={() => setToast('这个功能还没做')}
         />
       </div>
     </div>
