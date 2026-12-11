@@ -117,18 +117,36 @@ async function main() {
 
     await mode('双页')
     const doubleBefore = await read()
+    // 双页现在 1-2 直接成对：先左滑去 3-4，再右滑回来
+    await swipe(310, 80, 420)
+    const doubleNext = await read()
+    if (JSON.parse(doubleNext).page === JSON.parse(doubleBefore).page) throw new Error(`双页左滑没翻屏：${doubleBefore} -> ${doubleNext}`)
     await swipe(80, 310, 420)
     const doubleBack = await read()
-    if (JSON.parse(doubleBack).page === JSON.parse(doubleBefore).page) throw new Error(`双页右滑没回屏：${doubleBefore} -> ${doubleBack}`)
+    if (JSON.parse(doubleBack).page !== JSON.parse(doubleBefore).page) throw new Error(`双页右滑没回屏：${doubleNext} -> ${doubleBack}`)
     await swipe(310, 80, 420)
     const doubleAfter = await read()
     await cdp.screenshot(join(outDir, '02-double-after.png'))
-    if (JSON.parse(doubleAfter).page !== JSON.parse(doubleBefore).page) throw new Error(`双页左滑没回到 2-3 屏：${doubleBack} -> ${doubleAfter}`)
+    if (JSON.parse(doubleAfter).page !== JSON.parse(doubleNext).page) throw new Error(`双页左滑没回到 2-3 屏：${doubleBack} -> ${doubleAfter}`)
 
     // 3 页的最后一屏就是 2-3，再左滑必须原地不动，但不能把页码折回 2 造成“看起来没翻”
     await swipe(310, 80, 420)
     const doubleEnd = await read()
     if (JSON.parse(doubleEnd).page !== JSON.parse(doubleAfter).page) throw new Error(`最后一屏左滑不该动：${doubleAfter} -> ${doubleEnd}`)
+
+    // 放大后（300%）：横滑先平移，顶到左边缘再右滑才回上一屏
+    for (let i = 0; i < 24; i += 1) {
+      await cdp.evaluate(`[...document.querySelectorAll('.pdf-zoom-float button')].find(x=>x.getAttribute('aria-label')==='放大')?.click()`)
+      await sleep(120)
+    }
+    await sleep(1400)
+    const zoomed = JSON.parse(await read())
+    if (zoomed.stage.scrollWidth <= zoomed.stage.clientWidth + 8) throw new Error(`放大后没产生横向平移空间：${JSON.stringify(zoomed.stage)}`)
+    await cdp.evaluate(`(()=>{const s=document.querySelector('.pdf-stage'); s.scrollLeft=0; return s.scrollLeft})()`)
+    await swipe(80, 310, 420)
+    const edgeBack = await read()
+    const swipeProbe = await cdp.evaluate(`JSON.stringify(window.__zlkSwipe || null)`)
+    if (JSON.parse(edgeBack).page !== '1') throw new Error(`放大后顶到左边缘右滑没翻回上一屏：${doubleEnd} -> ${edgeBack} probe=${swipeProbe}`)
 
     console.log('PASS 单页/双页触摸横滑都能翻', JSON.stringify({ singleBefore: JSON.parse(singleBefore), singleAfter: JSON.parse(singleAfter), doubleBefore: JSON.parse(doubleBefore), doubleAfter: JSON.parse(doubleAfter), doubleBack: JSON.parse(doubleBack), errors: errors.slice(0, 5) }))
   } finally {

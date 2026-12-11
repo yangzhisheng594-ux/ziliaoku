@@ -51,7 +51,7 @@ function loadProgress(documentId: string): Progress | null {
     if (!raw) return null
     const parsed = JSON.parse(raw) as Partial<Progress>
     if (!parsed || typeof parsed.page !== 'number') return null
-    const zoom = typeof parsed.zoom === 'number' && parsed.zoom >= 50 && parsed.zoom <= 180 ? parsed.zoom : 100
+    const zoom = typeof parsed.zoom === 'number' && parsed.zoom >= 50 && parsed.zoom <= 400 ? parsed.zoom : 100
     return { page: parsed.page, mode: MODES.includes(parsed.mode as ReaderMode) ? (parsed.mode as ReaderMode) : 'single', zoom }
   } catch { return null }
 }
@@ -271,7 +271,7 @@ export function PdfReader({ blob, documentId, onProgress }: { blob: Blob; docume
     requestAnimationFrame(() => { ratioAnchor.current = null })
   }, [zoom, mode])
   const zoomTo = (next: number, clientX?: number, clientY?: number) => {
-    const value = Math.max(50, Math.min(180, next))
+    const value = Math.max(50, Math.min(400, next))
     if (value === zoom) return
     const stageElement = stage.current
     const selector = mode === 'double' ? '.pdf-spread' : mode === 'scroll' ? '.pdf-scroll' : '.pdf-page-wrap'
@@ -319,7 +319,7 @@ export function PdfReader({ blob, documentId, onProgress }: { blob: Blob; docume
 
   /** 单页 / 双页：猛力横滑整屏翻页。双页一次两页，连续滚动不抢手势。
    *  手指往左划 = 下一屏（跟微信读书、GoodNotes 一致），往右划 = 上一屏。 */
-  const swipeStart = useRef<{ x: number; y: number; lastX: number; lastY: number; time: number } | null>(null)
+  const swipeStart = useRef<{ x: number; y: number; lastX: number; lastY: number; time: number; atLeft: boolean; atRight: boolean } | null>(null)
   // 双指缩放：记录起手两指距离和当时比例，移动时按比例跟手。
   const pinchStart = useRef<{ distance: number; zoom: number } | null>(null)
   const touchDistance = (touches: React.TouchList) => {
@@ -329,7 +329,14 @@ export function PdfReader({ blob, documentId, onProgress }: { blob: Blob; docume
     return Math.hypot(second.clientX - first.clientX, second.clientY - first.clientY)
   }
   const beginSwipe = (x: number, y: number) => {
-    swipeStart.current = { x, y, lastX: x, lastY: y, time: performance.now() }
+    const stageElement = stage.current
+    const overflow = Boolean(stageElement) && stageElement!.scrollWidth > stageElement!.clientWidth + 8
+    swipeStart.current = {
+      x, y, lastX: x, lastY: y, time: performance.now(),
+      // 起手时是否已经顶在某一边：只有「在边上还继续往外划」才算翻页，不然平移到边就会误翻
+      atLeft: !overflow || stageElement!.scrollLeft <= 8,
+      atRight: !overflow || stageElement!.scrollLeft >= stageElement!.scrollWidth - stageElement!.clientWidth - 8,
+    }
   }
   const moveSwipe = (x: number, y: number) => {
     const start = swipeStart.current
@@ -346,9 +353,12 @@ export function PdfReader({ blob, documentId, onProgress }: { blob: Blob; docume
     const dy = (typeof endY === 'number' ? endY : start.lastY) - start.y
     const elapsed = Math.max(1, performance.now() - start.time)
     const stageElement = stage.current
-    // 放大后页面本身比屏幕宽，横滑优先用来平移，不抢翻页。
-    // 只认「真的放大了」：双页模式一屏两页天生比舞台宽，以前这条把双页的滑动整段吞掉了
-    if (zoom > 100 && stageElement && stageElement.scrollWidth > stageElement.clientWidth + 8) return
+    // 放大后页面比屏幕宽：横滑先自己平移（touch-action 只留 pan-y，浏览器不会抢走手势）。
+    // 只有起手就顶在这一侧边缘、还继续往同方向划，才翻页。
+    if (zoom > 100 && stageElement && stageElement.scrollWidth > stageElement.clientWidth + 8) {
+      const pullingPastEdge = (dx < 0 && start.atRight) || (dx > 0 && start.atLeft)
+      if (!pullingPastEdge) return
+    }
     const strong = Math.abs(dx) > 42 && Math.abs(dx) > Math.abs(dy) * 1.1 && (Math.abs(dx) / elapsed > 0.12 || Math.abs(dx) > 96)
     if (!strong) return
     if (dx < 0 && canNext) go(nextTarget)
@@ -386,7 +396,7 @@ export function PdfReader({ blob, documentId, onProgress }: { blob: Blob; docume
     if (event.touches.length >= 2 && pinchStart.current) {
       const distance = touchDistance(event.touches)
       if (distance > 0) {
-        const next = Math.max(50, Math.min(180, Math.round(pinchStart.current.zoom * distance / pinchStart.current.distance)))
+        const next = Math.max(50, Math.min(400, Math.round(pinchStart.current.zoom * distance / pinchStart.current.distance)))
         const first = event.touches[0]
         const second = event.touches[1]
         if (next !== zoom && first && second) zoomTo(next, (first.clientX + second.clientX) / 2, (first.clientY + second.clientY) / 2)
@@ -394,7 +404,15 @@ export function PdfReader({ blob, documentId, onProgress }: { blob: Blob; docume
       return
     }
     const touch = event.touches[0]
-    if (touch) moveSwipe(touch.clientX, touch.clientY)
+    if (touch) {
+      const start = swipeStart.current
+      const stageElement = stage.current
+      // 放大后自己管横移：浏览器只负责竖向滚动，横向由手指直接推 scrollLeft，松手才不会 touchcancel
+      if (start && zoom > 100 && stageElement && stageElement.scrollWidth > stageElement.clientWidth + 8) {
+        stageElement.scrollLeft -= touch.clientX - start.lastX
+      }
+      moveSwipe(touch.clientX, touch.clientY)
+    }
   }
   const onStageTouchEnd = (event: React.TouchEvent<HTMLDivElement>) => {
     // 缩放收尾：两指里抬起一根时不要顺手触发翻页

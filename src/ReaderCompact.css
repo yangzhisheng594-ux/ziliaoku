@@ -1,7 +1,7 @@
 /* PDF 单页/双页横滑翻页：只把纵向留给浏览器滚动，横向手势交给 touch 事件。
    双指缩放由 PdfReader 自己接，所以不把 pinch-zoom 交给浏览器。 */
 .pdf-reader:not(.mode-scroll) .pdf-stage { touch-action: pan-y; overscroll-behavior-x: none; }
-.pdf-reader:not(.mode-scroll).is-zoomed .pdf-stage { touch-action: pan-x pan-y; }
+.pdf-reader:not(.mode-scroll).is-zoomed .pdf-stage { touch-action: pan-y; }
 
 /* 放大缩小：手机上不再塞进顶栏，改成右侧悬浮的小竖条，不占文件主体面积。
    点中间百分比一键回 100%；双指也能直接捏合缩放。 */

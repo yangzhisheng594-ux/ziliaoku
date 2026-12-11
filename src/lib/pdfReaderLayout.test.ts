@@ -10,7 +10,7 @@ describe('PDF 阅读器属性：默认连续滚动、双页整屏不重复', () 
     }
   })
 
-  it('双页：封面一屏，之后每屏两页，页页覆盖且只出现一次', () => {
+  it('双页：1-2 直接成对，之后每屏两页，页页覆盖且只出现一次', () => {
     for (let total = 1; total <= 100; total += 1) {
       const starts: number[] = []
       let page = 1
@@ -23,7 +23,7 @@ describe('PDF 阅读器属性：默认连续滚动、双页整屏不重复', () 
       }
       const seen: number[] = []
       for (const start of starts) {
-        expect(start === 1 || start % 2 === 0).toBe(true)
+        expect(start % 2).toBe(1)
         expect(spreadStartFor(start, total)).toBe(start)
         const pages = spreadPagesFor(start, total)
         expect(pages.length === 1 || pages.length === 2).toBe(true)
@@ -31,6 +31,8 @@ describe('PDF 阅读器属性：默认连续滚动、双页整屏不重复', () 
         seen.push(...pages)
       }
       expect(seen).toEqual(Array.from({ length: total }, (_, index) => index + 1))
+      // 第一屏不是封面单页：1 和 2 一起出现
+      expect(spreadPagesFor(1, total)).toEqual(total >= 2 ? [1, 2] : [1])
       // 最后一屏之后没有下一页；往回走能一屏一屏退回去
       const lastNext = nextPageTarget('double', starts[starts.length - 1], total)
       expect(lastNext > total || lastNext <= starts[starts.length - 1]).toBe(true)
