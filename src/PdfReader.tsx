@@ -432,9 +432,10 @@ export function PdfReader({ blob, documentId, onProgress }: { blob: Blob; docume
     const dy = (typeof endY === 'number' ? endY : start.lastY) - start.y
     const elapsed = Math.max(1, performance.now() - start.time)
     const stageElement = stage.current
-    // 放大后页面比屏幕宽：横滑先自己平移（touch-action 只留 pan-y，浏览器不会抢走手势）。
+    // 页面比舞台宽（双页成对、放大后）：横滑先自己平移（touch-action 只留 pan-y，浏览器不会抢走手势）。
     // 只有起手就顶在这一侧边缘、还继续往同方向划，才翻页。
-    if (zoom > 100 && stageElement && stageElement.scrollWidth > stageElement.clientWidth + 8) {
+    // 注意不能拿 zoom > 100 当判据：双页 100% 就已经是 2 页并排，必须能横移看右页。
+    if (stageElement && stageElement.scrollWidth > stageElement.clientWidth + 8) {
       const pullingPastEdge = (dx < 0 && start.atRight) || (dx > 0 && start.atLeft)
       if (!pullingPastEdge) return
     }
@@ -486,8 +487,8 @@ export function PdfReader({ blob, documentId, onProgress }: { blob: Blob; docume
     if (touch) {
       const start = swipeStart.current
       const stageElement = stage.current
-      // 放大后自己管横移：浏览器只负责竖向滚动，横向由手指直接推 scrollLeft，松手才不会 touchcancel
-      if (start && zoom > 100 && stageElement && stageElement.scrollWidth > stageElement.clientWidth + 8) {
+      // 页面比舞台宽就自己管横移：浏览器只负责竖向滚动，横向由手指直接推 scrollLeft，松手才不会 touchcancel
+      if (start && stageElement && stageElement.scrollWidth > stageElement.clientWidth + 8) {
         stageElement.scrollLeft -= touch.clientX - start.lastX
       }
       moveSwipe(touch.clientX, touch.clientY)

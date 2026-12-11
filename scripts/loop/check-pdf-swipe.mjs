@@ -85,7 +85,7 @@ async function main() {
     const read = () => cdp.evaluate(`JSON.stringify({
       mode: document.querySelector('.pdf-reader')?.className || '',
       page: document.querySelector('.pdf-page-count input')?.value || '',
-      stage: (() => { const s = document.querySelector('.pdf-stage'); if (!s) return null; const cs = getComputedStyle(s); const r = s.getBoundingClientRect(); return { rect: [Math.round(r.left), Math.round(r.width)], clientWidth: s.clientWidth, scrollWidth: s.scrollWidth, padding: [cs.paddingLeft, cs.paddingRight], boxSizing: cs.boxSizing, touchAction: cs.touchAction, overflowX: cs.overflowX } })(),
+      stage: (() => { const s = document.querySelector('.pdf-stage'); if (!s) return null; const cs = getComputedStyle(s); const r = s.getBoundingClientRect(); return { rect: [Math.round(r.left), Math.round(r.width)], clientWidth: s.clientWidth, scrollWidth: s.scrollWidth, scrollLeft: Math.round(s.scrollLeft), padding: [cs.paddingLeft, cs.paddingRight], boxSizing: cs.boxSizing, touchAction: cs.touchAction, overflowX: cs.overflowX } })(),
       canvases: document.querySelectorAll('.pdf-stage canvas').length,
       wraps: [...document.querySelectorAll('.pdf-page-wrap')].map(w => Math.round(w.getBoundingClientRect().width)),
       canvasCss: [...document.querySelectorAll('.pdf-stage canvas')].map(c => Math.round(c.getBoundingClientRect().width)),
@@ -117,22 +117,30 @@ async function main() {
 
     await mode('双页')
     const doubleBefore = await read()
-    // 双页现在 1-2 直接成对：先左滑去 3-4，再右滑回来
+    const doubleBeforeObj = JSON.parse(doubleBefore)
+    // 双页 100% 就是两页并排，超过舞台宽：第一下左滑必须平移看右页，不能直接翻页
+    await swipe(310, 80, 420)
+    const doublePanned = await read()
+    if (JSON.parse(doublePanned).page !== doubleBeforeObj.page) throw new Error(`双页 100% 左滑应平移，不该直接翻页：${doubleBefore} -> ${doublePanned}`)
+    if (JSON.parse(doublePanned).stage.scrollLeft <= doubleBeforeObj.stage.scrollLeft) throw new Error(`双页 100% 左滑没产生横向位移：${doubleBefore} -> ${doublePanned}`)
+    await cdp.screenshot(join(outDir, '02-double-panned.png'))
+    // 顶到右边缘后再左滑，才允许翻到下一屏
+    await cdp.evaluate(`(()=>{const s=document.querySelector('.pdf-stage'); s.scrollLeft=s.scrollWidth; return s.scrollLeft})()`)
     await swipe(310, 80, 420)
     const doubleNext = await read()
-    if (JSON.parse(doubleNext).page === JSON.parse(doubleBefore).page) throw new Error(`双页左滑没翻屏：${doubleBefore} -> ${doubleNext}`)
+    if (JSON.parse(doubleNext).page === doubleBeforeObj.page) throw new Error(`双页顶到右边缘左滑没翻屏：${doublePanned} -> ${doubleNext}`)
+    // 回到左边缘右滑，翻回上一屏
+    await cdp.evaluate(`(()=>{const s=document.querySelector('.pdf-stage'); s.scrollLeft=0; return s.scrollLeft})()`)
     await swipe(80, 310, 420)
     const doubleBack = await read()
-    if (JSON.parse(doubleBack).page !== JSON.parse(doubleBefore).page) throw new Error(`双页右滑没回屏：${doubleNext} -> ${doubleBack}`)
-    await swipe(310, 80, 420)
-    const doubleAfter = await read()
-    await cdp.screenshot(join(outDir, '02-double-after.png'))
-    if (JSON.parse(doubleAfter).page !== JSON.parse(doubleNext).page) throw new Error(`双页左滑没回到 2-3 屏：${doubleBack} -> ${doubleAfter}`)
+    if (JSON.parse(doubleBack).page !== doubleBeforeObj.page) throw new Error(`双页左边缘右滑没回屏：${doubleNext} -> ${doubleBack}`)
+    await cdp.screenshot(join(outDir, '03-double-back.png'))
 
-    // 3 页的最后一屏就是 2-3，再左滑必须原地不动，但不能把页码折回 2 造成“看起来没翻”
-    await swipe(310, 80, 420)
+    // 去最后一屏（3 页只有第 3 页）；后面放大测左边缘右滑回翻要用到 canPrev
+    await cdp.evaluate(`document.querySelector('.pdf-page-step[aria-label="下一页"]')?.click()`)
+    await sleep(900)
     const doubleEnd = await read()
-    if (JSON.parse(doubleEnd).page !== JSON.parse(doubleAfter).page) throw new Error(`最后一屏左滑不该动：${doubleAfter} -> ${doubleEnd}`)
+    if (JSON.parse(doubleEnd).page !== '3') throw new Error(`双页没到最后一屏：${doubleBack} -> ${doubleEnd}`)
 
     // 放大后（300%）：横滑先平移，顶到左边缘再右滑才回上一屏
     for (let i = 0; i < 24; i += 1) {
@@ -148,7 +156,7 @@ async function main() {
     const swipeProbe = await cdp.evaluate(`JSON.stringify(window.__zlkSwipe || null)`)
     if (JSON.parse(edgeBack).page !== '1') throw new Error(`放大后顶到左边缘右滑没翻回上一屏：${doubleEnd} -> ${edgeBack} probe=${swipeProbe}`)
 
-    console.log('PASS 单页/双页触摸横滑都能翻', JSON.stringify({ singleBefore: JSON.parse(singleBefore), singleAfter: JSON.parse(singleAfter), doubleBefore: JSON.parse(doubleBefore), doubleAfter: JSON.parse(doubleAfter), doubleBack: JSON.parse(doubleBack), errors: errors.slice(0, 5) }))
+    console.log('PASS 单页/双页触摸横滑：双页 100% 先平移、到边再翻', JSON.stringify({ singleBefore: JSON.parse(singleBefore), singleAfter: JSON.parse(singleAfter), doubleBefore: doubleBeforeObj, doublePanned: JSON.parse(doublePanned), doubleNext: JSON.parse(doubleNext), doubleBack: JSON.parse(doubleBack), doubleEnd: JSON.parse(doubleEnd), errors: errors.slice(0, 5) }))
   } finally {
     cdp?.close?.()
     try { chrome?.kill() } catch { /* ignore */ }
