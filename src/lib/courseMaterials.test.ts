@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { addMaterial, addMaterials, countByKind, inferMaterialKind, makeMaterial, removeMaterial, type CourseMaterial } from './courseMaterials'
+import { addMaterial, addMaterials, countByKind, inferMaterialKind, makeMaterial, materialsForSession, removeMaterial, removeMaterialFromSession, type CourseMaterial } from './courseMaterials'
 
 const material = (kind: CourseMaterial['kind'], refId: string): CourseMaterial => ({
   id: `id-${refId}`, kind, source: kind === 'recording' ? 'recording' : 'document', refId, title: refId, addedAt: 1,
@@ -48,5 +48,25 @@ describe('课程资料夹', () => {
     const item = makeMaterial('document', 'doc-9', '历年真题（2023）.pdf')
     expect(item.kind).toBe('exam')
     expect(item.source).toBe('document')
+  })
+
+  it('同一份资料加进另一天的课，日期标签取并集，不把旧日期冲掉', () => {
+    const monday = { ...material('slide', 'doc-1'), sessionDates: ['2026-09-07'] }
+    const wednesday = { ...material('slide', 'doc-1'), sessionDates: ['2026-09-09'] }
+    const list = addMaterial([monday], wednesday)
+    expect(list).toHaveLength(1)
+    expect(list[0].sessionDates).toEqual(['2026-09-07', '2026-09-09'])
+  })
+
+  it('分课列表只显示当天挂过的资料；从分课移除只摘标签，总课仍在', () => {
+    const list = [
+      { ...material('slide', 'a'), sessionDates: ['2026-09-09'] },
+      { ...material('book', 'b'), sessionDates: [] },
+      { ...material('exam', 'c'), sessionDates: ['2026-09-16'] },
+    ]
+    expect(materialsForSession(list, '2026-09-09').map(item => item.refId)).toEqual(['a'])
+    const after = removeMaterialFromSession(list, 'id-a', '2026-09-09')
+    expect(after).toHaveLength(3)
+    expect(materialsForSession(after, '2026-09-09')).toEqual([])
   })
 })

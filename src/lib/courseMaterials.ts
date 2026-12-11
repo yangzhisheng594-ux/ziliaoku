@@ -27,6 +27,8 @@ export type CourseMaterial = {
   title: string
   size?: number
   addedAt: number
+  /** 这份资料在哪几「次课」用过；空/不填=只挂在总课，不归到具体某天 */
+  sessionDates?: string[]
 }
 
 const KEY = 'ziliaoku-course-materials'
@@ -76,7 +78,11 @@ export function inferMaterialKind(name: string, source: 'document' | 'recording'
 
 export function addMaterial(existing: CourseMaterial[], incoming: CourseMaterial): CourseMaterial[] {
   const same = existing.find(item => item.source === incoming.source && item.refId === incoming.refId)
-  if (same) return existing.map(item => (item === same ? { ...incoming, id: same.id } : item))
+  if (same) {
+    // 同一份文件再挂到另一天：保留原来的课次标签，只做并集，不能把旧标签冲掉
+    const sessionDates = [...new Set([...(same.sessionDates ?? []), ...(incoming.sessionDates ?? [])])]
+    return existing.map(item => (item === same ? { ...incoming, id: same.id, sessionDates } : item))
+  }
   return [...existing, incoming]
 }
 
@@ -88,6 +94,17 @@ export function addMaterials(existing: CourseMaterial[], incoming: CourseMateria
 
 export function removeMaterial(existing: CourseMaterial[], id: string): CourseMaterial[] {
   return existing.filter(item => item.id !== id)
+}
+
+/** 从「本次课」移除：只摘掉这一天的标签，文件仍留在总课目录里。 */
+export function removeMaterialFromSession(existing: CourseMaterial[], id: string, sessionDate: string): CourseMaterial[] {
+  return existing.map(item => item.id === id
+    ? { ...item, sessionDates: (item.sessionDates ?? []).filter(date => date !== sessionDate) }
+    : item)
+}
+
+export function materialsForSession(existing: CourseMaterial[], sessionDate: string): CourseMaterial[] {
+  return existing.filter(item => (item.sessionDates ?? []).includes(sessionDate))
 }
 
 export function countByKind(items: CourseMaterial[]): Record<CourseMaterialKind | 'all', number> {

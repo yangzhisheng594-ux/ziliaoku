@@ -315,23 +315,19 @@ button, .document-tile, .book-add-tile, .reference-add-book { -webkit-tap-highli
 .reading-time-main b { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .reading-time-main small { font-size: 12px; color: #8b9198; }
 .reading-time-empty { margin-top: 20px; color: #98a0a6; font-size: 13px; }
-/* 收藏：主星转一圈；旁边甩出一颗极小的星屑，边飞边按档长大再消失 */
-.document-star .star-glyph { display: block; transform-origin: 50% 50%; will-change: transform; }
-.document-star.has-burst .star-glyph { animation: star-twirl .5s cubic-bezier(.22, .9, .28, 1.12); }
-.document-star .star-spark { position: absolute; left: 50%; top: 50%; display: block; width: 6px; height: 6px; line-height: 0; color: #e8a33d; pointer-events: none; will-change: transform, opacity; animation: star-fly .34s cubic-bezier(.2, .7, .3, 1) forwards; }
-/* 多停几帧，肉眼才看得出它在缩；只靠两个关键帧，60fps 下每帧只差零点几像素，等于没动 */
-@keyframes star-twirl {
-  0% { transform: rotate(0deg) scale(1); }
-  28% { transform: rotate(120deg) scale(1.38); }
-  55% { transform: rotate(232deg) scale(.97); }
-  78% { transform: rotate(312deg) scale(1.06); }
-  100% { transform: rotate(360deg) scale(1); }
-}
+/* 收藏：弹一下、轻轻回正，旁边甩出一颗小星屑。
+   五角星转满 360° 时，每 72° 就长得一模一样，小尺寸下看着像在“跳格”，
+   越加帧越像卡顿；所以改成苹果那种弹簧式缩放，只带一点轻微倾角。
+   动画由 JS 直接挂在同一个星形节点上重播，不靠 React 重挂载，点下去不会先掉一帧。 */
+.document-star .star-glyph { display: grid; place-items: center; width: 18px; height: 18px; line-height: 0; transform-origin: 50% 50%; backface-visibility: hidden; will-change: transform; }
+.document-star .star-spark { position: absolute; left: 50%; top: 50%; display: block; width: 6px; height: 6px; line-height: 0; color: #e8a33d; pointer-events: none; will-change: transform, opacity; animation: star-fly .4s cubic-bezier(.18, .72, .26, 1) forwards; }
 /* 星屑只甩出去一小段：起手比主星略大，随后一边缩小一边淡出，不再飞半张卡片那么远 */
 @keyframes star-fly {
   0% { opacity: 1; transform: translate(-50%, -50%) scale(1.18); }
-  35% { opacity: .86; transform: translate(calc(-50% + 5px), calc(-50% - 5px)) scale(.72); }
-  70% { opacity: .45; transform: translate(calc(-50% + 9px), calc(-50% - 9px)) scale(.34); }
-  100% { opacity: 0; transform: translate(calc(-50% + 12px), calc(-50% - 12px)) scale(.08); }
+  14% { opacity: .95; transform: translate(calc(-50% + 2px), calc(-50% - 2px)) scale(1.02); }
+  32% { opacity: .82; transform: translate(calc(-50% + 5px), calc(-50% - 5px)) scale(.72); }
+  55% { opacity: .56; transform: translate(calc(-50% + 8px), calc(-50% - 8px)) scale(.46); }
+  76% { opacity: .24; transform: translate(calc(-50% + 11px), calc(-50% - 11px)) scale(.2); }
+  100% { opacity: 0; transform: translate(calc(-50% + 13px), calc(-50% - 13px)) scale(.06); }
 }
-@media (prefers-reduced-motion: reduce) { .document-star.has-burst .star-glyph { animation: none; } .document-star .star-spark { display: none; } }
+@media (prefers-reduced-motion: reduce) { .document-star .star-spark { display: none; } }

@@ -7,11 +7,12 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, ChevronLeft, FileText, Mic, Plus, Search, Trash2, X } from 'lucide-react'
+import { Check, ChevronLeft, FileText, Mic, Plus, Search, Trash2, Upload, X } from 'lucide-react'
 import { DEFAULT_SLOTS, WEEKDAY_LABELS, courseKey, parseWeeks, type CourseBlock } from './lib/timetable'
 import { getAll, getAllKeys, type Recording } from './lib/localStore'
 import {
-  MATERIAL_LABELS, addMaterials, countByKind, loadMaterials, makeMaterial, removeMaterial, saveMaterials,
+  MATERIAL_LABELS, addMaterials, countByKind, loadMaterials, makeMaterial, materialsForSession,
+  removeMaterial, removeMaterialFromSession, saveMaterials,
   type CourseMaterial, type CourseMaterialKind,
 } from './lib/courseMaterials'
 
@@ -24,22 +25,31 @@ type DocLite = {
   course: string
 }
 
+type ImportedDoc = { id: string; name: string; size: number }
+type ImportOptions = { onImported?: (documents: ImportedDoc[]) => void }
+type MaterialScope = 'course' | 'session'
+
+const COURSEWARE_ACCEPT = '.pdf,.ppt,.pptx,.doc,.docx,.txt,.md,.epub,.zip,application/pdf,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,application/epub+zip,application/zip'
+
 const KINDS: CourseMaterialKind[] = ['slide', 'book', 'exam', 'recording', 'other']
 
-export function CourseDetail({ block, documents, onClose, onSave, onDelete, onOpenDocument, onOpenRecording, onImport }: {
+export function CourseDetail({ block, sessionKey, sessionLabel, documents, onClose, onSave, onDelete, onOpenDocument, onOpenRecording, onImport }: {
   block: CourseBlock
+  sessionKey: string
+  sessionLabel: string
   documents: DocLite[]
   onClose: () => void
   onSave: (next: CourseBlock) => void
   onDelete: (id: string) => void
   onOpenDocument: (id: string) => void
   onOpenRecording: (id: string) => void
-  onImport: (files: File[]) => void
+  onImport: (files: File[], options?: ImportOptions) => void
 }) {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(block)
   const [materials, setMaterials] = useState<CourseMaterial[]>(() => loadMaterials(block.name))
   const [tab, setTab] = useState<CourseMaterialKind | 'all'>('all')
+  const [scope, setScope] = useState<MaterialScope>('course')
   const [picking, setPicking] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [recordings, setRecordings] = useState<Recording[]>([])
@@ -48,7 +58,7 @@ export function CourseDetail({ block, documents, onClose, onSave, onDelete, onOp
   const uploadRef = useRef<HTMLInputElement>(null)
   const uploadWatchRef = useRef<number | null>(null)
 
-  useEffect(() => { setDraft(block); setMaterials(loadMaterials(block.name)) }, [block])
+  useEffect(() => { setDraft(block); setMaterials(loadMaterials(block.name)); setScope('course'); setTab('all') }, [block, sessionKey])
 
   // 直传是异步落库的：点完文件选择器先盯着这门课的资料夹，落库了立刻换上。
   // 不靠父组件广播，导入确认、写入、刷新谁先谁后都不影响。
@@ -96,21 +106,49 @@ export function CourseDetail({ block, documents, onClose, onSave, onDelete, onOp
     return () => { live = false }
   }, [picking])
 
+  // 总课 = 这门课的全部资料；本次课 = 只在当前这一天的课里出现的资料
+  const sessionMaterials = useMemo(() => materialsForSession(materials, sessionKey), [materials, sessionKey])
+  const activeMaterials = scope === 'session' ? sessionMaterials : materials
+
   // 多选确认一次加一批：用函数式更新，避免同一轮里每份都基于旧 materials 覆盖前一份
   const persistAdd = (items: CourseMaterial[]) => setMaterials(previous => {
-    const next = addMaterials(previous, items)
+    const tagged = scope === 'session'
+      ? items.map(item => ({ ...item, sessionDates: [...new Set([...(item.sessionDates ?? []), sessionKey])] }))
+      : items
+    const next = addMaterials(previous, tagged)
     saveMaterials(block.name, next)
     return next
   })
   const persistRemove = (id: string) => setMaterials(previous => {
-    const next = removeMaterial(previous, id)
+    // 在「本次课」删除只摘当天标签，总课里那份不动
+    const next = scope === 'session'
+      ? removeMaterialFromSession(previous, id, sessionKey)
+      : removeMaterial(previous, id)
     saveMaterials(block.name, next)
     return next
   })
-  const counts = useMemo(() => countByKind(materials), [materials])
-  const visible = materials.filter(item => tab === 'all' || item.kind === tab)
+  const addImportedDocs = (docs: ImportedDoc[], targetScope: MaterialScope) => {
+    if (!docs.length) return
+    const items = docs.map(document => ({
+      ...makeMaterial('document', document.id, document.name, undefined, document.size),
+      sessionDates: targetScope === 'session' ? [sessionKey] : [],
+    }))
+    // 重新读一遍总课：导入器已经先把文件挂进总课了，不能拿旧 state 覆盖它
+    const next = addMaterials(loadMaterials(block.name), items)
+    saveMaterials(block.name, next)
+    setMaterials(next)
+  }
+  const importIntoScope = (files: File[]) => {
+    const targetScope = scope
+    onImport(files, { onImported: docs => addImportedDocs(docs, targetScope) })
+  }
+  const counts = useMemo(() => countByKind(activeMaterials), [activeMaterials])
+  const visible = activeMaterials.filter(item => tab === 'all' || item.kind === tab)
   // 资料夹按 courseKey 归并（忽略空格/括号），这里也得用同一套口径，不然提示的数对不上
-  const sameCourseDocs = documents.filter(document => document.course && courseKey(document.course) === courseKey(block.name)).length
+  const addedDocIds = new Set(materials.filter(item => item.source === 'document').map(item => item.refId))
+  const sameCourseDocs = documents.filter(document => document.course
+    && courseKey(document.course) === courseKey(block.name)
+    && !addedDocIds.has(document.id)).length
   const weeksInvalid = Boolean(draft.weeks.trim()) && !parseWeeks(draft.weeks)
   const isMissing = (item: CourseMaterial) => item.source === 'recording'
     ? Boolean(recordingIds && !recordingIds.has(item.refId))
@@ -180,8 +218,22 @@ export function CourseDetail({ block, documents, onClose, onSave, onDelete, onOp
         <button className="cd-save" disabled={!draft.name.trim()} onClick={saveInfo}><Check size={16} />保存课程信息</button>
       </div>}
 
+      <div className="cd-scope" role="tablist" aria-label="资料目录">
+        <button type="button" role="tab" aria-selected={scope === 'course'} className={scope === 'course' ? 'active' : ''}
+          onClick={() => { setScope('course'); setTab('all') }}>
+          <b>总课</b><small>{materials.length} 份</small>
+        </button>
+        <button type="button" role="tab" aria-selected={scope === 'session'} className={scope === 'session' ? 'active' : ''}
+          onClick={() => { setScope('session'); setTab('all') }}>
+          <b>本次课</b><small>{sessionMaterials.length} 份</small>
+        </button>
+      </div>
+      <p className="cd-scope-note">{scope === 'course'
+        ? '总课目录：这门课所有课件都放这里，翻到哪一周都看得到。'
+        : `分课目录：只放 ${sessionLabel} 这一节要用的课件，文件仍然留在总课里。`}</p>
+
       <div className="cd-materials-head">
-        <div><b>课程资料</b><small>{materials.length ? `${materials.length} 份` : '课件、教材、真题、录音都放这里'}{sameCourseDocs ? ` · 资料库还有 ${sameCourseDocs} 份同名课程资料` : ''}</small></div>
+        <div><b>{scope === 'course' ? '总课目录' : '分课目录'}</b><small>{activeMaterials.length ? `${activeMaterials.length} 份` : scope === 'course' ? '课件、教材、真题、录音都放这里' : '这一节还没有单独添加的资料'}{sameCourseDocs ? ` · 资料库还有 ${sameCourseDocs} 份同名课程资料` : ''}</small></div>
         <button className="cd-add" onClick={() => setPicking(true)}><Plus size={16} />添加</button>
       </div>
 
@@ -199,21 +251,21 @@ export function CourseDetail({ block, documents, onClose, onSave, onDelete, onOp
             <span className={`cd-kind kind-${item.kind}`}>{MATERIAL_LABELS[item.kind].slice(0, 2)}</span>
             <span className="cd-item-text"><b>{item.title}</b><small>{missing ? (item.source === 'recording' ? '录音已删除 · 点右侧移除' : '原文件已删除或移入最近删除') : item.source === 'recording' ? '课堂录音 · 点开看文稿' : `${(item.size ?? 0) > 0 ? `${Math.round((item.size ?? 0) / 1024 / 1024 * 10) / 10} MB · ` : ''}资料库文档`}</small></span>
           </button>
-          <button className="cd-item-del" aria-label={`从课程移除 ${item.title}`} onClick={() => persistRemove(item.id)}><X size={16} /></button>
+          <button className="cd-item-del" aria-label={scope === 'session' ? `从本次课移除 ${item.title}` : `从总课移除 ${item.title}`} onClick={() => persistRemove(item.id)}><X size={16} /></button>
         </li>
       })}</ul> : <div className="cd-empty cd-empty-import">
-        <p className="cd-empty-state">这门课还没有资料</p>
-        <button type="button" className="cd-empty-drop" aria-label="上传文件放进这门课" onClick={() => uploadRef.current?.click()}>
+        <p className="cd-empty-state">{scope === 'course' ? '这门课还没有资料' : `${sessionLabel} 这节课还没有单独资料`}</p>
+        <button type="button" className="cd-empty-drop" aria-label={scope === 'course' ? '上传文件放进这门课' : '上传文件放进本次课'} onClick={() => uploadRef.current?.click()}>
           <span className="cd-empty-plus"><Plus size={24} /></span>
-          <b>可导入</b>
-          <small>点这里上传课件、教材、真题</small>
+          <b>从手机选课件</b>
+          <small>PDF / PPT / Word / EPUB / TXT / ZIP</small>
         </button>
         <input ref={uploadRef} className="visually-hidden" type="file" multiple
-          accept=".pdf,.ppt,.pptx,.doc,.docx,.txt,.md,.epub,.jpg,.jpeg,.png,.zip"
+          accept={COURSEWARE_ACCEPT}
           onChange={event => {
             const files = Array.from(event.target.files ?? [])
             event.target.value = ''
-            if (files.length) { watchUpload(); onImport(files) }
+            if (files.length) { watchUpload(); importIntoScope(files) }
           }} />
       </div>}
 
@@ -225,15 +277,21 @@ export function CourseDetail({ block, documents, onClose, onSave, onDelete, onOp
       {picking && <MaterialPicker
         courseDocuments={documents}
         recordings={recordings}
+        scope={scope}
+        sessionLabel={sessionLabel}
+        onImport={files => { importIntoScope(files) }}
         onClose={() => setPicking(false)}
         onAddMany={items => persistAdd(items)} />}
     </div>
   </div>, document.body)
 }
 
-function MaterialPicker({ courseDocuments, recordings, onClose, onAddMany }: {
+function MaterialPicker({ courseDocuments, recordings, scope, sessionLabel, onImport, onClose, onAddMany }: {
   courseDocuments: DocLite[]
   recordings: Recording[]
+  scope: MaterialScope
+  sessionLabel: string
+  onImport: (files: File[]) => void
   onClose: () => void
   onAddMany: (items: CourseMaterial[]) => void
 }) {
@@ -241,6 +299,7 @@ function MaterialPicker({ courseDocuments, recordings, onClose, onAddMany }: {
   const [query, setQuery] = useState('')
   const [kind, setKind] = useState<CourseMaterialKind>('slide')
   const [selected, setSelected] = useState<Set<string>>(() => new Set())
+  const uploadRef = useRef<HTMLInputElement>(null)
 
   const rows = source === 'document'
     ? courseDocuments.filter(document => query.trim() ? document.name.toLowerCase().includes(query.trim().toLowerCase()) : true)
@@ -270,7 +329,20 @@ function MaterialPicker({ courseDocuments, recordings, onClose, onAddMany }: {
 
   return <div className="cd-picker-backdrop" onClick={event => { if (event.target === event.currentTarget) onClose() }}>
     <div className="cd-picker" role="dialog" aria-modal="true" aria-label="添加课程资料">
-      <header className="cd-picker-head"><b>添加资料</b><button aria-label="关闭" onClick={onClose}><X size={18} /></button></header>
+      <header className="cd-picker-head"><b>{scope === 'course' ? '添加到总课' : '添加到本次课'}</b><button aria-label="关闭" onClick={onClose}><X size={18} /></button></header>
+      <button type="button" className="cd-picker-import" onClick={() => uploadRef.current?.click()}>
+        <span className="cd-picker-import-icon"><Upload size={19} /></span>
+        <span><b>从手机选课件</b><small>PDF / PPT / Word / EPUB / TXT / ZIP</small></span>
+        <Plus size={17} />
+      </button>
+      <input ref={uploadRef} className="visually-hidden" type="file" multiple accept={COURSEWARE_ACCEPT}
+        onChange={event => {
+          const files = Array.from(event.target.files ?? [])
+          event.target.value = ''
+          if (files.length) { onImport(files); onClose() }
+        }} />
+      <p className="cd-picker-hint">{scope === 'course' ? '新文件会同时进资料库和总课目录。' : `新文件会同时进资料库和总课，并放进 ${sessionLabel} 这次课。`}</p>
+      <p className="cd-picker-or">或者从已有资料里选</p>
       <div className="cd-tabs">
         <button className={source === 'document' ? 'active' : ''} onClick={() => { setSource('document'); setQuery(''); setSelected(new Set()) }}><FileText size={14} />资料库<small>{courseDocuments.length}</small></button>
         <button className={source === 'recording' ? 'active' : ''} onClick={() => { setSource('recording'); setQuery(''); setSelected(new Set()) }}><Mic size={14} />课堂录音<small>{recordings.length}</small></button>
@@ -287,8 +359,8 @@ function MaterialPicker({ courseDocuments, recordings, onClose, onAddMany }: {
           <span className="cd-item-text"><b>{title}</b><small>{source === 'document' ? ((row as DocLite).extension || '').toUpperCase() : new Date((row as Recording).createdAt).toLocaleDateString('zh-CN')}</small></span>
           {on ? <Check size={17} className="cd-item-check" /> : <Plus size={17} />}
         </button></li>
-      })}</ul> : <div className="cd-empty"><b>{source === 'document' ? '资料库里没有匹配的文件' : '还没有录音记录'}</b><small>{source === 'document' ? '先去书架导入，再回这里添加' : '去录音页录一节课，再回这里添加'}</small></div>}
-      <footer className="cd-picker-foot"><span>已选 {selected.size}</span><button disabled={!selected.size} onClick={confirm}>加入课程</button></footer>
+      })}</ul> : <div className="cd-empty"><b>{source === 'document' ? '资料库里没有匹配的文件' : '还没有录音记录'}</b><small>{source === 'document' ? '上面可以直接从手机选课件' : '去录音页录一节课，再回这里添加'}</small></div>}
+      <footer className="cd-picker-foot"><span>已选 {selected.size}</span><button disabled={!selected.size} onClick={confirm}>{scope === 'course' ? '加入总课' : '加入本次课'}</button></footer>
     </div>
   </div>
 }

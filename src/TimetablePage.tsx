@@ -38,12 +38,13 @@ function colorOf(name: string): string {
 }
 
 type DocLite = { id: string; name: string; extension: string; size: number; importedAt: number; course: string }
+type ImportOptions = { onImported?: (documents: { id: string; name: string; size: number }[]) => void }
 
 export function TimetablePage({ documents, onOpenDocument, onOpenRecording, onImport }: {
   documents: DocLite[]
   onOpenDocument: (id: string) => void
   onOpenRecording: (id: string) => void
-  onImport: (files: File[], course: string) => void
+  onImport: (files: File[], course: string, options?: ImportOptions) => void
 }) {
   const [blocks, setBlocks] = useState<CourseBlock[]>([])
   const [term, setTerm] = useState<Term>(loadTerm)
@@ -88,6 +89,22 @@ export function TimetablePage({ documents, onOpenDocument, onOpenRecording, onIm
   const today = weekdayOf(now)
   const maxWeek = term.totalWeeks || 18
   const safeWeek = Math.min(Math.max(viewWeek, 1), maxWeek)
+
+  // 当前点开的那节课：用真实日期当「分课」目录的键；学期没设开始日就退回第几周+星期几
+  const activeSession = useMemo(() => {
+    if (!activeBlock) return null
+    const weekdayLabel = WEEKDAY_LABELS[activeBlock.weekday - 1] ?? '?'
+    if (term.startDate) {
+      const base = new Date(`${term.startDate}T00:00:00`)
+      if (!Number.isNaN(base.getTime())) {
+        const date = new Date(base)
+        date.setDate(base.getDate() + (safeWeek - 1) * 7 + (activeBlock.weekday - 1))
+        const ymd = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+        return { key: ymd, label: `${date.getMonth() + 1}/${date.getDate()} 周${weekdayLabel}` }
+      }
+    }
+    return { key: `w${safeWeek}-d${activeBlock.weekday}`, label: `第 ${safeWeek} 周 周${weekdayLabel}` }
+  }, [activeBlock, safeWeek, term.startDate])
 
   useEffect(() => {
     if (currentWeek) setViewWeek(currentWeek)
@@ -588,8 +605,10 @@ export function TimetablePage({ documents, onOpenDocument, onOpenRecording, onIm
       </div>, document.body)
     })()}
 
-    {activeBlock && <CourseDetail
+    {activeBlock && activeSession && <CourseDetail
       block={activeBlock}
+      sessionKey={activeSession.key}
+      sessionLabel={activeSession.label}
       documents={documents}
       onClose={() => setActiveBlock(null)}
       onSave={next => {
@@ -608,7 +627,7 @@ export function TimetablePage({ documents, onOpenDocument, onOpenRecording, onIm
       onDelete={id => { remove(id); setActiveBlock(null) }}
       onOpenDocument={onOpenDocument}
       onOpenRecording={onOpenRecording}
-      onImport={files => onImport(files, activeBlock.name)}
+      onImport={(files, options) => onImport(files, activeBlock.name, options)}
     />}
 
     {adding && <AddCoursePage
