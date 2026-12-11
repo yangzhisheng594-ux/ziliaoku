@@ -5,7 +5,7 @@ import worker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { AnnotationLayer, AnnotationControls, type AnnotationTool } from './AnnotationLayer'
 import { OpeningOverlay } from './Loading'
 import { defaultReaderMode, fitScale, nextPageTarget, prevPageTarget, spreadPagesFor, spreadStartFor, type ReaderMode } from './lib/pdfReaderLayout'
-import { decideSwipe, pastEdge, swipeEdges } from './lib/readerInteraction'
+import { decideSwipe, flipLocked, pastEdge, swipeEdges } from './lib/readerInteraction'
 pdfjs.GlobalWorkerOptions.workerSrc = worker
 
 /**
@@ -457,6 +457,10 @@ export function PdfReader({ blob, documentId, onProgress }: { blob: Blob; docume
   /** 单页 / 双页：猛力横滑整屏翻页。双页一次两页，连续滚动不抢手势。
    *  手指往左划 = 下一屏（跟微信读书、GoodNotes 一致），往右划 = 上一屏。 */
   const swipeStart = useRef<{ x: number; y: number; lastX: number; lastY: number; time: number; atLeft: boolean; atRight: boolean; pastLeft: boolean; pastRight: boolean } | null>(null)
+  // 一次翻页后短暂上锁：安卓 WebView 偶尔会把一次快速滑动拆成两套事件，
+  // 不锁就会连翻两屏；320ms 比人手第二次滑动短，不影响正常连翻。
+  const lastFlipAt = useRef(0)
+  const FLIP_LOCK_MS = 320
   // 双指缩放：记录起手两指距离和当时比例，移动时按比例跟手。
   const pinchStart = useRef<{ distance: number; zoom: number } | null>(null)
   const touchDistance = (touches: React.TouchList) => {
@@ -466,6 +470,7 @@ export function PdfReader({ blob, documentId, onProgress }: { blob: Blob; docume
     return Math.hypot(second.clientX - first.clientX, second.clientY - first.clientY)
   }
   const beginSwipe = (x: number, y: number) => {
+    if (flipLocked(lastFlipAt.current, performance.now(), FLIP_LOCK_MS)) return
     const stageElement = stage.current
     const edges = stageElement
       ? swipeEdges(stageElement.scrollLeft, stageElement.scrollWidth, stageElement.clientWidth)
@@ -517,8 +522,13 @@ export function PdfReader({ blob, documentId, onProgress }: { blob: Blob; docume
       canPrev,
       canNext,
     })
-    if (action === 'next') go(nextTarget)
-    else if (action === 'prev') go(prevTarget)
+    if (action === 'next') {
+      lastFlipAt.current = performance.now()
+      go(nextTarget)
+    } else if (action === 'prev') {
+      lastFlipAt.current = performance.now()
+      go(prevTarget)
+    }
   }
   /** 系统把手势收走（来电、通知栏、浏览器判定为纵向滚动）：只清理，不翻页。 */
   const cancelSwipe = () => {
@@ -531,13 +541,15 @@ export function PdfReader({ blob, documentId, onProgress }: { blob: Blob; docume
   }
   const onStagePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     interacted.current = true
-    // 触摸交给下面的 touch 事件，pointer 只处理鼠标/触控笔，避免同一次滑动翻两页
-    if (event.pointerType === 'touch' || !canStartSwipe(event.target)) return
+    // 触摸交给下面的 touch 事件；pointerType 在部分 WebView 会是空串，
+    // 所以这里只放行明确的鼠标/触控笔，不能只排除 'touch'。
+    if (event.pointerType !== 'mouse' && event.pointerType !== 'pen') return
+    if (!canStartSwipe(event.target)) return
     event.currentTarget.setPointerCapture(event.pointerId)
     beginSwipe(event.clientX, event.clientY)
   }
   const onStagePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (event.pointerType === 'touch') return
+    if (event.pointerType !== 'mouse' && event.pointerType !== 'pen') return
     const start = swipeStart.current
     const stageElement = stage.current
     if (start && stageElement && stageElement.scrollWidth > stageElement.clientWidth + 8) {
@@ -554,7 +566,10 @@ export function PdfReader({ blob, documentId, onProgress }: { blob: Blob; docume
       swipeStart.current = null
       return
     }
-    if (!canStartSwipe(event.target)) return
+    if (!canStartSwipe(event.target)) {
+      swipeStart.current = null
+      return
+    }
     const touch = event.touches[0]
     if (touch) beginSwipe(touch.clientX, touch.clientY)
   }
@@ -940,7 +955,7 @@ export function PdfReader({ blob, documentId, onProgress }: { blob: Blob; docume
       </header>
       <div className="pdf-stage" ref={stage} onScroll={mode === 'scroll' ? onStageScroll : undefined}
         onWheel={() => { interacted.current = true }}
-        onPointerDown={onStagePointerDown} onPointerMove={onStagePointerMove} onPointerUp={() => finishSwipe()} onPointerCancel={cancelSwipe}
+        onPointerDown={onStagePointerDown} onPointerMove={onStagePointerMove} onPointerUp={event => { if (event.pointerType === 'mouse' || event.pointerType === 'pen') finishSwipe() }} onPointerCancel={cancelSwipe}
         onTouchStart={onStageTouchStart} onTouchMove={onStageTouchMove} onTouchEnd={onStageTouchEnd} onTouchCancel={cancelStageTouch}>
         {mode !== 'scroll' && <button className="pdf-side-button left" aria-label="上一页" disabled={!canPrev} onClick={() => go(prevTarget)}><ChevronLeft size={23} /></button>}
         {pdf && pageProps && mode === 'single' && singleWidth > 0 && <div className="pdf-page-wrap"><PageCanvas key={page} index={page} width={singleWidth} {...pageProps} onInteract={() => setAnnotPage(page)} /></div>}

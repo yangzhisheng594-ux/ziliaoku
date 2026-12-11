@@ -85,6 +85,7 @@ async function main() {
     const read = () => cdp.evaluate(`JSON.stringify({
       mode: document.querySelector('.pdf-reader')?.className || '',
       page: document.querySelector('.pdf-page-count input')?.value || '',
+      zoom: document.querySelector('.pdf-zoom-float-value')?.textContent || '',
       stage: (() => { const s = document.querySelector('.pdf-stage'); if (!s) return null; const cs = getComputedStyle(s); const r = s.getBoundingClientRect(); return { rect: [Math.round(r.left), Math.round(r.width)], clientWidth: s.clientWidth, scrollWidth: s.scrollWidth, scrollLeft: Math.round(s.scrollLeft), padding: [cs.paddingLeft, cs.paddingRight], boxSizing: cs.boxSizing, touchAction: cs.touchAction, overflowX: cs.overflowX } })(),
       canvases: document.querySelectorAll('.pdf-stage canvas').length,
       wraps: [...document.querySelectorAll('.pdf-page-wrap')].map(w => Math.round(w.getBoundingClientRect().width)),
@@ -189,10 +190,13 @@ async function main() {
     await swipe(310, 80, 420)
     const next180 = JSON.parse(await read())
     if (next180.page === zoom180.page) throw new Error(`180% 顶到右边缘左滑没翻屏：${JSON.stringify(next180)}`)
+    // 翻页不许把缩放打回 100%；真机报过 140% 快滑后变 100% 的问题。
+    if (next180.zoom !== zoom180.zoom) throw new Error(`180% 翻页后缩放被重置：${zoom180.zoom} -> ${next180.zoom}`)
     await cdp.evaluate(`(()=>{const s=document.querySelector('.pdf-stage'); s.scrollLeft=0; return s.scrollLeft})()`)
     await swipe(80, 310, 420)
     const back180 = JSON.parse(await read())
     if (back180.page !== zoom180.page) throw new Error(`180% 顶到左边缘右滑没回屏：${next180.page} -> ${back180.page}`)
+    if (back180.zoom !== zoom180.zoom) throw new Error(`180% 回翻后缩放被重置：${zoom180.zoom} -> ${back180.zoom}`)
     await cdp.screenshot(join(outDir, '04-double-180.png'))
 
     // 去最后一屏（3 页只有第 3 页）；后面放大测左边缘右滑回翻要用到 canPrev

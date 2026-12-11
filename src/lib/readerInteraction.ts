@@ -70,6 +70,15 @@ export function decideSwipe(input: SwipeInput): SwipeAction {
   return input.canPrev ? 'prev' : null
 }
 
+/**
+ * 翻页锁：一次翻页后 lockMs 内不再接受新手势。
+ * 安卓 WebView 偶尔把一次快速滑动拆成两套 pointer/touch 事件，
+ * 不锁会连翻两屏；正常人手第二次滑动远慢于 320ms，不受影响。
+ */
+export function flipLocked(lastFlipAt: number, now: number, lockMs = 320): boolean {
+  return lastFlipAt > 0 && now < lastFlipAt + lockMs
+}
+
 /** 打开文档的请求序号：只有最后发出的那个请求可以写 selectedDocument。 */
 export function isLatestRequest(seq: number, current: number): boolean {
   return seq === current

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { anchoredScroll, clamp, decideSwipe, isLatestRequest, pastEdge, swipeEdges } from './readerInteraction'
+import { anchoredScroll, clamp, decideSwipe, flipLocked, isLatestRequest, pastEdge, swipeEdges } from './readerInteraction'
 
 /**
  * 这些不是“照着某一次 bug 写的示例测试”，而是把同一类 bug 变成不变量：
@@ -109,6 +109,16 @@ describe('PDF 横滑属性：平移和翻页必须分开', () => {
     expect(pastEdge(-100, 120, edges).pastEnd).toBe(false)
     expect(pastEdge(100, 0, swipeEdges(0, 1400, 390)).pastStart).toBe(true)
     expect(pastEdge(100, 0, swipeEdges(500, 1400, 390)).pastStart).toBe(false)
+  })
+
+  it('一次翻页后的锁窗口内，任何新手势都不准再翻', () => {
+    for (const last of [0, 1, 100, 1000, 99999]) {
+      for (const ago of [-100, 0, 1, 100, 319, 320, 321, 1000]) {
+        const locked = flipLocked(last, last + ago, 320)
+        if (last <= 0) expect(locked).toBe(false)
+        else expect(locked).toBe(ago < 320)
+      }
+    }
   })
 })
 
