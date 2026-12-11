@@ -61,8 +61,10 @@ export function decideSwipe(input: SwipeInput): SwipeAction {
     && (Math.abs(dx) / Math.max(1, elapsed) > MIN_VELOCITY || Math.abs(dx) > FAST_SWIPE)
   if (!strong) return null
   if (input.overflow) {
-    if (dx < 0 && !input.startAtEnd && !input.pastEnd) return null
-    if (dx > 0 && !input.startAtStart && !input.pastStart) return null
+    // 起手不在边上时，这一下只负责平移；哪怕一次拖到边，也不能同一下又翻页。
+    // 用户松手后再从边上滑，才算第二下、才允许翻页。
+    if (dx < 0 && !(input.startAtEnd && input.pastEnd)) return null
+    if (dx > 0 && !(input.startAtStart && input.pastStart)) return null
   }
   if (dx < 0) return input.canNext ? 'next' : null
   return input.canPrev ? 'prev' : null

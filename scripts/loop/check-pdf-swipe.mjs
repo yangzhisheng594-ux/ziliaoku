@@ -143,11 +143,21 @@ async function main() {
     await mode('双页')
     const doubleBefore = await read()
     const doubleBeforeObj = JSON.parse(doubleBefore)
+    // 一次长滑从左边一直拖到右边缘：这一下只准平移，不准顺手翻页。
+    // 真机 1080px 手指从右划到左就会走到这个路径，旧逻辑在这里必翻。
+    await cdp.evaluate(`(()=>{const s=document.querySelector('.pdf-stage'); s.scrollLeft=0; return s.scrollLeft})()`)
+    await swipe(380, 20, 420)
+    const doubleLongPan = JSON.parse(await read())
+    if (doubleLongPan.page !== doubleBeforeObj.page) throw new Error(`双页 100% 长滑到边后误翻页：${doubleBefore} -> ${JSON.stringify(doubleLongPan)}`)
+    if (doubleLongPan.stage.scrollLeft <= doubleBeforeObj.stage.scrollLeft) throw new Error(`双页 100% 长滑没产生横向位移：${doubleBefore} -> ${JSON.stringify(doubleLongPan)}`)
+    // 回到左边，再做一次普通平移
+    await cdp.evaluate(`(()=>{const s=document.querySelector('.pdf-stage'); s.scrollLeft=0; return s.scrollLeft})()`)
+    const doubleBeforePan = JSON.parse(await read())
     // 双页 100% 就是两页并排，超过舞台宽：第一下左滑必须平移看右页，不能直接翻页
     await swipe(310, 80, 420)
     const doublePanned = await read()
-    if (JSON.parse(doublePanned).page !== doubleBeforeObj.page) throw new Error(`双页 100% 左滑应平移，不该直接翻页：${doubleBefore} -> ${doublePanned}`)
-    if (JSON.parse(doublePanned).stage.scrollLeft <= doubleBeforeObj.stage.scrollLeft) throw new Error(`双页 100% 左滑没产生横向位移：${doubleBefore} -> ${doublePanned}`)
+    if (JSON.parse(doublePanned).page !== doubleBeforePan.page) throw new Error(`双页 100% 左滑应平移，不该直接翻页：${JSON.stringify(doubleBeforePan)} -> ${doublePanned}`)
+    if (JSON.parse(doublePanned).stage.scrollLeft <= doubleBeforePan.stage.scrollLeft) throw new Error(`双页 100% 左滑没产生横向位移：${JSON.stringify(doubleBeforePan)} -> ${doublePanned}`)
     await cdp.screenshot(join(outDir, '02-double-panned.png'))
     // 顶到右边缘后再左滑，才允许翻到下一屏
     await cdp.evaluate(`(()=>{const s=document.querySelector('.pdf-stage'); s.scrollLeft=s.scrollWidth; return s.scrollLeft})()`)

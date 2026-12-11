@@ -41,17 +41,11 @@ describe('PDF 横滑属性：平移和翻页必须分开', () => {
     }
   })
 
-  it('只有顶在右边缘继续左划才 next；顶在左边缘继续右划才 prev', () => {
+  it('只有起手就顶在右边缘继续左划才 next；起手在左边缘继续右划才 prev', () => {
     for (const dx of [-400, -200, -97, -96, -43]) {
       expect(decideSwipe({
         dx, dy: 0, elapsed: 16, overflow: true,
         startAtStart: false, startAtEnd: true,
-        pastStart: false, pastEnd: false,
-        canPrev: true, canNext: true,
-      })).toBe('next')
-      expect(decideSwipe({
-        dx, dy: 0, elapsed: 16, overflow: true,
-        startAtStart: false, startAtEnd: false,
         pastStart: false, pastEnd: true,
         canPrev: true, canNext: true,
       })).toBe('next')
@@ -60,15 +54,20 @@ describe('PDF 横滑属性：平移和翻页必须分开', () => {
       expect(decideSwipe({
         dx, dy: 0, elapsed: 16, overflow: true,
         startAtStart: true, startAtEnd: false,
-        pastStart: false, pastEnd: false,
-        canPrev: true, canNext: true,
-      })).toBe('prev')
-      expect(decideSwipe({
-        dx, dy: 0, elapsed: 16, overflow: true,
-        startAtStart: false, startAtEnd: false,
         pastStart: true, pastEnd: false,
         canPrev: true, canNext: true,
       })).toBe('prev')
+    }
+  })
+
+  it('起手不在边上、只是这一次拖到了边，仍然只算平移，不准翻页', () => {
+    for (const dx of [-400, -200, -97, -96, -43, 43, 96, 97, 200, 400]) {
+      expect(decideSwipe({
+        dx, dy: 0, elapsed: 16, overflow: true,
+        startAtStart: false, startAtEnd: false,
+        pastStart: dx > 0, pastEnd: dx < 0,
+        canPrev: true, canNext: true,
+      })).toBeNull()
     }
   })
 
