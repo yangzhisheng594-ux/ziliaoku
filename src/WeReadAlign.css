@@ -225,7 +225,8 @@ button, .document-tile, .book-add-tile, .reference-add-book { -webkit-tap-highli
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-content: safe center;
-  justify-items: center;
+  /* 双页一屏比屏幕宽时从左边开始排，不能用普通 center 把左半页裁到滚不到的地方 */
+  justify-items: safe center;
   overflow: auto; padding: 52px 8px 70px;
   text-align: center;
   scroll-padding-top: 52px;

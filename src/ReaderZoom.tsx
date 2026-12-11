@@ -31,6 +31,9 @@ export function ReaderZoom({ children, kind, resetKey }: { children: ReactNode; 
   const label = useRef<HTMLSpanElement>(null)
   const scaleRef = useRef(1)
   const fitRef = useRef(1)
+  // 用户「想要」的比例。以前每点一次 +10 都是从动画中途的实际比例再 +10，
+  // 连点十下就漂成 196%；窗口一 resize 还会把漂移当成新基准。目标值单独记就不漂。
+  const goalRef = useRef(100)
   const baseWidth = useRef(1)
   const baseHeight = useRef(1)
   const officeSize = useRef<{ width: number; height: number } | null>(null)
@@ -98,6 +101,17 @@ export function ReaderZoom({ children, kind, resetKey }: { children: ReactNode; 
       sheet.style.width = `${baseWidth.current}px`
       sheet.style.height = `${baseHeight.current}px`
     } else if (kind === 'office') {
+      // Word 走 core 的 fit:'width'：插件自己按容器宽算完纸面宽度了，
+      // 外层再套一次 fit 只会越缩越小（390 的屏最后纸面只剩 317）。
+      // 这里外层固定 100%，宽高交给插件和文档自然撑开，缩放只由用户百分比控制。
+      const isDocx = !!sheet.querySelector('.ofv-docx-document')
+      if (isDocx) {
+        fitRef.current = 1
+        sheet.style.width = `${width}px`
+        sheet.style.height = 'auto'
+        baseWidth.current = width
+        baseHeight.current = Math.max(1, sheet.scrollHeight)
+      } else {
       // fit:'actual' 下页面是原始尺寸（A4 通常 794×1123）。以前让 viewer 自己按宽度缩，
       // 它会在页面里塞一层 transform: scale(0.54) + origin 0 0，外层再缩放就变成双重左上角放大。
       const wide = sheet.querySelector('.ofv-docx-document, .ofv-pptx-viewer > div[data-slide-index], .ofv-sheet') as HTMLElement | null
@@ -142,6 +156,7 @@ export function ReaderZoom({ children, kind, resetKey }: { children: ReactNode; 
         baseHeight.current = Math.max(1, sheet.scrollHeight)
         fitRef.current = 1
       }
+      }
     } else {
       fitRef.current = 1
       baseWidth.current = width
@@ -184,8 +199,7 @@ export function ReaderZoom({ children, kind, resetKey }: { children: ReactNode; 
     const height = view.clientHeight
     if (!width || !height) return
     const oldScale = scaleRef.current
-    const oldFit = fitRef.current || 1
-    const zoomPercent = oldFit ? oldScale / oldFit * 100 : 100
+    const zoomPercent = goalRef.current
     const beforeX = (view.scrollLeft + width / 2 - surfaceX.current) / oldScale
     const beforeY = (view.scrollTop + height / 2 - surfaceY.current) / oldScale
     if (!measure()) return
@@ -256,11 +270,13 @@ export function ReaderZoom({ children, kind, resetKey }: { children: ReactNode; 
   }, [layout])
 
   const applyScale = useCallback((value: number, focalX: number, focalY: number) => {
-    const next = clamp(value) / 100 * fitRef.current
+    const percent = clamp(value)
+    goalRef.current = percent
+    const next = percent / 100 * fitRef.current
     if (Math.abs(next - scaleRef.current) < 0.0005) return
     setHot(true)
     transformTo(next, focalX, focalY)
-    paintLabel(value)
+    paintLabel(percent)
   }, [transformTo])
 
   const stopAnimation = () => {
@@ -276,6 +292,7 @@ export function ReaderZoom({ children, kind, resetKey }: { children: ReactNode; 
     const fit = fitRef.current
     const from = fit ? scaleRef.current / fit * 100 : 100
     const to = clamp(target)
+    goalRef.current = to
     const point = { x: focalX ?? view.clientWidth / 2, y: focalY ?? view.clientHeight / 2 }
     if (focalY == null && surface.current?.querySelector('.ofv-sheet')) {
       // 表格靠上显示，按钮缩放锚表格左上角，别让内容往屏幕中间飘
@@ -296,6 +313,9 @@ export function ReaderZoom({ children, kind, resetKey }: { children: ReactNode; 
       if (t < 1) anim.current = requestAnimationFrame(tick)
       else {
         anim.current = 0
+        // 落定这一帧按目标比例重算一次，抹掉动画期间量出来的一点点漂移，
+        // 否则连点十次 100%→200% 会显示 196%，用户一眼就看出不对
+        scaleRef.current = to / 100 * fitRef.current
         commit(point.x, point.y)
         setPercent(Math.round(to))
         setHot(false)
@@ -342,6 +362,7 @@ export function ReaderZoom({ children, kind, resetKey }: { children: ReactNode; 
     // 换资料从 100% 起：fit 也重置，否则旧文档的 fit 会把 100% 算成 170%+
     fitRef.current = 1
     scaleRef.current = 1
+    goalRef.current = 100
     centerPending.current = true
     if (viewport.current) { viewport.current.scrollLeft = 0; viewport.current.scrollTop = 0 }
     if (surface.current) surface.current.style.willChange = ''
@@ -412,7 +433,8 @@ export function ReaderZoom({ children, kind, resetKey }: { children: ReactNode; 
       gestureOn.current = false
       // 手指离开后再补一次测量，把异步长出来的页高算进去（此时提交不会跳）
       syncSize(true)
-      setPercent(Math.round(scaleRef.current / fitRef.current * 100))
+      goalRef.current = scaleRef.current / fitRef.current * 100
+      setPercent(Math.round(goalRef.current))
       setHot(false)
     }
     const onWheel = (event: WheelEvent) => {
@@ -440,7 +462,7 @@ export function ReaderZoom({ children, kind, resetKey }: { children: ReactNode; 
 
   const step = (delta: number) => {
     stopAnimation()
-    animateTo(scaleRef.current / fitRef.current * 100 + delta)
+    animateTo(goalRef.current + delta)
   }
 
   return <div className={`reader-zoom is-${kind}`} ref={root}>

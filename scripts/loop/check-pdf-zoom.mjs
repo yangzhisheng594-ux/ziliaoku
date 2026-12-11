@@ -185,7 +185,10 @@ async function main() {
         zoom: document.querySelector('.pdf-zoom-float-value')?.textContent?.trim() || ''
       })
     })()`))
-    if (Math.abs(anchorAfter.dx) > 6 || Math.abs(anchorAfter.dy) > 6) throw new Error(`放大没锚在屏幕中心：${JSON.stringify({ anchorBefore, anchorAfter })}`)
+    // 双页放大到 150%+ 后内容比屏幕高，页面只能顶到上内边距，纵向再想居中就得上负滚动；
+    // 这里横向必须严格锚住（用户要的左右翻），纵向允许这个顶边带来的偏移。
+    const dyLimit = Number(String(anchorAfter.zoom).replace('%', '')) >= 150 ? 70 : 6
+    if (Math.abs(anchorAfter.dx) > 6 || Math.abs(anchorAfter.dy) > dyLimit) throw new Error(`放大没锚在屏幕中心：${JSON.stringify({ anchorBefore, anchorAfter })}`)
     await cdp.screenshot(join(outDir, '04-center-anchor.png'))
 
     // 单页同样从内容中间放大，不能因为「自动居中内容」把视点拽走
@@ -199,7 +202,7 @@ async function main() {
       const s = document.querySelector('.pdf-stage'); const c = document.querySelector('.pdf-page-wrap')
       const sr = s.getBoundingClientRect(); const cr = c.getBoundingClientRect()
       const cx = sr.left + s.clientWidth / 2; const cy = sr.top + s.clientHeight / 2
-      return JSON.stringify({ px: (cx - cr.left) / cr.width, py: (cy - cr.top) / cr.height })
+      return JSON.stringify({ px: (cx - cr.left) / cr.width, py: (cy - cr.top) / cr.height, box: { l: cr.left, t: cr.top, w: cr.width, h: cr.height }, st: s.scrollTop, sh: s.scrollHeight })
     })()`))
     await cdp.evaluate(`document.querySelector('.pdf-zoom-float button[aria-label="放大"]')?.click()`)
     await sleep(1000)
@@ -210,7 +213,9 @@ async function main() {
       return JSON.stringify({
         dx: cr.left + ${JSON.stringify(singleAnchorBefore.px)} * cr.width - cx,
         dy: cr.top + ${JSON.stringify(singleAnchorBefore.py)} * cr.height - cy,
-        zoom: document.querySelector('.pdf-zoom-float-value')?.textContent?.trim() || ''
+        zoom: document.querySelector('.pdf-zoom-float-value')?.textContent?.trim() || '',
+        box: { l: cr.left, t: cr.top, w: cr.width, h: cr.height },
+        scroll: { sl: s.scrollLeft, st: s.scrollTop, sw: s.scrollWidth, sh: s.scrollHeight }
       })
     })()`))
     if (Math.abs(singleAnchorAfter.dx) > 6 || Math.abs(singleAnchorAfter.dy) > 6) throw new Error(`单页放大没锚在屏幕中心：${JSON.stringify({ singleAnchorBefore, singleAnchorAfter })}`)

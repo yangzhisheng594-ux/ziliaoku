@@ -92,6 +92,19 @@ export const gates = {
       artifacts: ['output/reader-zoom/01-ppt-zoom.png', 'output/reader-zoom/02-image-zoom.png', 'output/reader-zoom/03-text-zoom.png', 'output/reader-zoom/04-epub-zoom.png'],
     }
   },
+  /**
+   * 视图回归（HITL）：PDF 单页/双页/连续 × 50/100/180/200/400%，Word/PPT × 50/100/200/300%。
+   * 自动判白屏、断片、内容过小、横向被裁不能平移、缩放标签漂移；同时出人工复核报告。
+   */
+  view: async ctx => {
+    const result = await ctx.run(process.execPath, [join(ctx.root, 'scripts', 'loop', 'hitl-view-check.mjs'), '--no-wait'], { timeout: 480000, shell: false, name: 'view' })
+    return {
+      status: result.code === 0 ? 'pass' : 'fail',
+      detail: tail(`${result.stdout}\n${result.stderr}`),
+      metrics: { ms: result.ms },
+      artifacts: ['output/hitl-view/report.html', 'output/hitl-view/report.json'],
+    }
+  },
   /** 单元测试：vitest（前端纯逻辑）+ Python 连接器 unittest，秒级，回归第一道网 */
   unit: unitGate,
 

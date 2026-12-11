@@ -121,6 +121,7 @@ function PageCanvas({ pdf, index, width, documentId, tool, color, strokeWidth, o
     let render: pdfjs.RenderTask | undefined
     let timer: ReturnType<typeof setTimeout> | undefined
     let painted = false
+    let paintSeq = 0
     void (async () => {
       const target = await pdf.getPage(index)
       if (!live || !canvas.current) return
@@ -136,14 +137,44 @@ function PageCanvas({ pdf, index, width, documentId, tool, color, strokeWidth, o
       element.style.height = 'auto'
       const paint = () => {
         if (!live) return
-        const dpr = Math.min(devicePixelRatio, 2)
+        // 放大到 300%+ 时一页 CSS 宽就上千，再乘 2 倍 DPR 是两千多像素的位图，
+        // pdf.js 重画一次要等很久，屏幕中间就空着。超过 1440 物理像素后压低 DPR：
+        // 肉眼看不出差别，但渲染量少一半以上。
+        const dpr = Math.min(devicePixelRatio, 2, 1440 / Math.max(1, cssWidth))
         const viewport = target.getViewport({ scale: (cssWidth / base.width) * dpr })
-        element.width = viewport.width
-        element.height = viewport.height
-        element.style.height = 'auto'
-        render = target.render({ canvas: element, viewport })
+        // 先画在离屏画布上，画完再一次性贴到可见 canvas。
+        // 旧写法直接改 element.width：那一刻旧位图被清空，放大到 300%+ 时
+        // pdf.js 要重画几百毫秒，屏幕中间就是一整块白 —— 用户说的「往上一滑就白屏」。
+        const buffer = document.createElement('canvas')
+        buffer.width = Math.round(viewport.width)
+        buffer.height = Math.round(viewport.height)
+        const seq = ++paintSeq
+        const trace = (window as unknown as { __ZLK_PDF_TRACE?: unknown[] }).__ZLK_PDF_TRACE
+        if (trace) trace.push({ index, cssWidth, seq, buffer: [buffer.width, buffer.height] })
+        // 同一页可能有多次重画在排队：旧的必须取消，否则慢的那次最后落地，
+        // 会把已经放大的页面覆盖成小尺寸画面（双页 200% 只剩左边一条就是这个）。
+        render?.cancel()
+        render = target.render({ canvas: buffer, viewport } as Parameters<typeof target.render>[0])
         painted = true
-        void render.promise.catch(() => { /* 取消/失败都保持上一张位图 */ })
+        void render.promise.then(() => {
+          if (!live || seq !== paintSeq) return
+          if (trace) {
+            try {
+              const data = buffer.getContext('2d')!.getImageData(0, 0, buffer.width, buffer.height).data
+              let maxX = -1
+              for (let y = 0; y < buffer.height; y += 4) for (let x = 0; x < buffer.width; x += 4) {
+                const at = (y * buffer.width + x) * 4
+                if (data[at] < 240 || data[at + 1] < 240 || data[at + 2] < 240) { if (x > maxX) maxX = x }
+              }
+              trace.push({ index, cssWidth, seq, bufferMaxX: maxX })
+            } catch { /* 忽略 */ }
+          }
+          element.width = buffer.width
+          element.height = buffer.height
+          element.style.height = 'auto'
+          element.getContext('2d')?.drawImage(buffer, 0, 0)
+          if (trace) trace.push({ index, cssWidth, seq, drawn: [element.width, element.height] })
+        }).catch(() => { /* 取消/失败都保持上一张位图 */ })
       }
       if (!painted && !element.width) paint()
       else timer = setTimeout(paint, 110)
@@ -250,7 +281,7 @@ export function PdfReader({ blob, documentId, onProgress }: { blob: Blob; docume
    * 用户先看到内容跳到左上角，再被拽回来——双页最明显，因为 flex 安全居中
    * 在内容超过舞台的瞬间会从居中切成顶对齐，那一段位移增量法永远补不回来。
    */
-  const ratioAnchor = useRef<{ fx: number; fy: number; scrollLeft: number; scrollTop: number; startX: number; startY: number; r: number } | null>(null)
+  const ratioAnchor = useRef<{ fx: number; fy: number; scrollLeft: number; scrollTop: number; startX: number; startY: number; r: number; w: number; fw: number; fh: number } | null>(null)
   /** 缩放刚发生、页面宽度还在异步重算的这段时间：禁止「自动居中内容」插一脚，否则会把锚点拽走 */
   const zoomSettling = useRef(false)
   useLayoutEffect(() => {
@@ -261,15 +292,56 @@ export function PdfReader({ blob, documentId, onProgress }: { blob: Blob; docume
     const target = stageElement.querySelector<HTMLElement>(selector)
     if (!target) { ratioAnchor.current = null; return }
     const stageRect = stageElement.getBoundingClientRect()
-    const rect = target.getBoundingClientRect()
-    // 新布局下内容在滚动坐标系里的起点（居中时 > 0，超出时就是内边距）
-    const startX = rect.left - stageRect.left + stageElement.scrollLeft
-    const startY = rect.top - stageRect.top + stageElement.scrollTop
-    stageElement.scrollLeft = (anchor.scrollLeft + anchor.fx - anchor.startX) * anchor.r + startX - anchor.fx
-    stageElement.scrollTop = (anchor.scrollTop + anchor.fy - anchor.startY) * anchor.r + startY - anchor.fy
-    // 留到下一帧再清：同一批 effect 里的其它逻辑还要靠它判断「这次是缩放，别居中」
-    requestAnimationFrame(() => { ratioAnchor.current = null })
-  }, [zoom, mode])
+    // 单页的宽度是异步算出来的，且状态更新那一帧 getBoundingClientRect 还可能拿到旧值。
+    // 不停一小会儿：等真实新宽度出现后再补锚点，最多等 12 帧，超时就放弃。
+    let tries = 12
+    const applyAnchor = () => {
+      if (ratioAnchor.current !== anchor) return
+      const rect = target.getBoundingClientRect()
+      if (Math.abs(rect.width - anchor.w) < 0.5) {
+        tries -= 1
+        if (tries > 0) { requestAnimationFrame(applyAnchor); return }
+      }
+      // 新布局下内容在滚动坐标系里的起点（居中时 > 0，超出时就是内边距）
+      const startX = rect.left - stageRect.left + stageElement.scrollLeft
+      const startY = rect.top - stageRect.top + stageElement.scrollTop
+      // 用「焦点在页面里的相对位置」补，而不是乘缩放倍率：
+      // 单页 100%→110% 时内容包围盒会同时放大，宽度变化不等于 1.1，乘倍率必偏。
+      stageElement.scrollLeft = startX + anchor.fw * rect.width - anchor.fx
+      stageElement.scrollTop = startY + anchor.fh * rect.height - anchor.fy
+      // 留到下一帧再清：同一批 effect 里的其它逻辑还要靠它判断「这次是缩放，别居中」
+      requestAnimationFrame(() => { if (ratioAnchor.current === anchor) ratioAnchor.current = null })
+    }
+    applyAnchor()
+  }, [zoom, mode, singleWidth])
+  /**
+   * 兜底：缩放或换版式后，如果当前页整个被滚出舞台（连续滚动落在页缝里最典型），
+   * 直接把最近的一页拉回左上角。宁可贴边，也不能让用户对着一屏白。
+   */
+  useEffect(() => {
+    const stageElement = stage.current
+    if (!stageElement) return
+    const frame = requestAnimationFrame(() => {
+      if (ratioAnchor.current) return
+      const stageRect = stageElement.getBoundingClientRect()
+      const pages = mode === 'scroll'
+        ? Array.from(stageElement.querySelectorAll<HTMLElement>('.pdf-scroll-page'))
+        : Array.from(stageElement.querySelectorAll<HTMLElement>(mode === 'double' ? '.pdf-spread' : '.pdf-page-wrap'))
+      if (!pages.length) return
+      const visible = pages.some(page => {
+        const rect = page.getBoundingClientRect()
+        return rect.right > stageRect.left + 4 && rect.left < stageRect.right - 4 && rect.bottom > stageRect.top + 4 && rect.top < stageRect.bottom - 4
+      })
+      if (visible) return
+      const nearest = pages
+        .map(page => ({ page, distance: Math.abs(page.getBoundingClientRect().top - stageRect.top) }))
+        .sort((a, b) => a.distance - b.distance)[0].page
+      const rect = nearest.getBoundingClientRect()
+      stageElement.scrollLeft += rect.left - stageRect.left - 8
+      stageElement.scrollTop += rect.top - stageRect.top - 8
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [zoom, mode, page])
   const zoomTo = (next: number, clientX?: number, clientY?: number) => {
     const value = Math.max(50, Math.min(400, next))
     if (value === zoom) return
@@ -280,14 +352,21 @@ export function PdfReader({ blob, documentId, onProgress }: { blob: Blob; docume
       const stageRect = stageElement.getBoundingClientRect()
       const rect = target.getBoundingClientRect()
       if (rect.width > 1 && rect.height > 1) {
+        const startX = rect.left - stageRect.left + stageElement.scrollLeft
+        const startY = rect.top - stageRect.top + stageElement.scrollTop
+        const fx = (typeof clientX === 'number' ? clientX : stageRect.left + stageElement.clientWidth / 2) - stageRect.left
+        const fy = (typeof clientY === 'number' ? clientY : stageRect.top + stageElement.clientHeight / 2) - stageRect.top
         ratioAnchor.current = {
-          fx: (typeof clientX === 'number' ? clientX : stageRect.left + stageElement.clientWidth / 2) - stageRect.left,
-          fy: (typeof clientY === 'number' ? clientY : stageRect.top + stageElement.clientHeight / 2) - stageRect.top,
+          fx,
+          fy,
           scrollLeft: stageElement.scrollLeft,
           scrollTop: stageElement.scrollTop,
-          startX: rect.left - stageRect.left + stageElement.scrollLeft,
-          startY: rect.top - stageRect.top + stageElement.scrollTop,
+          startX,
+          startY,
           r: value / zoom,
+          w: rect.width,
+          fw: (stageElement.scrollLeft + fx - startX) / rect.width,
+          fh: (stageElement.scrollTop + fy - startY) / rect.height,
         }
       }
     }
@@ -597,12 +676,17 @@ export function PdfReader({ blob, documentId, onProgress }: { blob: Blob; docume
       const bounds = contentFit ? await measureContent(pdf, page) : null
       if (!live) return
       let magnify = 1
+      // 100% 就是「整页可见」，不再按内容包围盒二次放大：以前 100% 会把页面撑到 415px，
+      // 比 390 的屏幕还宽，右边文字被切掉一截，用户看到的就是「还没放大就被裁」。
+      // 100%→120% 之间把「裁白边放大」平滑接进来，避免 100% 和 110% 之间尺寸突然跳变、缩放锚点漂走。
       if (bounds && bounds.w > 0.05 && bounds.h > 0.05) {
         const pageW = fit * base.width
         const pageH = fit * base.height
         const widthRatio = STAGE_FIT_W(box.w) / Math.max(1, pageW * bounds.w)
         const heightRatio = (box.h - STAGE_PAD_TOP - STAGE_PAD_BOTTOM) / Math.max(1, pageH * bounds.h)
-        magnify = Math.max(1, Math.min(2.6, Math.min(widthRatio, heightRatio)))
+        const raw = Math.max(1, Math.min(2.6, Math.min(widthRatio, heightRatio)))
+        const ramp = Math.min(1, Math.max(0, (zoom - 100) / 20))
+        magnify = 1 + (raw - 1) * ramp
       }
       centerBounds.current = bounds
       if (live) setSingleWidth(Math.max(120, Math.round(base.width * fit * magnify * zoom / 100)))
@@ -700,7 +784,10 @@ export function PdfReader({ blob, documentId, onProgress }: { blob: Blob; docume
   if (error) return <div className="pdf-reader"><p role="alert">{pdfErrorText(error)}</p></div>
   const pageProps: PageProps | null = pdf ? { pdf, documentId, tool: activeTool, color, strokeWidth } : null
   const spread = mode === 'double' && pdf ? spreadPagesFor(page, pdf.numPages) : []
-  const doubleWidth = Math.round((STAGE_FIT_W(box.w) - SPREAD_GAP) / 2 * zoom / 100)
+  // 双页在竖屏手机上不再硬塞两页 174px：一页按整条可用宽铺满，右边露出 24px 的下一页当提示，
+  // 横滑平移、顶到边缘再滑翻屏。要两页同时看全的只有横屏/平板，竖屏那样必然小到看不清。
+  const DOUBLE_PEEK = 24
+  const doubleWidth = Math.round(Math.max(120, STAGE_FIT_W(box.w) - SPREAD_GAP - DOUBLE_PEEK) * zoom / 100)
   const scrollWidth = Math.round(STAGE_FIT_W(box.w) * zoom / 100)
   return <div className={`pdf-reader mode-${mode}${showThumbs ? '' : ' thumbs-hidden'}${contentFit && zoom === 100 && mode === 'single' ? ' is-fillfit' : ''}${zoom > 100 ? ' is-zoomed' : ''}`}>
     {needPassword && <div className="pdf-password-gate" role="dialog" aria-modal="true" aria-label="输入 PDF 密码">

@@ -234,6 +234,20 @@
   content-visibility: auto;
   contain-intrinsic-size: auto 1123px;
 }
+/* 插件默认给整篇 Word 套 24px 内边距，且 fit=width 时内部固定按「容器宽 - 48px」算纸面，
+   390 宽手机里纸面只剩 317px，用户说“卡片还是太小”。
+   这里把外边距清零，并用负左边距把插件硬编码扣掉的 48px 补回来，让纸面吃满宽度。 */
+.reader-zoom-surface.is-office .ofv-docx-wrapper {
+  padding: 0 0 24px;
+  width: 100% !important;
+}
+/* 插件 fit=width 时写死按「容器宽 - 48px」算纸面，再把这 48px 当左右留白。
+   把文档容器加宽 48 再左移 24，正好抵掉这层留白，纸面回到 91% 屏宽且完整居中。 */
+.reader-zoom-surface.is-office .ofv-docx-document {
+  width: calc(100% + 48px) !important;
+  max-width: none !important;
+  margin-left: -24px;
+}
 .reader-zoom-surface.is-epub .epub-reader,
 .reader-zoom-surface.is-epub .epub-body {
   height: auto !important;
