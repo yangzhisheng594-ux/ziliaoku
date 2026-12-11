@@ -12,6 +12,8 @@ import { SubtitleOverlay } from './SubtitleOverlay.tsx'
 import './Mobile.css'
 // 1.0.59 覆盖层：列数密度、顶部留白、三段切换，必须压在 Mobile.css 之后
 import './Zlk1059.css'
+// 资料库总目录 / 资料集：压在历史覆盖层之后，避免被旧的资料库网格规则压回文件夹感
+import './Collections.css'
 import { clearWebCache, nativeBuildInfo } from './lib/buildInfo'
 import { currentWindowLabel } from './lib/subtitleBridge'
 
