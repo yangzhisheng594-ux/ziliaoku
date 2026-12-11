@@ -80,8 +80,7 @@
   .pdf-reader .pdf-zoom { display: none; }
   .pdf-reader .pdf-thumbs-toggle { width: 32px; height: 32px; }
 
-  /* 画布：上下不留死白，左右不挡字 */
-  .pdf-reader .pdf-stage { padding: 4px 0 calc(74px + env(safe-area-inset-bottom)); }
+  /* 画布内边距已统一到 WeReadAlign.css 的 .pdf-reader .pdf-stage，这里不再覆写 */
   .pdf-reader .pdf-side-button { display: none; }
 
   /* 底部工具条：悬浮药丸，单行横滑，大触控 */

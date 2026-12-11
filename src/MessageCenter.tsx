@@ -20,8 +20,8 @@ const fullTime = (at: number) => {
 /** 界面里已经留了入口、但 1.0 还没做的功能。 */
 const COMING = [
   { name: '私信与通知推送', note: '2.0 开放' },
-  { name: '悬浮字幕自动翻译', note: '尚未开发' },
-  { name: '悬浮字幕在线模型与模型切换', note: '尚未开发' },
+  { name: '悬浮字幕自动翻译', note: '以后' },
+  { name: '悬浮字幕在线模型与模型切换', note: '以后' },
   { name: '账号登录与云端同步', note: '2.0 开放' },
   { name: '在线题库更新与资料同步', note: '2.0 开放' },
 ]
@@ -107,17 +107,17 @@ export function MessageCenter({ onBack }: { onBack: () => void }) {
       </button>)}
     </div> : <div className="msg-coming">
       <span className="msg-coming-icon"><MessageCircle size={28} /></span>
-      <h2>私信功能尚未开发</h2>
-      <p>2.0 版本会开放私信与通知推送，课程提醒、版本更新和活动通知会直接发到这里。敬请期待。</p>
+      <h2>私信还没开</h2>
+      <p>2.0 开放。课程提醒和版本通知会发在这里。</p>
       <div className="msg-coming-card">
-        <b>已有入口 / 规划中，尚未开发</b>
+        <b>之后会有</b>
         {COMING.map((item, index) => <div className="msg-coming-row" key={item.name}>
           <span>{index + 1}</span>
           <p>{item.name}</p>
           <em>{item.note}</em>
         </div>)}
       </div>
-      <p className="msg-coming-foot">1.0 现在能用的是书架、课表、离线录音转写和真题练习。</p>
+      <p className="msg-coming-foot">现在能用：书架、课表、录音、真题。</p>
     </div>}
 
     {toast && <div className="msg-toast">{toast}</div>}

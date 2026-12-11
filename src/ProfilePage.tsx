@@ -59,7 +59,6 @@ export function ProfilePage({ documents, noteCount, shelfCount, trashCount, onNa
     <div className="me-group me-review">
       <div className="me-review-head"><b>复习进度</b><small>{documents.length ? Math.round(documents.reduce((sum,d)=>sum+(d.progress||0),0)/documents.length) : 0}%</small></div>
       <div className="me-review-track"><i style={{ width: `${documents.length ? documents.reduce((sum,d)=>sum+(d.progress||0),0)/documents.length : 0}%` }} /></div>
-      <div className="me-review-note">{reading.length} 本在读 · {finished.length} 本读完</div>
       <button className="me-review-go" onClick={()=>onNavigate('review')}><Repeat2 size={16}/><span>我的复习</span><ChevronRight size={17}/></button>
     </div>
     <div className="me-group me-duo">
@@ -67,12 +66,7 @@ export function ProfilePage({ documents, noteCount, shelfCount, trashCount, onNa
       <button onClick={()=>setFilter('history')}><span className="personal-symbol blue"><History/></span><span className="me-duo-text"><b>浏览记录</b><small>{history.length} 本</small></span></button>
     </div>
     <div className="me-group me-list">
-      <button onClick={()=>onNavigate('trash')}><span className="personal-symbol grey"><Trash2/></span><span className="me-list-text"><b>最近删除</b><small>{trashCount ? `${trashCount} 份，可恢复或彻底删除` : '删除的资料会保留在这里'}</small></span><ChevronRight size={18}/></button>
-    </div>
-    <div className={`personal-version${build && build.versionName !== __APP_VERSION__ ? ' stale' : ''}`}>
-      资料哭 · 界面 {__APP_VERSION__}
-      {build ? ` · 安装包 ${build.versionName}（${build.packageName}）` : ''}
-      {build && build.versionName !== __APP_VERSION__ ? ' · 版本不一致，点下方按钮清缓存' : ''}
+      <button onClick={()=>onNavigate('trash')}><span className="personal-symbol grey"><Trash2/></span><span className="me-list-text"><b>最近删除</b><small>{trashCount ? `${trashCount} 份` : ''}</small></span><ChevronRight size={18}/></button>
     </div>
     {build && build.versionName !== __APP_VERSION__ && (
       <button

@@ -102,7 +102,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline-colo
 .reader-inspector h3 { font-size: 15px; }
 .reader-inspector > p, .inspector-section-label, .inspector-action { font-size: 12px; }
 .pdf-reader { max-width: 1180px; }
-.pdf-stage { padding-top: 6px; }
+/* .pdf-stage 内边距统一在 WeReadAlign.css 一处定义，这里不再单独调 padding-top */
 .pdf-page-wrap { box-shadow: 0 8px 24px rgba(35,50,70,.14); }
 .pdf-thumbnails { left: 52px; right: 300px; bottom: 14px; height: 78px; border-radius: 14px; background: rgba(255,255,255,.94); border: 1px solid #dce4ed; box-shadow: 0 6px 20px rgba(30,50,75,.12); }
 .pdf-thumb { background: #fff; border-color: transparent; box-shadow: 0 1px 4px rgba(30,50,75,.12); }
@@ -207,7 +207,21 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline-colo
 .pdf-zoom { margin-left: 0; margin-right: 0; }
 .pdf-zoom span { min-width: 36px; text-align: center; }
 /* Loop R5: safe center 防止放大后左半边被裁切且无法滚到；页面改由 canvas 宽度驱动 */
-.pdf-stage { min-height: 0; flex: 1; width: 100%; display: flex; align-items: safe center; justify-content: safe center; overflow: auto; padding: 15px 48px 72px; }
+/* 捏合期间只走 CSS 变换：关掉过渡和子级的指针交互，避免和 canvas 重绘抢帧 */
+.pdf-stage.is-pinching { cursor: zoom-in; }
+.pdf-stage.is-pinching .pdf-spread,
+.pdf-stage.is-pinching .pdf-page-wrap,
+.pdf-stage.is-pinching .pdf-scroll { transition: none !important; }
+.pdf-stage.is-pinching .annotation-overlay { pointer-events: none !important; }
+/* 舞台用普通块级滚动容器，页面靠 margin:auto 居中。
+   以前用 flex + 安全居中：内容比舞台小的时候居中，一放大到超过舞台就改成顶对齐，
+   竖向瞬间位移上百像素，而且 scrollTop 已经贴 0、补不回来——那就是双页「一放大就滑到左上角」。
+   换成块级 + margin:auto 后，窄了自动居中、宽了从 0 开始滚，位置连续、可以精确补锚点。 */
+.pdf-stage { min-height: 0; flex: 1; width: 100%; display: block; overflow: auto; text-align: center; }
+.pdf-stage > .pdf-page-wrap,
+.pdf-stage > .pdf-spread,
+.pdf-stage > .pdf-scroll { margin-left: auto; margin-right: auto; }
+.pdf-stage > .pdf-spread { width: max-content; }
 /* Loop R5: 容器改为随 canvas 实际宽度自适应，否则固定 820px 会把 zoom 后的画布夹回去 */
 .pdf-page-wrap { width: fit-content; max-width: none; flex: 0 0 auto; background: #fff; box-shadow: 0 2px 10px rgba(26,41,57,.13); }
 .pdf-page-wrap canvas { display: block; width: auto; max-width: none; height: auto; }
@@ -226,7 +240,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline-colo
 .pdf-bottom-controls .pdf-tool-separator { width: 1px; height: 20px; background: #e8ecf1; margin: 0 3px; }
 .pdf-bottom-controls .pdf-color-swatch { width: 15px; height: 15px; margin: 0 3px; border: 0; border-radius: 50%; background: var(--swatch); }
 .pdf-bottom-controls .pdf-color-swatch.active { outline: 2px solid #8b96a3; outline-offset: 2px; }
-.pdf-loading { position: absolute; z-index: 3; top: 40%; left: 50%; transform: translate(-50%, -50%); }
+/* PDF 打开等待层走全站统一的 .zlk-opening，这里不再单独定义 */
 @media (max-width: 1000px) {
   .reference-book-grid { grid-template-columns: repeat(3,minmax(0,1fr)); }
   .pdf-thumbnails { flex-basis: 90px; width: 90px; }
@@ -248,7 +262,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline-colo
   .pdf-toolbar { height: 43px; flex-basis: 43px; }
   .pdf-page-nav { gap: 1px; }
   .pdf-mode-switch button { padding: 0 6px; }
-  .pdf-stage { padding: 10px 34px 110px; }
+  /* 移动端 .pdf-stage 内边距同样由 WeReadAlign.css 统一给出 */
   .pdf-side-button { left: 2px; width: 28px; height: 40px; }
   .pdf-side-button.right { right: 2px; left: auto; }
   /* Loop R4: 合并后的单条工具栏，移动端改为横向滑动，避免挤压换行 */

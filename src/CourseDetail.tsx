@@ -255,7 +255,7 @@ export function CourseDetail({ block, sessionKey, sessionLabel, documents, onClo
           <button className="cd-item-del" aria-label={scope === 'session' ? `从本次课移除 ${item.title}` : `从总课移除 ${item.title}`} onClick={() => persistRemove(item.id)}><X size={16} /></button>
         </li>
       })}</ul> : <div className="cd-empty cd-empty-import">
-        <p className="cd-empty-state">{scope === 'course' ? '这门课还没有资料' : `${sessionLabel} 这节课还没有单独资料`}</p>
+        <p className="cd-empty-state">{scope === 'course' ? '这门课还没有资料' : '这节课还没有资料'}</p>
         <button type="button" className="cd-empty-drop" aria-label={scope === 'course' ? '上传文件放进这门课' : '上传文件放进本次课'} onClick={() => uploadRef.current?.click()}>
           <span className="cd-empty-plus"><Plus size={24} /></span>
           <b>从手机里面导入文件</b>

@@ -1,0 +1,288 @@
+/* PDF 单页/双页横滑翻页：只把纵向留给浏览器滚动，横向手势交给 touch 事件。
+   双指缩放由 PdfReader 自己接，所以不把 pinch-zoom 交给浏览器。 */
+.pdf-reader:not(.mode-scroll) .pdf-stage { touch-action: pan-y; overscroll-behavior-x: none; }
+.pdf-reader:not(.mode-scroll).is-zoomed .pdf-stage { touch-action: pan-x pan-y; }
+
+/* 放大缩小：手机上不再塞进顶栏，改成右侧悬浮的小竖条，不占文件主体面积。
+   点中间百分比一键回 100%；双指也能直接捏合缩放。 */
+.pdf-reader .pdf-zoom-float { display: none; }
+@media (max-width: 760px) {
+  .pdf-reader .pdf-zoom-float {
+    position: absolute;
+    right: 7px;
+    bottom: calc(66px + env(safe-area-inset-bottom));
+    z-index: 4;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 1px;
+    width: 42px;
+    padding: 3px;
+    border: 1px solid rgba(220, 226, 232, .92);
+    border-radius: 22px;
+    background: rgba(255, 255, 255, .94);
+    box-shadow: 0 4px 16px rgba(27, 39, 51, .14);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+  }
+  .pdf-reader .pdf-zoom-float button {
+    width: 34px;
+    height: 34px;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: #5f6b78;
+    touch-action: manipulation;
+  }
+  .pdf-reader .pdf-zoom-float button:active { background: #edf2f7; }
+  .pdf-reader .pdf-zoom-float .pdf-zoom-float-value {
+    width: 40px;
+    height: 24px;
+    border-radius: 12px;
+    font-size: 10px;
+    font-weight: 600;
+    color: #66717d;
+    letter-spacing: -.2px;
+  }
+  .pdf-reader .pdf-zoom-float .pdf-zoom-fit {
+    margin-top: 2px;
+    border-top: 1px solid #edf0f3;
+    border-radius: 6px;
+    color: #7b8590;
+  }
+  .pdf-reader .pdf-zoom-float .pdf-zoom-fit.active { color: #2589e8; background: #eaf4fd; }
+  /* 缩略图升起时会把右侧让给页面预览，缩放条先收起，避免只露半个加号 */
+  .reader-shell.is-pdf .pdf-reader:not(.thumbs-hidden) .pdf-zoom-float { display: none; }
+}
+
+/* 1.0.65 阅读器收口：手机上先让文件/照片占主体，工具栏只保留必要项。 */
+@media (max-width: 760px) {
+  .reader-shell .reader-topbar {
+    box-sizing: border-box !important;
+    min-height: calc(44px + var(--safe-top, 0px)) !important;
+    height: calc(44px + var(--safe-top, 0px)) !important;
+    flex-basis: calc(44px + var(--safe-top, 0px)) !important;
+    flex-wrap: nowrap !important;
+    padding: var(--safe-top, 0px) 8px 0 !important;
+    gap: 4px !important;
+  }
+  .reader-shell .reader-topbar > .icon-button { width: 34px; height: 34px; flex: 0 0 34px; }
+  .reader-shell .reader-title { gap: 0; }
+  .reader-shell .reader-title b { max-width: calc(100vw - 154px); font-size: 12px; line-height: 1.2; }
+  .reader-shell .reader-title small { display: none; }
+  .reader-shell .reader-note { display: none; }
+  .reader-shell .reader-finish { height: 28px; padding: 0 9px; font-size: 10.5px; flex: 0 0 auto; }
+  .reader-shell .reader-rail { display: none; }
+
+  .reader-shell.is-pdf .reader-content,
+  .reader-shell.is-image .reader-content { padding: 0; }
+
+  .reader-shell.is-pdf .pdf-toolbar {
+    height: 34px !important;
+    flex-basis: 34px !important;
+    padding: 0 6px !important;
+    gap: 4px !important;
+    justify-content: space-between;
+  }
+  .reader-shell.is-pdf .pdf-page-step { width: 24px; height: 24px; }
+  .reader-shell.is-pdf .pdf-page-count { gap: 1px; font-size: 10px; }
+  .reader-shell.is-pdf .pdf-page-count input { width: 26px; }
+  .reader-shell.is-pdf .pdf-mode-switch { padding: 1px; }
+  .reader-shell.is-pdf .pdf-mode-switch button { height: 22px; padding: 0 6px; font-size: 9px; }
+  .reader-shell.is-pdf .pdf-thumbs-toggle { display: none; }
+  /* 缩略图是选页最快的方式，顶栏留一个小按钮，默认仍收起不占正文 */
+  .reader-shell.is-pdf .pdf-thumb-toggle {
+    display: grid;
+    width: 28px;
+    height: 28px;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    border-radius: 9px;
+    background: transparent;
+    color: #6d7885;
+  }
+  .reader-shell.is-pdf .pdf-thumb-toggle[aria-pressed="true"] { color: #2589e8; background: #eaf4fd; }
+  /* 粗细别跟着一起消失：底部工具条本来就能横滑，留一个紧凑滑杆 */
+  .reader-shell.is-pdf .pdf-bottom-controls .pdf-stroke-width {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    font-size: 10px;
+  }
+  .reader-shell.is-pdf .pdf-bottom-controls .pdf-stroke-width input {
+    width: 44px;
+    flex-basis: 44px;
+    height: 18px;
+  }
+  /* .pdf-stage 的内边距只在 WeReadAlign.css 定义一次；这里原来 padding-top:0
+     把双页/单页的顶部呼吸位清掉，页面直接顶在工具栏下面。 */
+
+  .reader-shell.is-image .reader-body { background: #171717; }
+  .reader-shell.is-image .reader-content { align-items: center; justify-content: center; background: #171717; }
+  .reader-shell.is-image .reader-content > img { max-width: 100%; max-height: calc(100dvh - 44px - var(--safe-top, 0px)); object-fit: contain; }
+  .reader-shell.is-image .reader-inspector { display: none; }
+  /* 图片阅读器顶栏的「笔记与目录」按钮还在，点了必须能打开，不能是死键 */
+  .reader-shell.is-image .reader-inspector.inspector-open { display: block; }
+}
+
+/* 1.0.70 非 PDF 资料统一缩放：图片、PPT/Word/Excel、EPUB、纯文本共用一层。
+   缩放只改 transform 和滚动位置，手势期间不重渲染，避免一顿一顿。 */
+.reader-zoom {
+  position: relative;
+  flex: 1 1 auto;
+  align-self: stretch;
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #f1f3f6;
+}
+.reader-zoom-viewport {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-x pan-y;
+  -webkit-overflow-scrolling: touch;
+  background: inherit;
+}
+.reader-zoom-sizer {
+  position: relative;
+  min-width: 1px;
+  min-height: 1px;
+}
+.reader-zoom-surface {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+  backface-visibility: hidden;
+  background: #fff;
+}
+.reader-zoom-surface.is-office {
+  /* 内容没渲染出来之前不要铺一整条白底（那正是用户看到的「长条」）；
+     纸张白由 Word 页 / PPT 幻灯片自己带，表面保持透明。 */
+  background: transparent;
+}
+.reader-zoom-surface.is-image {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #171717;
+}
+.reader-zoom.is-image,
+.reader-zoom.is-image .reader-zoom-viewport { background: #171717; }
+.reader-zoom-surface.is-image > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  object-fit: contain;
+  user-select: none;
+  -webkit-user-drag: none;
+  background: transparent;
+}
+.reader-zoom-surface.is-text > pre {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 100%;
+  margin: 0;
+  padding: 44px 52px;
+  background: #fff;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 12px/1.9 'Noto Sans SC', sans-serif;
+  color: #3f4942;
+}
+/* 缩放/捏合期间：内层 Office/EPUB 一律不接指针事件。
+   它们各自有自己的捏合和滚动（origin 0 0），手指一按两层同时动，
+   表现就是“缩着缩着整个文档跑到左上角”。缩放只归外层 ReaderZoom。 */
+.reader-zoom.is-gesturing .office-reader,
+.reader-zoom.is-gesturing .epub-reader,
+.reader-zoom.is-gesturing .reader-zoom-surface > img {
+  pointer-events: none;
+}
+/* Office 自带的滚动层全部展开，交给外层统一滚动/缩放，避免里外两层抢手势 */
+.reader-zoom-surface.is-office .office-reader,
+.reader-zoom-surface.is-office .office-host,
+.reader-zoom-surface.is-office .ofv-host,
+.reader-zoom-surface.is-office .ofv-viewport,
+.reader-zoom-surface.is-office .ofv-panel,
+.reader-zoom-surface.is-office .ofv-pptx-viewer {
+  height: auto !important;
+  max-height: none !important;
+  overflow: visible !important;
+}
+.reader-zoom-surface.is-office .ofv-host { min-height: 0 !important; }
+/* PPT 直连渲染器走 fitMode:'none'，幻灯片是原始尺寸（常 960/1280px）。
+   core 默认给容器和每页加了 max-width:100% + overflow:auto，会把原始尺寸的页
+   裁进一个跟屏幕同宽的小滚动框，外层量到的宽度就错了。这里放开，让外层统一滚。 */
+.reader-zoom-surface.is-office .ofv-pptx-viewer { width: 100%; max-width: none; min-height: 0; }
+.reader-zoom-surface.is-office .ofv-pptx-viewer > div[data-slide-index] { max-width: none; overflow: visible; }
+/* 长 Word：屏幕外的页先不排版不绘制，缩放/滚动只为可见页付出代价。
+   没有这一条，十几页 Word 每次捏合都要整篇重排，手机上明显掉帧。
+   PPT 不叠这条——渲染器自己按视口挂载/卸载幻灯片，再叠会跟它的观察器打架。 */
+.reader-zoom-surface.is-office .ofv-docx-page-frame {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 1123px;
+}
+.reader-zoom-surface.is-epub .epub-reader,
+.reader-zoom-surface.is-epub .epub-body {
+  height: auto !important;
+  max-height: none !important;
+  overflow: visible !important;
+}
+.reader-zoom-float { display: none; }
+
+@media (max-width: 760px) {
+  .reader-shell .reader-content > .reader-zoom { flex: 1 1 auto; height: 100%; }
+  .reader-zoom-surface.is-text > pre { padding: 22px 17px; font-size: 11px; }
+  /* 手机上 Office 自带工具栏占掉一整行，还带下载/打印/全屏这些用不上的键；
+     统一用右下角缩放条，正文直接从第一页开始。 */
+  .reader-zoom-surface.is-office .ofv-toolbar,
+  .reader-zoom-surface.is-office .ofv-status { display: none !important; }
+  .reader-zoom-float {
+    position: absolute;
+    right: 7px;
+    bottom: calc(24px + env(safe-area-inset-bottom));
+    z-index: 4;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 1px;
+    padding: 4px;
+    border: 1px solid rgba(31, 45, 58, .08);
+    border-radius: 19px;
+    background: rgba(255, 255, 255, .94);
+    box-shadow: 0 4px 16px rgba(27, 39, 51, .14);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+  }
+  .reader-zoom-float button {
+    width: 34px;
+    height: 34px;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    border-radius: 15px;
+    background: transparent;
+    color: #5f6b78;
+    touch-action: manipulation;
+  }
+  .reader-zoom-float button:active { background: #edf2f7; }
+  .reader-zoom-float .reader-zoom-value {
+    width: 40px;
+    height: 24px;
+    border-radius: 12px;
+    font-size: 10px;
+    font-weight: 600;
+    color: #66717d;
+    letter-spacing: -.2px;
+  }
+}
+

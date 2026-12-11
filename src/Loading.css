@@ -69,40 +69,63 @@
   45% { opacity: 1; transform: translateY(-24%); }
 }
 
-/* ---------- book：书页翻动（大文件等待） ---------- */
+/* ---------- book：摊开的书，右页往书脊翻（大文件等待） ---------- */
 .loading-book {
-  position: relative;
-  width: calc(var(--loading-size) * .92);
-  height: calc(var(--loading-size) * .72);
-  perspective: 70px;
+  width: calc(var(--loading-size) * 1.16);
+  height: calc(var(--loading-size) * .9);
+  display: inline-flex;
 }
 
-.loading-book i {
-  position: absolute;
-  inset: 0;
-  border: 2px solid currentColor;
-  border-radius: var(--wr-radius-s) var(--wr-radius-m) var(--wr-radius-m) var(--wr-radius-s);
+.loading-book svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
 }
 
-.loading-book i::after {
-  content: '';
-  position: absolute;
-  left: 50%;
-  top: 0;
-  bottom: 0;
-  width: 1.5px;
-  background: currentColor;
-  opacity: .22;
-}
-
-.loading-book i:nth-child(2) {
+.loading-book-page {
+  transform-box: fill-box;
   transform-origin: left center;
-  animation: loading-page 1.6s ease-in-out infinite;
+  animation: loading-page 1.8s ease-in-out infinite;
 }
 
+/* 右页向书脊合拢再摊开，中段压暗一点，像纸翻过去的背面 */
 @keyframes loading-page {
-  0%, 100% { transform: rotateY(0deg); opacity: 1; }
-  52% { transform: rotateY(-58deg); opacity: .78; }
+  0%, 100% { transform: scaleX(1) skewY(0deg); opacity: 1; }
+  50% { transform: scaleX(.16) skewY(2deg); opacity: .55; }
+}
+
+/* ---------- 全站唯一等待层：一张居中卡片，不再有整条白色横幅 ----------
+   所有格式共用；颜色只在这里定一次（绿色），任何格式都不许自己再定义。 */
+.zlk-opening {
+  position: fixed;
+  inset: 0;
+  z-index: 240;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(251, 248, 243, .72);
+  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(3px);
+  color: var(--zlk-loading-color, #5b7462);
+}
+
+.zlk-opening-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 26px 34px;
+  border-radius: 18px;
+  background: #fff;
+  box-shadow: 0 12px 40px rgba(20, 25, 30, .16);
+  color: var(--zlk-loading-color, #5b7462);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: .02em;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .zlk-opening { -webkit-backdrop-filter: none; backdrop-filter: none; background: rgba(251, 248, 243, .92); }
 }
 
 /* 统一的等待块：指示器 + 一句状态 */

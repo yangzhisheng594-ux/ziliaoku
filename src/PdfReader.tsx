@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, Highlighter, List, Maximize, Minus, MousePointer2, Pen, Plus, RotateCcw, Eraser } from 'lucide-react'
 import * as pdfjs from 'pdfjs-dist'
 import worker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { AnnotationLayer, AnnotationControls, type AnnotationTool } from './AnnotationLayer'
-import { Loading } from './Loading'
+import { OpeningOverlay } from './Loading'
 import { defaultReaderMode, nextPageTarget, prevPageTarget, spreadPagesFor, spreadStartFor, type ReaderMode } from './lib/pdfReaderLayout'
 pdfjs.GlobalWorkerOptions.workerSrc = worker
 
@@ -25,6 +25,14 @@ function pdfErrorText(raw: string) {
 }
 type Box = { x: number; y: number; w: number; h: number }
 const FILL_KEY = 'ziliaoku-reader-fill'
+/* 舞台内边距的唯一口径（和 WeReadAlign.css 里的 .pdf-reader .pdf-stage 一致）：
+   上 56 = 悬浮工具栏 42 + 14 呼吸；下 76 = 缩放竖条；左右 12。
+   这里按「扣掉内边距后的可用区」算页面尺寸，否则 100% 就是贴顶、左右各切一截。 */
+const STAGE_PAD_X = 8
+const STAGE_PAD_TOP = 52
+const STAGE_PAD_BOTTOM = 70
+const SPREAD_GAP = 12
+const STAGE_FIT_W = (stageWidth: number) => Math.max(120, stageWidth - STAGE_PAD_X * 2)
 const MODES: ReaderMode[] = ['single', 'double', 'scroll']
 
 const tools: { id: AnnotationTool; label: string; icon: typeof Pen }[] = [
@@ -111,25 +119,39 @@ function PageCanvas({ pdf, index, width, documentId, tool, color, strokeWidth, o
   useEffect(() => {
     let live = true
     let render: pdfjs.RenderTask | undefined
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let painted = false
     void (async () => {
       const target = await pdf.getPage(index)
       if (!live || !canvas.current) return
       const element = canvas.current
       const base = target.getViewport({ scale: 1 })
-      const cssWidth = Math.max(240, Math.round(width))
-      const dpr = Math.min(devicePixelRatio, 2)
-      const viewport = target.getViewport({ scale: (cssWidth / base.width) * dpr })
-      element.width = viewport.width
-      element.height = viewport.height
+      // 双页在手机上每页只有 150 多 CSS px；以前这里硬卡 240，
+      // 两页加起来 492 一定比 390 的屏幕宽，右页被裁掉、横滑又翻不动。
+      const cssWidth = Math.max(120, Math.round(width))
+      // 捏合时宽度每帧都在变：先把已有位图按新宽度拉伸（CSS 改尺寸，不重画），
+      // 画面立刻跟手；停手 110ms 后才真正按新分辨率重渲染一次。
+      // 老写法是每个 move 都 pdf.js 重画整页，双页就是每帧两次全页栅格化 → 卡。
       element.style.width = `${cssWidth}px`
       element.style.height = 'auto'
-      render = target.render({ canvas: element, viewport })
-      await render.promise
+      const paint = () => {
+        if (!live) return
+        const dpr = Math.min(devicePixelRatio, 2)
+        const viewport = target.getViewport({ scale: (cssWidth / base.width) * dpr })
+        element.width = viewport.width
+        element.height = viewport.height
+        element.style.height = 'auto'
+        render = target.render({ canvas: element, viewport })
+        painted = true
+        void render.promise.catch(() => { /* 取消/失败都保持上一张位图 */ })
+      }
+      if (!painted && !element.width) paint()
+      else timer = setTimeout(paint, 110)
     })().catch(error => {
       const name = (error as { name?: string } | null)?.name
       if (live && name !== 'RenderingCancelledException') console.error('PDF 页面渲染失败', index, String(error))
     })
-    return () => { live = false; render?.cancel() }
+    return () => { live = false; if (timer) clearTimeout(timer); render?.cancel() }
   }, [pdf, index, width])
   return <AnnotationLayer documentId={documentId} page={index} tool={tool} color={color} width={strokeWidth} onInteract={onInteract}><canvas ref={canvas} /></AnnotationLayer>
 }
@@ -170,6 +192,14 @@ export function PdfReader({ blob, documentId, onProgress }: { blob: Blob; docume
   const setMode = useCallback((next: ReaderMode) => {
     interacted.current = true
     setModeState(next)
+    // 换版式后页面的宽高都变了，旧 scrollTop 会落在新布局的中间（双页尤其明显：
+    // 一进双页就直接是半页，上面一截看不到）。版式切换一律回到当前页顶部。
+    requestAnimationFrame(() => {
+      const element = stage.current
+      if (!element) return
+      element.scrollTop = 0
+      element.scrollLeft = 0
+    })
   }, [])
   const [activeTool, setActiveTool] = useState<AnnotationTool>('select')
   // 最后一笔落在哪一页：双页模式撤销/清空都作用于这一页，不能再拿左页页码顶替（A02）
@@ -209,6 +239,66 @@ export function PdfReader({ blob, documentId, onProgress }: { blob: Blob; docume
     if (mode === 'scroll') scrollToPage(target)
     setPage(mode === 'double' ? spreadStartFor(target, total) : target)
   }, [total, mode])
+  /**
+   * 缩放锚点：只有一份实现——比例锚。
+   *
+   * 页面宽度和 zoom 成正比，所以「放大后该滚到哪」不用等重排完再补：
+   *   scroll' = (scroll + 手指 - 内容起点) × 比例 + 内容起点' - 手指
+   * 在 useLayoutEffect 里、浏览器绘制之前写一次就位。
+   *
+   * 以前是「先 setZoom 画一帧，再用 rAF + 定时器一点点把滚动拉回去」：
+   * 用户先看到内容跳到左上角，再被拽回来——双页最明显，因为 flex 安全居中
+   * 在内容超过舞台的瞬间会从居中切成顶对齐，那一段位移增量法永远补不回来。
+   */
+  const ratioAnchor = useRef<{ fx: number; fy: number; scrollLeft: number; scrollTop: number; startX: number; startY: number; r: number } | null>(null)
+  /** 缩放刚发生、页面宽度还在异步重算的这段时间：禁止「自动居中内容」插一脚，否则会把锚点拽走 */
+  const zoomSettling = useRef(false)
+  useLayoutEffect(() => {
+    const anchor = ratioAnchor.current
+    const stageElement = stage.current
+    if (!anchor || !stageElement) return
+    const selector = mode === 'double' ? '.pdf-spread' : mode === 'scroll' ? '.pdf-scroll' : '.pdf-page-wrap'
+    const target = stageElement.querySelector<HTMLElement>(selector)
+    if (!target) { ratioAnchor.current = null; return }
+    const stageRect = stageElement.getBoundingClientRect()
+    const rect = target.getBoundingClientRect()
+    // 新布局下内容在滚动坐标系里的起点（居中时 > 0，超出时就是内边距）
+    const startX = rect.left - stageRect.left + stageElement.scrollLeft
+    const startY = rect.top - stageRect.top + stageElement.scrollTop
+    stageElement.scrollLeft = (anchor.scrollLeft + anchor.fx - anchor.startX) * anchor.r + startX - anchor.fx
+    stageElement.scrollTop = (anchor.scrollTop + anchor.fy - anchor.startY) * anchor.r + startY - anchor.fy
+    // 留到下一帧再清：同一批 effect 里的其它逻辑还要靠它判断「这次是缩放，别居中」
+    requestAnimationFrame(() => { ratioAnchor.current = null })
+  }, [zoom, mode])
+  const zoomTo = (next: number, clientX?: number, clientY?: number) => {
+    const value = Math.max(50, Math.min(180, next))
+    if (value === zoom) return
+    const stageElement = stage.current
+    const selector = mode === 'double' ? '.pdf-spread' : mode === 'scroll' ? '.pdf-scroll' : '.pdf-page-wrap'
+    const target = stageElement?.querySelector<HTMLElement>(selector)
+    if (stageElement && target) {
+      const stageRect = stageElement.getBoundingClientRect()
+      const rect = target.getBoundingClientRect()
+      if (rect.width > 1 && rect.height > 1) {
+        ratioAnchor.current = {
+          fx: (typeof clientX === 'number' ? clientX : stageRect.left + stageElement.clientWidth / 2) - stageRect.left,
+          fy: (typeof clientY === 'number' ? clientY : stageRect.top + stageElement.clientHeight / 2) - stageRect.top,
+          scrollLeft: stageElement.scrollLeft,
+          scrollTop: stageElement.scrollTop,
+          startX: rect.left - stageRect.left + stageElement.scrollLeft,
+          startY: rect.top - stageRect.top + stageElement.scrollTop,
+          r: value / zoom,
+        }
+      }
+    }
+    zoomSettling.current = true
+    window.setTimeout(() => { zoomSettling.current = false }, 1200)
+    setZoom(value)
+  }
+  // 翻页 / 换版式时丢掉旧锚点，别把新页面硬拽回上一屏的位置
+  useEffect(() => {
+    ratioAnchor.current = null
+  }, [page, mode])
   // 双页的一屏两页：上一屏 / 下一屏都按「屏」走，不再一页一页挪
   const nextTarget = nextPageTarget(mode, page, total)
   const prevTarget = prevPageTarget(mode, page)
@@ -230,36 +320,94 @@ export function PdfReader({ blob, documentId, onProgress }: { blob: Blob; docume
   /** 单页 / 双页：猛力横滑整屏翻页。双页一次两页，连续滚动不抢手势。
    *  手指往左划 = 下一屏（跟微信读书、GoodNotes 一致），往右划 = 上一屏。 */
   const swipeStart = useRef<{ x: number; y: number; lastX: number; lastY: number; time: number } | null>(null)
-  const onStagePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
-    interacted.current = true
-    if (mode === 'scroll' || !pdf) return
-    const target = event.target as HTMLElement
-    if (target.closest('button, input, textarea, .annotation-overlay:not(.is-idle)')) return
-    event.currentTarget.setPointerCapture(event.pointerId)
-    swipeStart.current = { x: event.clientX, y: event.clientY, lastX: event.clientX, lastY: event.clientY, time: performance.now() }
+  // 双指缩放：记录起手两指距离和当时比例，移动时按比例跟手。
+  const pinchStart = useRef<{ distance: number; zoom: number } | null>(null)
+  const touchDistance = (touches: React.TouchList) => {
+    const first = touches[0]
+    const second = touches[1]
+    if (!first || !second) return 0
+    return Math.hypot(second.clientX - first.clientX, second.clientY - first.clientY)
   }
-  const onStagePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+  const beginSwipe = (x: number, y: number) => {
+    swipeStart.current = { x, y, lastX: x, lastY: y, time: performance.now() }
+  }
+  const moveSwipe = (x: number, y: number) => {
     const start = swipeStart.current
     if (!start) return
-    start.lastX = event.clientX
-    start.lastY = event.clientY
+    start.lastX = x
+    start.lastY = y
   }
-  const finishSwipe = () => {
+  const finishSwipe = (endX?: number, endY?: number) => {
     const start = swipeStart.current
     swipeStart.current = null
     if (!start || mode === 'scroll') return
     // 用最后一次移动的坐标：浏览器中途把手指信号收走（pointercancel）时，事件坐标可能是 0
-    const dx = start.lastX - start.x
-    const dy = start.lastY - start.y
+    const dx = (typeof endX === 'number' ? endX : start.lastX) - start.x
+    const dy = (typeof endY === 'number' ? endY : start.lastY) - start.y
     const elapsed = Math.max(1, performance.now() - start.time)
     const stageElement = stage.current
     // 放大后页面本身比屏幕宽，横滑优先用来平移，不抢翻页。
     // 只认「真的放大了」：双页模式一屏两页天生比舞台宽，以前这条把双页的滑动整段吞掉了
     if (zoom > 100 && stageElement && stageElement.scrollWidth > stageElement.clientWidth + 8) return
-    const strong = Math.abs(dx) > 64 && Math.abs(dx) > Math.abs(dy) * 1.4 && Math.abs(dx) / elapsed > 0.22
+    const strong = Math.abs(dx) > 42 && Math.abs(dx) > Math.abs(dy) * 1.1 && (Math.abs(dx) / elapsed > 0.12 || Math.abs(dx) > 96)
     if (!strong) return
     if (dx < 0 && canNext) go(nextTarget)
     else if (dx > 0 && canPrev) go(prevTarget)
+  }
+  const canStartSwipe = (target: EventTarget | null) => {
+    if (!pdf || mode === 'scroll') return false
+    return !(target as HTMLElement | null)?.closest('button, input, textarea, .annotation-overlay:not(.is-idle)')
+  }
+  const onStagePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    interacted.current = true
+    // 触摸交给下面的 touch 事件，pointer 只处理鼠标/触控笔，避免同一次滑动翻两页
+    if (event.pointerType === 'touch' || !canStartSwipe(event.target)) return
+    event.currentTarget.setPointerCapture(event.pointerId)
+    beginSwipe(event.clientX, event.clientY)
+  }
+  const onStagePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === 'touch') return
+    moveSwipe(event.clientX, event.clientY)
+  }
+  const onStageTouchStart = (event: React.TouchEvent<HTMLDivElement>) => {
+    interacted.current = true
+    // 两指按下先进入缩放，别再当横滑翻页
+    if (event.touches.length >= 2) {
+      pinchStart.current = { distance: Math.max(1, touchDistance(event.touches)), zoom }
+      swipeStart.current = null
+      return
+    }
+    if (!canStartSwipe(event.target)) return
+    const touch = event.touches[0]
+    if (touch) beginSwipe(touch.clientX, touch.clientY)
+  }
+  const onStageTouchMove = (event: React.TouchEvent<HTMLDivElement>) => {
+    // 双指缩放：按两指距离相对起手距离换比例，50%–180% 与按钮同一区间
+    if (event.touches.length >= 2 && pinchStart.current) {
+      const distance = touchDistance(event.touches)
+      if (distance > 0) {
+        const next = Math.max(50, Math.min(180, Math.round(pinchStart.current.zoom * distance / pinchStart.current.distance)))
+        const first = event.touches[0]
+        const second = event.touches[1]
+        if (next !== zoom && first && second) zoomTo(next, (first.clientX + second.clientX) / 2, (first.clientY + second.clientY) / 2)
+      }
+      return
+    }
+    const touch = event.touches[0]
+    if (touch) moveSwipe(touch.clientX, touch.clientY)
+  }
+  const onStageTouchEnd = (event: React.TouchEvent<HTMLDivElement>) => {
+    // 缩放收尾：两指里抬起一根时不要顺手触发翻页
+    if (pinchStart.current) {
+      if (event.touches.length < 2) pinchStart.current = null
+      return
+    }
+    const touch = event.changedTouches[0]
+    finishSwipe(touch?.clientX, touch?.clientY)
+  }
+  const cancelStageTouch = () => {
+    pinchStart.current = null
+    finishSwipe()
   }
 
   /** 提交 PDF 密码：对了 pdfjs 继续解析；错了它会再回调 onPassword 并把错误提示打开 */
@@ -425,15 +573,17 @@ export function PdfReader({ blob, documentId, onProgress }: { blob: Blob; docume
     void (async () => {
       const target = await pdf.getPage(page)
       const base = target.getViewport({ scale: 1 })
-      const fit = Math.min((box.w - 4) / base.width, (box.h - 4) / base.height)
+      // 舞台有内边距（上 56 给悬浮工具栏、下 76 给缩放条、左右 12）。以前按 clientWidth/Height
+      // 直接算「适应窗口」，页面实际比可视区还大一圈，一打开就贴顶、左右被切。
+      const fit = Math.min(STAGE_FIT_W(box.w) / base.width, (box.h - STAGE_PAD_TOP - STAGE_PAD_BOTTOM) / base.height)
       const bounds = contentFit ? await measureContent(pdf, page) : null
       if (!live) return
       let magnify = 1
       if (bounds && bounds.w > 0.05 && bounds.h > 0.05) {
         const pageW = fit * base.width
         const pageH = fit * base.height
-        const widthRatio = (box.w - 10) / Math.max(1, pageW * bounds.w)
-        const heightRatio = (box.h - 10) / Math.max(1, pageH * bounds.h)
+        const widthRatio = STAGE_FIT_W(box.w) / Math.max(1, pageW * bounds.w)
+        const heightRatio = (box.h - STAGE_PAD_TOP - STAGE_PAD_BOTTOM) / Math.max(1, pageH * bounds.h)
         magnify = Math.max(1, Math.min(2.6, Math.min(widthRatio, heightRatio)))
       }
       centerBounds.current = bounds
@@ -443,7 +593,8 @@ export function PdfReader({ blob, documentId, onProgress }: { blob: Blob; docume
   }, [pdf, page, zoom, box.w, box.h, contentFit, measureContent])
 
   useEffect(() => {
-    if (mode === 'single' && singleWidth) centerOnContent(centerBounds.current)
+    // 缩放有自己的锚点校正；再让「居中内容」插一脚会把用户正在看的位置拽走
+    if (mode === 'single' && singleWidth && !ratioAnchor.current && !zoomSettling.current) centerOnContent(centerBounds.current)
   }, [singleWidth, page, mode, centerOnContent])
 
   // 缩略图栏：渲染全部页面占位，canvas 进入可视区才真正渲染（IntersectionObserver 懒加载）。
@@ -531,9 +682,9 @@ export function PdfReader({ blob, documentId, onProgress }: { blob: Blob; docume
   if (error) return <div className="pdf-reader"><p role="alert">{pdfErrorText(error)}</p></div>
   const pageProps: PageProps | null = pdf ? { pdf, documentId, tool: activeTool, color, strokeWidth } : null
   const spread = mode === 'double' && pdf ? spreadPagesFor(page, pdf.numPages) : []
-  const doubleWidth = Math.round(((box.w - 4) / 2 - 6) * zoom / 100)
-  const scrollWidth = Math.round((box.w - 4) * zoom / 100)
-  return <div className={`pdf-reader mode-${mode}${showThumbs ? '' : ' thumbs-hidden'}${contentFit && zoom === 100 && mode === 'single' ? ' is-fillfit' : ''}`}>
+  const doubleWidth = Math.round((STAGE_FIT_W(box.w) - SPREAD_GAP) / 2 * zoom / 100)
+  const scrollWidth = Math.round(STAGE_FIT_W(box.w) * zoom / 100)
+  return <div className={`pdf-reader mode-${mode}${showThumbs ? '' : ' thumbs-hidden'}${contentFit && zoom === 100 && mode === 'single' ? ' is-fillfit' : ''}${zoom > 100 ? ' is-zoomed' : ''}`}>
     {needPassword && <div className="pdf-password-gate" role="dialog" aria-modal="true" aria-label="输入 PDF 密码">
       <div className="pdf-password-card">
         <b>这份 PDF 设了打开密码</b>
@@ -543,7 +694,7 @@ export function PdfReader({ blob, documentId, onProgress }: { blob: Blob; docume
         <button className="button" disabled={!passwordInput} onClick={submitPassword}>打开</button>
       </div>
     </div>}
-    {loading && !needPassword && <div className="pdf-loading"><Loading variant="book" size="lg" label="正在打开课件" /><b>正在打开课件</b><small>正在准备页面</small></div>}
+    {loading && !needPassword && <OpeningOverlay />}
     <aside className="pdf-thumbnails" ref={thumbs} aria-label="页面预览" />
     <div className="pdf-workspace">
       <header className="pdf-toolbar">
@@ -564,18 +715,25 @@ export function PdfReader({ blob, documentId, onProgress }: { blob: Blob; docume
           <button className="pdf-page-step" aria-label="下一页" disabled={!canNext} onClick={() => go(nextTarget)}><ChevronRight size={18} /></button>
         </div>
         <div className="pdf-mode-switch" role="tablist" aria-label="页面布局">{([['single', '单页'], ['double', '双页'], ['scroll', '连续滚动']] as [ReaderMode, string][]).map(([id, label]) => <button key={id} role="tab" aria-selected={mode === id} className={mode === id ? 'active' : ''} onClick={() => setMode(id)}>{label}</button>)}</div>
-        <div className="pdf-zoom"><button aria-label="缩小" onClick={() => setZoom(value => Math.max(50, value - 10))}><Minus size={15} /></button><span title={mode === 'single' ? '100% = 填满内容' : '100% = 页宽等于舞台宽'}>{zoom === 100 ? (mode === 'single' ? (contentFit ? '填满' : '整页') : '页宽') : `${zoom}%`}</span><button aria-label="放大" onClick={() => setZoom(value => Math.min(180, value + 10))}><Plus size={15} /></button><button aria-label="适应窗口" title="回到 100%" onClick={() => setZoom(100)}><RotateCcw size={15} /></button></div>
-        <button className="pdf-thumbs-toggle" aria-label="内容填满" aria-pressed={contentFit} title={contentFit ? '按内容填满' : '整页显示'} onClick={() => setContentFit(value => !value)}><Maximize size={15} /></button>
-        <button className="pdf-thumbs-toggle" aria-label="页面缩略图" aria-pressed={showThumbs} title="页面缩略图" onClick={() => setShowThumbs(value => !value)}><List size={15} /></button>
+        <div className="pdf-zoom"><button aria-label="缩小" onClick={() => zoomTo(zoom - 10)}><Minus size={15} /></button><span title={mode === 'single' ? '100% = 填满内容' : '100% = 页宽等于舞台宽'}>{zoom === 100 ? (mode === 'single' ? (contentFit ? '填满' : '整页') : '页宽') : `${zoom}%`}</span><button aria-label="放大" onClick={() => zoomTo(zoom + 10)}><Plus size={15} /></button><button aria-label="适应窗口" title="回到 100%" onClick={() => zoomTo(100)}><RotateCcw size={15} /></button></div>
+        <button className="pdf-thumbs-toggle pdf-fit-toggle" aria-label="内容填满" aria-pressed={contentFit} title={contentFit ? '按内容填满' : '整页显示'} onClick={() => setContentFit(value => !value)}><Maximize size={15} /></button>
+        <button className="pdf-thumbs-toggle pdf-thumb-toggle" aria-label="页面缩略图" aria-pressed={showThumbs} title="页面缩略图" onClick={() => setShowThumbs(value => !value)}><List size={15} /></button>
       </header>
       <div className="pdf-stage" ref={stage} onScroll={mode === 'scroll' ? onStageScroll : undefined}
         onWheel={() => { interacted.current = true }}
-        onPointerDown={onStagePointerDown} onPointerMove={onStagePointerMove} onPointerUp={finishSwipe} onPointerCancel={finishSwipe}>
+        onPointerDown={onStagePointerDown} onPointerMove={onStagePointerMove} onPointerUp={() => finishSwipe()} onPointerCancel={() => finishSwipe()}
+        onTouchStart={onStageTouchStart} onTouchMove={onStageTouchMove} onTouchEnd={onStageTouchEnd} onTouchCancel={cancelStageTouch}>
         {mode !== 'scroll' && <button className="pdf-side-button left" aria-label="上一页" disabled={!canPrev} onClick={() => go(prevTarget)}><ChevronLeft size={23} /></button>}
         {pdf && pageProps && mode === 'single' && singleWidth > 0 && <div className="pdf-page-wrap"><PageCanvas key={page} index={page} width={singleWidth} {...pageProps} onInteract={() => setAnnotPage(page)} /></div>}
         {pdf && pageProps && mode === 'double' && box.w > 0 && <div className="pdf-spread" data-pages={spread.join(',')}>{spread.map(index => <div className="pdf-page-wrap" key={index}><PageCanvas index={index} width={doubleWidth} {...pageProps} onInteract={() => setAnnotPage(index)} /></div>)}</div>}
         {pdf && pageProps && mode === 'scroll' && box.w > 0 && <div className="pdf-scroll" data-count={pdf.numPages}>{Array.from({ length: pdf.numPages }, (_, index) => <ScrollPage key={index + 1} index={index + 1} ratio={ratios[index] ?? 0.707} width={scrollWidth} {...pageProps} onInteract={() => setAnnotPage(index + 1)} />)}</div>}
         {mode !== 'scroll' && <button className="pdf-side-button right" aria-label="下一页" disabled={!canNext} onClick={() => go(nextTarget)}><ChevronRight size={23} /></button>}
+      </div>
+      <div className="pdf-zoom-float" role="group" aria-label="页面缩放">
+        <button type="button" aria-label="放大" title="放大" onClick={() => zoomTo(zoom + 10)}><Plus size={16} /></button>
+        <button type="button" className="pdf-zoom-float-value" aria-label="恢复 100%" title="点一下回到 100%" onClick={() => zoomTo(100)}>{zoom}%</button>
+        <button type="button" aria-label="缩小" title="缩小" onClick={() => zoomTo(zoom - 10)}><Minus size={16} /></button>
+        <button type="button" className={`pdf-zoom-fit${contentFit ? ' active' : ''}`} aria-label={contentFit ? '切换为整页显示' : '切换为内容填满'} aria-pressed={contentFit} title={contentFit ? '当前按内容填满，点按显示整页' : '当前整页显示，点按填满内容'} onClick={() => setContentFit(value => !value)}><Maximize size={15} /></button>
       </div>
       <div className="pdf-bottom-controls">
         <div className="pdf-tools" role="toolbar" aria-label="批注工具">{tools.map(({ id, label, icon: Icon }) => <button key={id} title={label} aria-label={label} aria-pressed={activeTool === id} className={`pdf-tool-button${activeTool === id ? ' active' : ''}`} onClick={() => setActiveTool(id)}><Icon size={17} /></button>)}</div>

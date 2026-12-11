@@ -97,6 +97,18 @@ export async function pdfReaderGate(ctx = {}) {
     }
     await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: box.x + dx, y: box.y + dy, button: 'left', buttons: 0, clickCount: 1 })
   }
+  // 真触摸：CDP 的 touch 事件走 WebView 同一条 pointer/touch 路径，能抓到 mouse 测不出的 touch-action 吞手势
+  const touchSwipeStage = async (dx, dy = 0) => {
+    const box = await cdp.evaluate(`(() => { const r = document.querySelector('.pdf-stage')?.getBoundingClientRect(); return r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null })()`)
+    if (!box) throw new Error('找不到 .pdf-stage')
+    const point = (x, y) => ({ x, y, id: 1, radiusX: 12, radiusY: 12, force: 1 })
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point(box.x, box.y)] })
+    for (let step = 1; step <= 6; step += 1) {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [point(box.x + (dx * step) / 6, box.y + (dy * step) / 6)] })
+      await sleep(16)
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  }
   try {
     await waitHttp(`http://127.0.0.1:${previewPort}/`)
     const launched = launchChrome({ chromePath, port: chromePort, url: `http://127.0.0.1:${previewPort}/`, width: 1280, height: 800 })
@@ -239,6 +251,38 @@ export async function pdfReaderGate(ctx = {}) {
     const afterTyping = await currentPage()
     await cdp.evaluate(`document.querySelector('#gate-typing')?.remove()`)
     add('文本框里空格不翻页', typed === 'a ' && afterTyping === beforeTyping, `文本框输入「${typed}」，页码 ${beforeTyping} → ${afterTyping}`)
+
+    // 真触摸横滑：手机上报的「单页/双页左滑右滑翻不动」必须在这里能复现并守住
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
+    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 })
+    await sleep(800)
+    const touchSingleBefore = await currentPage()
+    await touchSwipeStage(-240)
+    const touchSingleAfter = await waitUntil(async () => { const value = await currentPage(); return value === touchSingleBefore + 1 ? value : null }, { timeout: 8000, label: '单页触摸左滑' }).catch(error => ({ error }))
+    add('单页触摸左滑', !touchSingleAfter.error, touchSingleAfter.error ? `没翻页：${touchSingleAfter.error.message.slice(0, 120)}` : `${touchSingleBefore} → ${touchSingleAfter}`)
+    await touchSwipeStage(240)
+    const touchSingleBack = await waitUntil(async () => { const value = await currentPage(); return value === touchSingleBefore ? value : null }, { timeout: 8000, label: '单页触摸右滑' }).catch(error => ({ error }))
+    add('单页触摸右滑', !touchSingleBack.error, touchSingleBack.error ? `没翻回去：${touchSingleBack.error.message.slice(0, 120)}` : `回到 ${touchSingleBack}`)
+
+    await clickTab('双页')
+    const touchSpread = await waitUntil(async () => {
+      const value = await cdp.evaluate(`document.querySelector('.pdf-spread')?.dataset.pages || ''`)
+      return value || null
+    }, { timeout: 12000, label: '触摸测试双页布局' })
+    await touchSwipeStage(-240)
+    const touchSpreadNext = await waitUntil(async () => {
+      const value = await cdp.evaluate(`document.querySelector('.pdf-spread')?.dataset.pages || ''`)
+      return value && value !== touchSpread ? value : null
+    }, { timeout: 8000, label: '双页触摸左滑' }).catch(error => ({ error }))
+    add('双页触摸左滑', !touchSpreadNext.error, touchSpreadNext.error ? `没换屏：${touchSpreadNext.error.message.slice(0, 120)}` : `${touchSpread} → ${touchSpreadNext}`)
+    await touchSwipeStage(240)
+    const touchSpreadBack = await waitUntil(async () => {
+      const value = await cdp.evaluate(`document.querySelector('.pdf-spread')?.dataset.pages || ''`)
+      return value === touchSpread ? value : null
+    }, { timeout: 8000, label: '双页触摸右滑' }).catch(error => ({ error }))
+    add('双页触摸右滑', !touchSpreadBack.error, touchSpreadBack.error ? `没翻回去：${touchSpreadBack.error.message.slice(0, 120)}` : `回到 ${touchSpread}`)
+    await cdp.screenshot(join(outDir, 'pdf-touch-mobile.png'))
+
     add('控制台', consoleErrors.length === 0, consoleErrors.length ? consoleErrors.slice(0, 3).join('；') : '0 错误')
   } catch (error) {
     add('流程异常', false, error.message)
@@ -253,7 +297,7 @@ export async function pdfReaderGate(ctx = {}) {
     status: failed.length ? 'fail' : 'pass',
     detail: `${checks.filter(check => check.ok).length}/${checks.length} 项通过${failed.length ? `，未过：${failed.map(check => `${check.name}（${check.detail}）`).join('；')}` : ''}`,
     metrics: { ...metrics, checks },
-    artifacts: ['pdf-single.png', 'pdf-scroll-bottom.png', 'pdf-double.png'].filter(file => !failed.length || file !== 'pdf-double.png').map(file => relative(ROOT, join(outDir, file))),
+    artifacts: ['pdf-single.png', 'pdf-scroll-bottom.png', 'pdf-double.png', 'pdf-touch-mobile.png'].filter(file => !failed.length || file !== 'pdf-double.png').map(file => relative(ROOT, join(outDir, file))),
   }
 }
 

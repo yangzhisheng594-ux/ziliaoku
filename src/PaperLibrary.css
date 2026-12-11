@@ -166,12 +166,12 @@
   position: absolute;
   top: -10px;
   right: 4px;
-  font-family: var(--wr-font-serif, serif);
+  font-family: var(--wr-font-ui);
   font-size: 82px;
   line-height: 1;
-  font-weight: 700;
+  font-weight: 650;
   opacity: .16;
-  letter-spacing: -.08em;
+  letter-spacing: -.05em;
 }
 .paper-cover-lines {
   position: absolute;
@@ -822,32 +822,33 @@
 .paper-doc-art {
   --paper-accent: #2563eb;
   position: relative; width: 100%; height: 100%; min-height: 0; overflow: hidden;
-  border-radius: 13px; background: var(--paper-accent);
-  box-shadow: 0 5px 16px rgba(24, 38, 58, .12);
+  border: 1px solid var(--wr-line); border-radius: 13px; background: var(--wr-paper);
+  box-shadow: 0 2px 8px rgba(35, 32, 26, .06);
 }
 .paper-doc-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .paper-doc-art-fallback {
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-  background: linear-gradient(145deg, color-mix(in srgb, var(--paper-accent) 76%, #fff), var(--paper-accent));
+  background: color-mix(in srgb, var(--paper-accent) 7%, var(--wr-paper));
 }
-.paper-doc-art-fallback span { color: rgba(255,255,255,.9); font-size: clamp(42px, 12vw, 76px); font-weight: 500; line-height: 1; letter-spacing: -.08em; }
-.paper-doc-art-fallback i { position: absolute; left: 13%; right: 13%; bottom: 22%; height: 1px; background: rgba(255,255,255,.34); transform: rotate(-9deg); }
+.paper-doc-art-fallback span { color: color-mix(in srgb, var(--paper-accent) 64%, #59564f); font-size: clamp(42px, 12vw, 76px); font-weight: 600; line-height: 1; letter-spacing: -.04em; }
+.paper-doc-art-fallback i { position: absolute; left: 13%; right: 13%; bottom: 22%; height: 1px; background: color-mix(in srgb, var(--paper-accent) 23%, transparent); transform: rotate(-9deg); }
 .paper-doc-format {
   position: absolute; top: 9px; left: 9px; padding: 2px 6px; border-radius: 5px;
-  background: rgba(255,255,255,.84); color: var(--paper-accent); font-size: 9px; font-weight: 500;
+  border: 1px solid color-mix(in srgb, var(--paper-accent) 18%, var(--wr-line));
+  background: rgba(255, 255, 255, .82); color: color-mix(in srgb, var(--paper-accent) 74%, #4c4a44); font-size: 9px; font-weight: 500;
 }
 .paper-doc-badge {
   position: absolute; top: 9px; right: 9px; padding: 2px 6px; border-radius: 5px;
-  background: rgba(17, 30, 45, .48); color: #fff; font-size: 8px;
+  border: 1px solid var(--wr-line); background: rgba(255, 255, 255, .82); color: var(--wr-text-2); font-size: 8px;
 }
-.paper-doc-badge.is-drill { background: rgba(255,255,255,.72); color: var(--paper-accent); }
+.paper-doc-badge.is-drill { background: rgba(255, 255, 255, .82); color: color-mix(in srgb, var(--paper-accent) 72%, #4c4a44); }
 .paper-doc-art-foot {
   position: absolute; left: 0; right: 0; bottom: 0; padding: 22px 10px 9px;
-  background: linear-gradient(transparent, rgba(10, 18, 30, .74));
-  color: #fff; display: flex; flex-direction: column; gap: 1px;
+  background: linear-gradient(transparent, rgba(251, 250, 247, .96) 52%);
+  color: var(--wr-text); display: flex; flex-direction: column; gap: 1px;
 }
-.paper-doc-art-foot b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 500; }
-.paper-doc-art-foot small { color: rgba(255,255,255,.7); font-size: 9px; }
+.paper-doc-art-foot b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; }
+.paper-doc-art-foot small { color: var(--wr-text-3); font-size: 9px; }
 
 .paper-doc-list { display: flex; flex-direction: column; gap: 8px; }
 .paper-doc-row {
@@ -859,10 +860,11 @@
 .paper-doc-mini {
   --paper-accent: #2563eb;
   flex: none; width: 43px; height: 57px; border-radius: 7px; overflow: hidden;
-  background: var(--paper-accent); display: grid; place-items: center; box-shadow: 0 2px 7px rgba(20,30,45,.12);
+  border: 1px solid color-mix(in srgb, var(--paper-accent) 16%, var(--wr-line));
+  background: color-mix(in srgb, var(--paper-accent) 8%, var(--wr-paper)); display: grid; place-items: center; box-shadow: none;
 }
 .paper-doc-mini img { width: 100%; height: 100%; object-fit: cover; }
-.paper-doc-mini span { color: rgba(255,255,255,.9); font-size: 22px; font-weight: 500; }
+.paper-doc-mini span { color: color-mix(in srgb, var(--paper-accent) 64%, #59564f); font-size: 22px; font-weight: 600; }
 .paper-doc-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .paper-doc-row-main b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 500; }
 .paper-doc-row-main small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--wr-text-3); font-size: 10px; }

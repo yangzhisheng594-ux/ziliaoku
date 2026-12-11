@@ -214,11 +214,27 @@ button, .document-tile, .book-add-tile, .reference-add-book { -webkit-tap-highli
 
 /* 3) 舞台占满阅读区；两条工具栏悬浮，不再吃掉页面高度 */
 .pdf-reader .pdf-workspace { position: relative; }
+/* 舞台是普通块级滚动容器，页面靠 margin:auto 居中。
+   以前 flex + safe center：内容小于舞台时居中，一放大超过舞台就切成顶对齐，
+   竖向瞬间位移上百像素且 scrollTop 已贴 0 补不回来——双页「一放大滑到左上角」就是这么来的。 */
 .pdf-reader .pdf-stage {
   flex: 1; min-height: 0; width: 100%;
-  display: flex; align-items: safe center; justify-content: safe center;
-  overflow: auto; padding: 52px 12px 46px;
+  /* 网格 + align-content:safe center：内容比屏幕矮时在竖直方向居中（双页一打开就在画面中间），
+     内容比屏幕高时 safe 退回 start，从第一页顶开始滚，不会被裁掉上沿。
+     这是全站 .pdf-stage 内边距/对齐的唯一来源，别的文件不要再改 padding。 */
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: safe center;
+  justify-items: center;
+  overflow: auto; padding: 52px 8px 70px;
+  text-align: center;
+  scroll-padding-top: 52px;
+  scroll-padding-bottom: 70px;
 }
+.pdf-reader .pdf-stage > .pdf-page-wrap,
+.pdf-reader .pdf-stage > .pdf-spread,
+.pdf-reader .pdf-stage > .pdf-scroll { margin-left: auto; margin-right: auto; }
+.pdf-reader .pdf-stage > .pdf-spread { width: max-content; }
 .pdf-reader .pdf-toolbar {
   position: absolute; top: 8px; left: 50%; transform: translateX(-50%);
   z-index: 4; height: 42px; flex: 0 0 auto;
@@ -284,7 +300,7 @@ button, .document-tile, .book-add-tile, .reference-add-book { -webkit-tap-highli
 
 /* 6) 小屏：留出底部工具栏与标签栏空间，工具栏仍横向紧凑 */
 @media (max-width: 760px) {
-  .pdf-reader .pdf-stage { padding: 54px 10px 62px; }
+  .pdf-reader .pdf-stage { padding: 52px 8px calc(70px + env(safe-area-inset-bottom)); }
   .pdf-reader .pdf-toolbar { height: 44px; padding: 0 8px; gap: 5px; }
   .pdf-reader .pdf-page-nav { gap: 0; padding: 0; }
   .pdf-reader .pdf-page-nav .pdf-page-step { width: 34px; height: 34px; }

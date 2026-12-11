@@ -82,6 +82,16 @@ export const gates = {
   'recorder-e2e': recorderE2EGate,
   /** PDF 阅读器：双页 / 连续滚动 / 阅读进度 / 键盘翻页必须真的动（以前是有按钮没实现） */
   'pdf-reader': pdfReaderGate,
+  /** 非 PDF 资料缩放：PPT/图片/EPUB/纯文本按钮锚中心、双指锚两指中点 */
+  'reader-zoom': async ctx => {
+    const result = await ctx.run(process.execPath, [join(ctx.root, 'scripts', 'loop', 'check-reader-zoom.mjs')], { timeout: 180000, shell: false, name: 'reader-zoom' })
+    return {
+      status: result.code === 0 ? 'pass' : 'fail',
+      detail: tail(`${result.stdout}\n${result.stderr}`),
+      metrics: { ms: result.ms },
+      artifacts: ['output/reader-zoom/01-ppt-zoom.png', 'output/reader-zoom/02-image-zoom.png', 'output/reader-zoom/03-text-zoom.png', 'output/reader-zoom/04-epub-zoom.png'],
+    }
+  },
   /** 单元测试：vitest（前端纯逻辑）+ Python 连接器 unittest，秒级，回归第一道网 */
   unit: unitGate,
 
@@ -592,8 +602,8 @@ export const gates = {
         })()`)
         const problems = []
         if (pkg.version && !firstHeading.includes(pkg.version)) problems.push(`CHANGELOG 首条「${firstHeading}」不等于 package.json ${pkg.version}`)
-        if (probe.tabs.length !== 5) problems.push(`底部导航 ${probe.tabs.length} 个（应为 5）：${probe.tabs.join('/')}`)
-        if (probe.tabs.join('/') !== '书架/真题/课表/录音/我') problems.push(`底部导航文案为 ${probe.tabs.join('/')}`)
+        if (probe.tabs.length !== 4) problems.push(`底部导航 ${probe.tabs.length} 个（应为 4）：${probe.tabs.join('/')}`)
+        if (probe.tabs.join('/') !== '书架/课表/录音/我') problems.push(`底部导航文案为 ${probe.tabs.join('/')}`)
         if (probe.active !== '书架') problems.push(`默认落地页是「${probe.active}」（应为书架）`)
         if (probe.top < 34) problems.push(`首页首个控件 top=${probe.top}，顶部安全区没留够（应 ≥34）`)
         if (probe.modalText && (!probe.modalText.includes(pkg.version) || probe.modalText.includes('0.6.0'))) problems.push(`更新日志弹窗版本不对：「${probe.modalText}」`)
@@ -605,7 +615,7 @@ export const gates = {
         await cdp.screenshot(file)
         return {
           status: problems.length ? 'fail' : 'pass',
-          detail: problems.length ? problems.join('；') : `${pkg.version}：5 入口（${probe.tabs.join('/')}）、默认书架、顶部安全区 ${probe.top}px、更新日志版本一致、CHANGELOG 对齐`,
+          detail: problems.length ? problems.join('；') : `${pkg.version}：4 入口（${probe.tabs.join('/')}）、默认书架、顶部安全区 ${probe.top}px、更新日志版本一致、CHANGELOG 对齐`,
           metrics: probe,
           artifacts: [relative(root, file)],
         }

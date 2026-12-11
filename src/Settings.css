@@ -95,6 +95,11 @@
   color: var(--wr-text-3);
 }
 
+.settings-row-text .settings-tag {
+  display: inline-block;
+  margin-top: 5px;
+}
+
 .settings-tag {
   flex: none;
   padding: 4px 10px;

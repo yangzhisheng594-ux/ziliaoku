@@ -1,0 +1,141 @@
+/** 真触摸横滑：单页/双页都必须能翻屏；不许只靠按钮和键盘。 */
+import { spawn } from 'node:child_process'
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { launchChrome, waitForPage, connectCdp } from './cdp.mjs'
+
+const ROOT = process.cwd()
+const outDir = join(ROOT, 'output', 'pdf-swipe')
+mkdirSync(outDir, { recursive: true })
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+
+function makePdf(pages = 8) {
+  const objects = []
+  const pageIds = []
+  const add = body => { objects.push(body); return objects.length }
+  const catalog = add('')
+  const pagesId = add('')
+  const fontId = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>')
+  for (let index = 1; index <= pages; index += 1) {
+    const stream = `BT /F1 64 Tf 90 700 Td (PAGE ${index} / ${pages}) Tj ET\n`
+    const contentId = add(`<< /Length ${Buffer.byteLength(stream)} >>\nstream\n${stream}endstream`)
+    pageIds.push(add(`<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 ${fontId} 0 R >> >> /Contents ${contentId} 0 R >>`))
+  }
+  objects[catalog - 1] = `<< /Type /Catalog /Pages ${pagesId} 0 R >>`
+  objects[pagesId - 1] = `<< /Type /Pages /Kids [${pageIds.map(id => `${id} 0 R`).join(' ')}] /Count ${pages} >>`
+  let pdf = '%PDF-1.4\n'
+  const offsets = []
+  objects.forEach((body, index) => { offsets.push(Buffer.byteLength(pdf)); pdf += `${index + 1} 0 obj\n${body}\nendobj\n` })
+  const xref = Buffer.byteLength(pdf)
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`
+  offsets.forEach(offset => { pdf += `${String(offset).padStart(10, '0')} 00000 n \n` })
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root ${catalog} 0 R >>\nstartxref\n${xref}\n%%EOF\n`
+  return Buffer.from(pdf, 'latin1')
+}
+
+async function main() {
+  const port = 4233
+  const chromePort = 9383
+  const preview = spawn('npx', ['vite', 'preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort'], { cwd: ROOT, shell: true, stdio: 'ignore' })
+  let chrome = null
+  let cdp = null
+  try {
+    const deadline = Date.now() + 30000
+    while (Date.now() < deadline) {
+      try { if ((await fetch(`http://127.0.0.1:${port}/`)).ok) break } catch { /* 启动中 */ }
+      await sleep(500)
+    }
+    chrome = launchChrome({ chromePath: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', port: chromePort, url: `http://127.0.0.1:${port}/?platform=android`, width: 390, height: 844 }).child
+    const page = await waitForPage(chromePort, { timeout: 20000 })
+    cdp = await connectCdp(page.webSocketDebuggerUrl)
+    await cdp.send('Runtime.enable')
+    await cdp.send('Page.enable')
+    cdp.on('Page.javascriptDialogOpening', () => { void cdp.send('Page.handleJavaScriptDialog', { accept: true }) })
+    const errors = []
+    cdp.on('Runtime.exceptionThrown', params => errors.push(String(params.exceptionDetails?.exception?.description || params.exceptionDetails?.text).slice(0, 200)))
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true, screenWidth: 390, screenHeight: 844 })
+    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 })
+    await sleep(1200)
+    await cdp.evaluate(`[...document.querySelectorAll('button')].find(b => b.innerText.trim() === '知道了')?.click()`)
+    await sleep(500)
+    for (let i = 0; i < 40; i += 1) {
+      if (await cdp.evaluate(`Boolean(document.querySelector('input[type=file]'))`)) break
+      await sleep(250)
+    }
+    if (!await cdp.evaluate(`Boolean(document.querySelector('input[type=file]'))`)) throw new Error(`页面没加载出文件输入：${(await cdp.evaluate(`document.body.innerText.slice(0,200)`))}`)
+
+    const pdf = makePdf(3)
+    await cdp.evaluate(`(() => {
+      const input = document.querySelector('input[type=file]')
+      const binary = atob(${JSON.stringify(pdf.toString('base64'))})
+      const bytes = new Uint8Array(binary.length)
+      for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i)
+      const transfer = new DataTransfer()
+      transfer.items.add(new File([bytes], '横滑测试-3页.pdf', { type: 'application/pdf' }))
+      input.files = transfer.files
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+      return true
+    })()`)
+    await sleep(2500)
+    await cdp.evaluate(`document.querySelector('.import-confirm-modal .button-primary')?.click()`)
+    await sleep(3000)
+    await cdp.evaluate(`[...document.querySelectorAll('.document-tile')].find(item => /横滑测试/.test(item.innerText))?.click()`)
+    await sleep(4500)
+
+    const read = () => cdp.evaluate(`JSON.stringify({
+      mode: document.querySelector('.pdf-reader')?.className || '',
+      page: document.querySelector('.pdf-page-count input')?.value || '',
+      stage: (() => { const s = document.querySelector('.pdf-stage'); if (!s) return null; const cs = getComputedStyle(s); const r = s.getBoundingClientRect(); return { rect: [Math.round(r.left), Math.round(r.width)], clientWidth: s.clientWidth, scrollWidth: s.scrollWidth, padding: [cs.paddingLeft, cs.paddingRight], boxSizing: cs.boxSizing, touchAction: cs.touchAction, overflowX: cs.overflowX } })(),
+      canvases: document.querySelectorAll('.pdf-stage canvas').length,
+      wraps: [...document.querySelectorAll('.pdf-page-wrap')].map(w => Math.round(w.getBoundingClientRect().width)),
+      canvasCss: [...document.querySelectorAll('.pdf-stage canvas')].map(c => Math.round(c.getBoundingClientRect().width)),
+      spread: (() => { const s = document.querySelector('.pdf-spread'); return s ? { w: Math.round(s.getBoundingClientRect().width), gap: getComputedStyle(s).gap } : null })()
+    })`)
+
+    const swipe = async (fromX, toX, y) => {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: fromX, y, id: 1, radiusX: 6, radiusY: 6, force: 1 }] })
+      const steps = 8
+      for (let i = 1; i <= steps; i += 1) {
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: fromX + (toX - fromX) * i / steps, y, id: 1, radiusX: 6, radiusY: 6, force: 1 }] })
+        await sleep(16)
+      }
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+      await sleep(500)
+    }
+
+    const mode = async label => {
+      await cdp.evaluate(`[...document.querySelectorAll('.pdf-mode-switch button')].find(b => b.textContent.trim() === '${label}')?.click()`)
+      await sleep(900)
+    }
+
+    await mode('单页')
+    const singleBefore = await read()
+    await swipe(310, 80, 420)
+    const singleAfter = await read()
+    await cdp.screenshot(join(outDir, '01-single-after.png'))
+    if (JSON.parse(singleBefore).page === JSON.parse(singleAfter).page) throw new Error(`单页左滑没翻页：${singleBefore} -> ${singleAfter}`)
+
+    await mode('双页')
+    const doubleBefore = await read()
+    await swipe(80, 310, 420)
+    const doubleBack = await read()
+    if (JSON.parse(doubleBack).page === JSON.parse(doubleBefore).page) throw new Error(`双页右滑没回屏：${doubleBefore} -> ${doubleBack}`)
+    await swipe(310, 80, 420)
+    const doubleAfter = await read()
+    await cdp.screenshot(join(outDir, '02-double-after.png'))
+    if (JSON.parse(doubleAfter).page !== JSON.parse(doubleBefore).page) throw new Error(`双页左滑没回到 2-3 屏：${doubleBack} -> ${doubleAfter}`)
+
+    // 3 页的最后一屏就是 2-3，再左滑必须原地不动，但不能把页码折回 2 造成“看起来没翻”
+    await swipe(310, 80, 420)
+    const doubleEnd = await read()
+    if (JSON.parse(doubleEnd).page !== JSON.parse(doubleAfter).page) throw new Error(`最后一屏左滑不该动：${doubleAfter} -> ${doubleEnd}`)
+
+    console.log('PASS 单页/双页触摸横滑都能翻', JSON.stringify({ singleBefore: JSON.parse(singleBefore), singleAfter: JSON.parse(singleAfter), doubleBefore: JSON.parse(doubleBefore), doubleAfter: JSON.parse(doubleAfter), doubleBack: JSON.parse(doubleBack), errors: errors.slice(0, 5) }))
+  } finally {
+    cdp?.close?.()
+    try { chrome?.kill() } catch { /* ignore */ }
+    try { preview.kill() } catch { /* ignore */ }
+  }
+}
+
+main().catch(error => { console.error(error); process.exit(1) })

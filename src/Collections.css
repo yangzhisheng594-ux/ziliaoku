@@ -13,19 +13,17 @@
   gap: 14px;
   padding: 13px 14px;
   border: 1px solid rgba(54, 76, 62, .10);
-  border-radius: 17px;
-  background:
-    radial-gradient(120% 150% at 12% 0%, rgba(255, 255, 255, .9), transparent 56%),
-    linear-gradient(135deg, #fbf7ef 0%, #f1ece2 100%);
-  box-shadow: 0 4px 14px rgba(44, 57, 47, .06);
+  border-radius: 18px;
+  background: #fbfaf6;
+  box-shadow: none;
   text-align: left;
   color: #314238;
-  transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease;
+  transition: transform .18s ease, background .18s ease, border-color .18s ease;
 }
 .library-collections-master:active { transform: scale(.992); }
 .library-collections-master.is-current {
   border-color: rgba(70, 111, 84, .26);
-  box-shadow: 0 5px 18px rgba(44, 73, 53, .10);
+  background: #f8f6ef;
 }
 
 .library-collections-art {
@@ -70,11 +68,11 @@
   border-radius: 7px;
   background: #fffefb;
   color: #416d51;
-  font-family: var(--wr-font-reading, serif);
-  font-size: 25px;
-  font-weight: 500;
+  font-family: var(--wr-font-ui);
+  font-size: 26px;
+  font-weight: 600;
   line-height: 1;
-  letter-spacing: -.06em;
+  letter-spacing: -.04em;
   box-shadow: inset 0 -1px 0 rgba(59, 78, 65, .06);
 }
 .library-collections-art u {
@@ -88,6 +86,17 @@
   background: #d06b5d;
   transform: rotate(3.6deg);
   text-decoration: none;
+}
+.library-collections-art::after {
+  content: '';
+  position: absolute;
+  z-index: 2;
+  left: 26px;
+  right: 26px;
+  top: 40px;
+  height: 1px;
+  background: #e9e4da;
+  box-shadow: 0 7px 0 #e9e4da;
 }
 
 .library-collections-copy {
@@ -104,16 +113,18 @@
 .library-collections-copy strong {
   overflow: hidden;
   color: #2d3d33;
-  font-size: 19px;
-  font-weight: 650;
+  font-size: 20px;
+  font-weight: 600;
   line-height: 1.3;
+  letter-spacing: -.02em;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .library-collections-copy em {
   color: #838e84;
-  font-size: 10px;
+  font-size: 11px;
   font-style: normal;
+  font-weight: 500;
 }
 .library-collections-master > svg {
   flex: none;
@@ -223,12 +234,12 @@
   display: grid;
   place-items: center;
   color: var(--collection-accent);
-  font-family: var(--wr-font-reading, serif);
-  font-size: 27px;
-  font-weight: 500;
+  font-family: var(--wr-font-ui);
+  font-size: 28px;
+  font-weight: 600;
   line-height: 1;
-  letter-spacing: -.08em;
-  opacity: .86;
+  letter-spacing: -.04em;
+  opacity: .9;
 }
 .library-collections-branch-art u {
   position: absolute;
@@ -245,15 +256,15 @@
 .library-collections-branch strong {
   overflow: hidden;
   color: #35443a;
-  font-size: 11px;
-  font-weight: 550;
+  font-size: 12.5px;
+  font-weight: 600;
   line-height: 1.35;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .library-collections-branch small {
   color: #9aa39b;
-  font-size: 9px;
+  font-size: 10px;
   line-height: 1;
 }
 .library-collections-branch-more {
@@ -300,12 +311,8 @@
   color: #5d8768;
 }
 .library-collections-new b {
-  font-size: 10px;
-  font-weight: 550;
-}
-.library-collections-new small {
-  color: #a0aaa1;
-  font-size: 8px;
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .library-collections-inside {
@@ -499,9 +506,10 @@
   .library-collections-master { gap: 11px; padding: 11px 12px; border-radius: 15px; }
   .library-collections-art { width: 72px; height: 72px; flex-basis: 72px; }
   .library-collections-art i { left: 8px; right: 8px; height: 48px; }
-  .library-collections-art b { left: 17px; right: 17px; top: 24px; height: 38px; font-size: 22px; }
+  .library-collections-art b { left: 17px; right: 17px; top: 24px; height: 38px; font-size: 23px; }
   .library-collections-art u { top: 21px; right: 16px; }
-  .library-collections-copy strong { font-size: 17px; }
+  .library-collections-art::after { left: 20px; right: 20px; top: 35px; }
+  .library-collections-copy strong { font-size: 20px; }
   .library-collections-branches { margin-top: 12px; }
   .library-collections-branch-row { gap: 10px; }
   .library-collections-branch-wrap, .library-collections-new { flex-basis: 94px; }

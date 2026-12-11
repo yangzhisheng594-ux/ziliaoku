@@ -26,9 +26,7 @@
 .local-doc-meta b { font-size: 14px; font-weight: 500; color: #2d3035; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .local-doc-meta small { font-size: 11.5px; color: #92969d; }
 .local-doc-chevron { flex: 0 0 auto; color: #c2c6cc; }
-/* 打开文档的预览式加载遮罩：点下去立刻转圈，读完再渲染 */
-.opening-overlay { position: fixed; inset: 0; z-index: 200; display: grid; place-items: center; background: rgba(255,255,255,.72); backdrop-filter: blur(2px); }
-.opening-card { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 28px 36px; border-radius: 18px; background: #fff; box-shadow: 0 12px 40px rgba(20,25,30,.16); color: #55595f; font-size: 14px; }
+/* 打开文档的等待层统一在 Loading.css 的 .zlk-opening（全站唯一一份），这里不再定义 */
 /* 书架拖拽排序：长按浮起 → 克隆层跟手 → 其余卡片实时让位 → 松手回弹落位（手机桌面同款） */
 .weread-book-grid.is-dragging, .reference-book-grid.is-dragging { touch-action: none; }
 .document-tile-wrap { transition: transform .24s cubic-bezier(.2,.8,.2,1), opacity .2s ease; }
@@ -106,7 +104,7 @@
 .format-reader .format-external-card .button { width:100%; justify-content:center; margin-top:4px; }
 /* 纯文本预览 */
 .format-reader .format-text { margin:0; white-space:pre-wrap; word-break:break-word; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:13px; line-height:1.7; color:#222; }
-.format-busy { margin:0 0 14px; font-size:13px; color:#6b7075; text-align:center; }
+/* 等待态统一走 .zlk-opening，不再有整条白底的 format-busy */
 .format-reader .pptx-preview-wrapper { background:#eef0f1 !important; }
 .format-reader .pptx-preview-slide-wrapper { box-shadow:0 1px 3px rgba(20,24,28,.12); border-radius: 12px; }
 .reader-format-external { align-self:center; }

@@ -13,7 +13,7 @@
   letter-spacing: -0.01em;
 }
 .eyebrow, .section-eyebrow, .reference-library-heading .eyebrow { color: var(--wr-text-3); font-weight: 500; letter-spacing: 0.02em; }
-body, button, input, textarea, select { font-family: var(--wr-font-ui); }
+body, button, input, textarea, select { font-family: var(--wr-font-ui); font-synthesis: none; }
 
 /* 按钮只保留两种形态：蓝底白字 / 灰底黑字；一律 6px 圆角，不用胶囊 */
 .button { border-radius: var(--wr-radius-m); border-color: var(--wr-line); font-weight: 500; letter-spacing: 0; }
@@ -91,6 +91,10 @@ body, button, input, textarea, select { font-family: var(--wr-font-ui); }
   padding: 12px !important;
 }
 .document-cover:not(.has-real-cover) { background: var(--wr-paper); }
+.designed-cover-mark { position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-38%); text-align: center; font-family: var(--wr-font-ui); font-size: clamp(16px, 4.8vw, 26px); line-height: 1; font-weight: 650; letter-spacing: .01em; opacity: .28; }
+.document-cover:not(.has-real-cover) .cover-title { position: absolute; left: 11px; right: 11px; top: 26px; z-index: 1; margin: 0; padding: 0 !important; font-family: var(--wr-font-ui); font-size: 13px !important; line-height: 1.35; font-weight: 600; }
+.document-cover:not(.has-real-cover) .cover-footer { display: none; }
+.document-cover:not(.has-real-cover) .cover-rule { display: none; }
 .cover-topline { font-size: 8px; opacity: .55; }
 .cover-title { font-family: var(--wr-font-reading); font-weight: 500; font-size: 14px !important; line-height: 1.5; padding-top: 34% !important; color: var(--wr-text); }
 .cover-footer { font-size: 8px; opacity: .55; }

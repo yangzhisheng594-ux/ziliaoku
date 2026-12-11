@@ -371,13 +371,15 @@
         "R19 首次失败",
         "R21 门禁通过自动关闭",
         "R9 回归失败：390px: 网格 0 列（应为 3）、封面比例 0（应接近 0.75）",
-        "R21 门禁通过自动关闭"
+        "R21 门禁通过自动关闭",
+        "R68 回归失败：390px: 字号过小 SPAN:9.5px",
+        "R69 门禁通过自动关闭"
       ],
       "roundCreated": 19,
       "id": "GATE-VISUAL",
       "title": "视觉规范（微信读书风）未通过：390px: 网格 0 列（应为 3）、封面比例 0（应接近 0.75）",
       "area": "gate:visual",
-      "roundClosed": 21
+      "roundClosed": 69
     },
     {
       "status": "verified",
@@ -393,13 +395,17 @@
         "R25 回归失败：CHANGELOG 首条「## 1.0.1 — 上架前补隐私政策与后台录音保障」不等于 package.json 1.0.2",
         "R26 门禁通过自动关闭",
         "R56 回归失败：底部导航 5 个（应为 4）：书架/真题/课表/录音/我；底部导航文案为 书架/真题/课表/录音/我；更新日志弹窗版本不对：「更新到 1.0.57（待测） 本次新增功能 课表空白格第一次点只出灰色加号，再点加号进「手动添课」，不再直接弹小表",
-        "R56 门禁通过自动关闭"
+        "R56 门禁通过自动关闭",
+        "R61 回归失败：CHANGELOG 首条「## 1.0.61（待测）2026-12-11」不等于 package.json 1.0.65；底部导航 4 个（应为 5）：书架/课表/录音/我；底部导航文案为 书架/课表/录音/我",
+        "R62 门禁通过自动关闭",
+        "R70 回归失败：更新日志弹窗版本不对：「更新到 1.0.65（待测） 本次新增功能 资料库改成综合管理：总目录 + 自建资料集，能把资料批量收进分支，也能一键进真题 文档封面：PDF / Word / PPT / Excel / 文本能预览第一页或第一段；",
+        "R71 门禁通过自动关闭"
       ],
       "roundCreated": 48,
       "id": "GATE-SPEC",
       "title": "版本/更新日志/导航/安全区未通过：更新日志弹窗版本不对：「更新到 0.7.8 本次新增功能 课堂录音：本机录音、手动时间点标记、回放与文稿编辑 PDF /",
       "area": "gate:spec",
-      "roundClosed": 56
+      "roundClosed": 71
     },
     {
       "status": "verified",
@@ -495,13 +501,15 @@
         "R25 回归失败：文案违规 1 → PrivacyPage.tsx:64 [正文含操作指令] ：锁屏或切到其他应用时录音不被系统中断。只在你在应用内点击引导后跳转系统设置",
         "R26 门禁通过自动关闭",
         "R56 回归失败：文案违规 9 → PaperLibrary.tsx:373 [机器视角文案] 演示版先用占位链接，换成真实链接就能直接跳转。；PaperLibrary.tsx:193 [空状态文案过长（≤16字）] 还没有留言。做完这题，留一句给后来人避坑",
-        "R58 门禁通过自动关闭"
+        "R58 门禁通过自动关闭",
+        "R61 回归失败：文案违规 8 → CourseDetail.tsx:257 [空状态文案过长（≤16字）] ${sessionLabel} 这节课还没有单独资料；MessageCenter.tsx:110 [机器视角文案] 私信功能尚未开发；Message",
+        "R62 门禁通过自动关闭"
       ],
       "roundCreated": 9,
       "id": "GATE-UX",
       "title": "UX 巡检（文案 + 底部导航布局）未通过：文案违规 2 → App.tsx:807 [机器视角文案] 还没拿到教务系统的课表接口。接通后，这一周的课会直接排在这里",
       "area": "gate:ux",
-      "roundClosed": 58
+      "roundClosed": 62
     },
     {
       "status": "verified",
@@ -536,7 +544,7 @@
       "roundClosed": 16
     },
     {
-      "status": "open",
+      "status": "verified",
       "severity": "P1",
       "evidence": [
         "adb.exe: unknown host service '43345    device product:PJZ110 model:PJZ110 device:OP5D0DL1 transport_id:1:features'"
@@ -544,13 +552,14 @@
       "notes": [
         "R32 首次失败",
         "R36 门禁通过自动关闭",
-        "R56 回归失败："
+        "R56 回归失败：",
+        "R64 门禁通过自动关闭"
       ],
       "roundCreated": 32,
       "id": "GATE-DEVICE",
       "title": "真机安装启动未通过：adb.exe: unknown host service '43345    device product:PJZ11",
       "area": "gate:device",
-      "roundClosed": 36
+      "roundClosed": 64
     },
     {
       "status": "verified",

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import JSZip from 'jszip'
 import DOMPurify from 'dompurify'
-import { Loading } from './Loading'
+import { OpeningOverlay } from './Loading'
 
 /**
  * EPUB 内置阅读。
@@ -174,7 +174,7 @@ export function EpubReader({
     return <div className="format-container"><div className="format-external-card"><b>EPUB</b><p>{message}</p></div></div>
   }
   if (!chapters) {
-    return <div className="format-container"><p className="format-busy" role="status"><Loading size="sm" variant="dots" />正在解包电子书…</p></div>
+    return <OpeningOverlay />
   }
 
   return <div className="epub-reader">

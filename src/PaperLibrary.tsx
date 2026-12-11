@@ -10,6 +10,7 @@ import {
   type PaperDoc, type PaperQuestion, type PaperType,
 } from './lib/paperBank'
 import { useGridCols, nextGridCols } from './lib/gridDensity'
+import { useCoverPreload } from './lib/coverPrefs'
 import './PaperLibrary.css'
 
 type FilterId = 'all' | 'original' | 'answer' | 'drill' | PaperType
@@ -54,9 +55,11 @@ function docScore(doc: PaperDoc, query: string): number {
 /** 资料封面：真题首页的视觉主体，不塞标题、按钮和说明。 */
 function DocArt({ doc, withTitle = true, actual = true }: { doc: PaperDoc; withTitle?: boolean; actual?: boolean }) {
   const [broken, setBroken] = useState(false)
+  const preloadCovers = useCoverPreload()
+  const showActual = actual && preloadCovers && Boolean(doc.coverImage) && !broken
   return <div className="paper-doc-art" style={{ '--paper-accent': doc.accent } as React.CSSProperties}>
-    {actual && doc.coverImage && !broken
-      ? <img src={doc.coverImage} alt="" loading="lazy" onError={() => setBroken(true)} />
+    {showActual
+      ? <img src={doc.coverImage!} alt="" loading="lazy" onError={() => setBroken(true)} />
       : <div className="paper-doc-art-fallback">
         <span>{doc.coverChar}</span>
         <i />
@@ -122,7 +125,6 @@ function PaperDocPage({ doc, onBack, onStart }: {
       <div className="paper-doc-hero-cover"><DocArt doc={doc} withTitle={false} /></div>
       <div className="paper-doc-hero-copy">
         <b>{doc.subtitle}</b>
-        <p>{doc.description}</p>
         <div className="paper-doc-facts">
           <span>{doc.formatLabel}</span>
           <span>{doc.questionCount} 题</span>
@@ -141,15 +143,14 @@ function PaperDocPage({ doc, onBack, onStart }: {
     </div>
 
     <section className="paper-doc-sections">
-      <header><b>按题型练</b><small>点一行直接开始</small></header>
+      <header><b>按题型练</b></header>
       {sections.map(section => <button type="button" className="paper-doc-section-row" key={section.type} onClick={() => onStart(section.type)}>
         <span className="paper-doc-section-label">{section.label}</span>
-        <small>{section.questions.length} 题 · 每题 {section.points} 分</small>
+        <small>{section.questions.length} 题</small>
         <ChevronRight size={17} />
       </button>)}
     </section>
 
-    {doc.copyright && <p className="paper-doc-note"><ShieldCheck size={14} />版权原卷只放在网盘，资料哭只保留封面和题目索引。</p>}
     {sourceOpen && <SourceSheet doc={doc} onClose={() => setSourceOpen(false)} onPreview={() => setSourceOpen(false)} />}
   </div>
 }
@@ -372,7 +373,6 @@ function SourceSheet({ doc, onClose, onPreview }: { doc: PaperDoc; onClose: () =
         <div className="paper-sheet-cover-copy">
           <span className="paper-format paper-format-pdf">{doc.formatLabel}</span>
           <h3>{doc.subtitle}</h3>
-          <p>{doc.description}</p>
           <div className="paper-sheet-facts"><span>{doc.sizeLabel}</span><span>{doc.questionCount} 题</span><span>{doc.updatedAt}</span></div>
         </div>
       </div>
@@ -380,15 +380,14 @@ function SourceSheet({ doc, onClose, onPreview }: { doc: PaperDoc; onClose: () =
       <div className="paper-why">
         <ShieldCheck size={18} />
         <div>
-          <b>为什么不直接放文件？</b>
-          <p>这套原卷和答案有版权，平台不做公开托管，避免被投诉下架。这里只放封面和可搜索的题目索引，原件走网盘，分享链接由上传者维护。</p>
+          <b>原卷在网盘</b>
+          <p>资料哭只放封面和题目索引。</p>
         </div>
       </div>
 
       {editing ? <div className="paper-link-editor">
         <label>网盘分享链接</label>
         <div><input value={url} onChange={event => setUrl(event.target.value)} placeholder="粘贴百度网盘 / 夸克 / 阿里云盘链接" inputMode="url" /><button type="button" onClick={save} disabled={!url.trim()}>保存</button></div>
-        <small>分享链接由上传者维护，失效后需要对方更新。</small>
       </div> : <div className="paper-link-ready">
         <span>网盘链接已就绪</span>
         <button type="button" className="paper-link-edit" onClick={() => setEditing(true)}>改链接</button>
