@@ -52,7 +52,7 @@ function docScore(doc: PaperDoc, query: string): number {
 }
 
 /** 资料封面：真题首页的视觉主体，不塞标题、按钮和说明。 */
-function DocArt({ doc, withTitle = true, actual = false }: { doc: PaperDoc; withTitle?: boolean; actual?: boolean }) {
+function DocArt({ doc, withTitle = true, actual = true }: { doc: PaperDoc; withTitle?: boolean; actual?: boolean }) {
   const [broken, setBroken] = useState(false)
   return <div className="paper-doc-art" style={{ '--paper-accent': doc.accent } as React.CSSProperties}>
     {actual && doc.coverImage && !broken
