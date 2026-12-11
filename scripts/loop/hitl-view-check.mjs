@@ -115,6 +115,9 @@ function judge(c, expect) {
     const minWidth = expect.zoom < 100 ? c.stage.cw * 0.38 : c.stage.cw * (expect.mode === 'double' ? 0.8 : 0.9)
     if (c.content.w < minWidth) fails.push(`内容太小：页宽 ${c.content.w}px < 舞台 ${c.stage.cw}px 的 ${Math.round(minWidth / c.stage.cw * 100)}%`)
     if (expect.zoom <= 100 && c.content.visible < 0.3) fails.push(`内容不在主视野：visible=${c.content.visible}`)
+    // 双页 100% 第一页必须从左边开始。以前跨页被居中成 -133px，第一页文字整段在屏幕外，
+    // 用户看到的是「左边一张白纸、右边半页字」。
+    if (expect.mode === 'double' && expect.zoom === 100 && c.content.x < -4) fails.push(`双页第一页被推到屏幕左边外：x=${c.content.x}px`)
     if (c.content.w > c.stage.cw + 4 && c.stage.sw <= c.stage.cw + 4) fails.push(`横向被裁且不能平移：内容 ${c.content.w} > 舞台 ${c.stage.cw}，scrollWidth 没有变大`)
     if (c.content.h > c.stage.ch + 4 && c.stage.sh <= c.stage.ch + 4) fails.push(`纵向被裁且不能滚动：内容 ${c.content.h} > 舞台 ${c.stage.ch}`)
   }
@@ -209,7 +212,7 @@ async function measureInk(cdp) {
   return Number(raw)
 }
 
-async function runRound(cdp, cases, makeReport) {
+async function runRound(cdp, cases) {
   const results = []
   const modeLabel = { single: '单页', double: '双页', scroll: '连续滚动' }
   for (const item of cases) {
@@ -241,9 +244,9 @@ async function runRound(cdp, cases, makeReport) {
       console.log(`FAIL ${item.id} 执行失败：${error.message}`)
     }
   }
-  const summary = makeReport(results)
-  console.log(`\n自动断言：${summary.autoPass}/${results.length} 通过`)
-  return { results, summary }
+  const passCount = results.filter(r => r.ok).length
+  console.log(`\n本轮自动断言：${passCount}/${results.length} 通过`)
+  return { results }
 }
 
 /* ---------------- 报告 ---------------- */
@@ -385,7 +388,7 @@ async function runOnce() {
     for (const mode of ['single', 'double', 'scroll']) {
       for (const zoom of [50, 100, 180, 200, 400]) pdfCases.push({ id: `pdf-${mode}-${zoom}`, kind: 'pdf', mode, zoom })
     }
-    const pdfRound = await runRound(cdp, pdfCases, buildReport)
+    const pdfRound = await runRound(cdp, pdfCases)
     results.push(...pdfRound.results)
     await cdp.evaluate(`document.querySelector('.reader-topbar button[aria-label="返回"]')?.click()`)
     await sleep(1500)
@@ -394,7 +397,7 @@ async function runOnce() {
     if (!PDF_ONLY) {
     await openDocument(cdp, join(ROOT, 'tests', 'zoom-test-multipage.docx'), '视图回归Word.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')
     const wordCases = [50, 100, 200, 300].map(zoom => ({ id: `word-${zoom}`, kind: 'office', zoom }))
-    const wordRound = await runRound(cdp, wordCases, buildReport)
+    const wordRound = await runRound(cdp, wordCases)
     results.push(...wordRound.results)
     await cdp.evaluate(`document.querySelector('.reader-topbar button[aria-label="返回"]')?.click()`)
     await sleep(1500)
@@ -402,7 +405,7 @@ async function runOnce() {
     // PPT
     await openDocument(cdp, join(ROOT, 'tests', 'ppt-real-169.pptx'), '视图回归PPT.pptx', 'application/vnd.openxmlformats-officedocument.presentationml.presentation')
     const pptCases = [50, 100, 200, 300].map(zoom => ({ id: `ppt-${zoom}`, kind: 'office', zoom }))
-    const pptRound = await runRound(cdp, pptCases, buildReport)
+    const pptRound = await runRound(cdp, pptCases)
     results.push(...pptRound.results)
     }
 
@@ -412,6 +415,7 @@ async function runOnce() {
     writeFileSync(join(OUT, 'report.html'), buildReport(results, stamp))
 
     console.log(`\n报告：${join(OUT, 'report.html')}`)
+    console.log(`自动断言总计：${autoPass}/${results.length} 通过`)
     const autoOk = autoPass === results.length
     if (!autoOk) {
       const bad = results.filter(r => !r.ok)

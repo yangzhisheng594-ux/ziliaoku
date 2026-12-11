@@ -58,6 +58,8 @@ function openDatabase(): Promise<IDBDatabase> {
     }
     request.onsuccess = () => resolve(request.result)
     request.onerror = () => reject(request.error)
+    // 另一个旧版本连接占着库时，open 会一直 pending；没有 onblocked 就是永远转圈。
+    request.onblocked = () => reject(new Error('资料库被另一个窗口占用，关掉其他窗口再试。'))
   })
 }
 
@@ -141,8 +143,18 @@ export async function putDocument(record: DocumentRecord) {
      ON CONFLICT(id) DO UPDATE SET name=$2, extension=$3, size=$4, hash=$5, imported_at=$6, last_read_at=$7, progress=$8, course=$9, blob_path=$10, deleted_at=$11, cover_path=$12, starred_at=$13, pinned_at=$14, review_status=$15, reviewed_at=$16`,
     [record.id, record.name, record.extension, record.size, record.hash, record.importedAt, record.lastReadAt, record.progress, record.course, filePath, record.deletedAt, coverPath, record.starredAt ?? null, record.pinnedAt ?? null, record.reviewStatus ?? null, record.reviewedAt ?? null],
   )
+  // 先记旧关系：逐条 INSERT 中途失败时，至少把书架恢复，不让一份资料突然从所有资料集消失。
+  const oldShelves = await db.select<{ shelf_id: string }[]>('SELECT shelf_id FROM shelf_documents WHERE document_id=$1', [record.id]).catch(() => [])
   await db.execute('DELETE FROM shelf_documents WHERE document_id=$1', [record.id])
-  for (const shelfId of record.shelfIds) await db.execute('INSERT OR IGNORE INTO shelf_documents (shelf_id, document_id) VALUES ($1,$2)', [shelfId, record.id])
+  try {
+    for (const shelfId of record.shelfIds) await db.execute('INSERT OR IGNORE INTO shelf_documents (shelf_id, document_id) VALUES ($1,$2)', [shelfId, record.id])
+  } catch (error) {
+    await db.execute('DELETE FROM shelf_documents WHERE document_id=$1', [record.id]).catch(() => undefined)
+    for (const row of oldShelves) {
+      await db.execute('INSERT OR IGNORE INTO shelf_documents (shelf_id, document_id) VALUES ($1,$2)', [row.shelf_id, record.id]).catch(() => undefined)
+    }
+    throw error
+  }
 }
 
 export async function replaceDocumentCover(document: DocumentRecord, cover: Blob) {

@@ -19,7 +19,7 @@ import { Minus, Plus } from 'lucide-react'
 type Kind = 'image' | 'office' | 'epub' | 'text'
 
 const MIN = 50
-const MAX = 300
+const MAX = 400
 const clamp = (value: number, min = MIN, max = MAX) => Math.max(min, Math.min(max, value))
 const easeOut = (t: number) => 1 - Math.pow(1 - t, 3)
 
@@ -209,9 +209,11 @@ export function ReaderZoom({ children, kind, resetKey }: { children: ReactNode; 
     if (keepAnchor) {
       view.scrollLeft = surfaceX.current + beforeX * scale - width / 2
       view.scrollTop = surfaceY.current + beforeY * scale - height / 2
-    } else if (centerPending.current && view.scrollWidth > width + 2) {
-      // 100% 时内容比屏幕宽（Word/PPT 原始页面），从中间开始看，而不是死贴左上角
-      view.scrollLeft = (view.scrollWidth - width) / 2
+    } else if (centerPending.current) {
+      // 100% 时内容比屏幕宽（Word/PPT 原始页面），从中间开始看，而不是死贴左上角。
+      // 内容比屏幕窄也要把 pending 关掉，否则之后每次 resize 都会重新横向居中，
+      // 用户手动拖到的位置会被反复重置。
+      if (view.scrollWidth > width + 2) view.scrollLeft = (view.scrollWidth - width) / 2
       view.scrollTop = 0
       centerPending.current = false
     }
@@ -380,6 +382,7 @@ export function ReaderZoom({ children, kind, resetKey }: { children: ReactNode; 
     let pending: { value: number; x: number; y: number } | null = null
     let lastPoint = { x: 0, y: 0 }
     let raf = 0
+    let startGoal = goalRef.current
 
     const distance = (touches: TouchList) => {
       const a = touches[0]
@@ -403,6 +406,7 @@ export function ReaderZoom({ children, kind, resetKey }: { children: ReactNode; 
     const onStart = (event: TouchEvent) => {
       if (event.touches.length !== 2) return
       stopAnimation()
+      startGoal = goalRef.current
       // 拦住内层 Office/EPUB 阅读器自己的捏合：它只会用 origin 0 0 放大，
       // 两层一起动就是“缩着缩着跑到左上角”。这里只让外层 ReaderZoom 处理。
       event.preventDefault()
@@ -437,6 +441,16 @@ export function ReaderZoom({ children, kind, resetKey }: { children: ReactNode; 
       setPercent(Math.round(goalRef.current))
       setHot(false)
     }
+    const onCancel = () => {
+      // 来电/系统手势打断捏合，不能当成正常松手提交半缩放。
+      // 回到手势开始前的比例，避免用户回来看到内容被卡在 137%。
+      pinch = null
+      pending = null
+      if (raf) { cancelAnimationFrame(raf); raf = 0 }
+      gestureOn.current = false
+      setHot(false)
+      animateTo(startGoal)
+    }
     const onWheel = (event: WheelEvent) => {
       if (!event.ctrlKey && !event.metaKey) return
       event.preventDefault()
@@ -448,14 +462,14 @@ export function ReaderZoom({ children, kind, resetKey }: { children: ReactNode; 
     view.addEventListener('touchstart', onStart, { passive: false, capture: true })
     view.addEventListener('touchmove', onMove, { passive: false, capture: true })
     view.addEventListener('touchend', onEnd, true)
-    view.addEventListener('touchcancel', onEnd, true)
+    view.addEventListener('touchcancel', onCancel, true)
     view.addEventListener('wheel', onWheel, { passive: false })
     return () => {
       if (raf) cancelAnimationFrame(raf)
       view.removeEventListener('touchstart', onStart, true)
       view.removeEventListener('touchmove', onMove, true)
       view.removeEventListener('touchend', onEnd, true)
-      view.removeEventListener('touchcancel', onEnd, true)
+      view.removeEventListener('touchcancel', onCancel, true)
       view.removeEventListener('wheel', onWheel)
     }
   }, [animateTo, applyScale, commit])

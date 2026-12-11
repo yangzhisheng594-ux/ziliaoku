@@ -14,9 +14,23 @@ import { OpeningOverlay } from './Loading'
  */
 
 const MAX_BYTES = 80 * 1024 * 1024
-const MAX_CHAPTERS = 40
+const MAX_CHAPTERS = 120
 
 type Chapter = { title: string; html: string; ownHeading: boolean }
+
+function safeDecode(value: string): string {
+  try { return decodeURIComponent(value) } catch { return value }
+}
+
+/** EPUB 自带的 CSS 只保留排版相关规则，去掉能执行/外联的东西。 */
+function safeCss(raw: string): string {
+  return raw
+    .replace(/<\/?style[^>]*>/gi, '')
+    .replace(/@import[^;]+;?/gi, '')
+    .replace(/expression\s*\(/gi, '')
+    .replace(/javascript\s*:/gi, '')
+    .slice(0, 120000)
+}
 
 function dirOf(path: string): string {
   const at = path.lastIndexOf('/')
@@ -46,6 +60,7 @@ export function EpubReader({
   const [chapters, setChapters] = useState<Chapter[] | null>(null)
   const [message, setMessage] = useState('')
   const [titles, setTitles] = useState<string[]>([])
+  const [styles, setStyles] = useState('')
   const body = useRef<HTMLDivElement>(null)
   const urls = useRef<string[]>([])
   const lastReported = useRef(-1)
@@ -56,10 +71,16 @@ export function EpubReader({
     urls.current = created
 
     const run = async () => {
+      // 换书先清旧内容：新书解析期间旧目录/旧正文不能还挂在屏幕上。
+      setChapters(null)
+      setTitles([])
+      setStyles('')
+      setMessage('')
       if (file.size > MAX_BYTES) {
         setMessage('这本电子书超过 80 MB，App 内解包会卡住手机。')
         return
       }
+      let bookCss = ''
       try {
         const zip = await JSZip.loadAsync(file)
 
@@ -88,7 +109,7 @@ export function EpubReader({
           const id = tag.match(/\bid="([^"]+)"/i)?.[1]
           const href = tag.match(/\bhref="([^"]+)"/i)?.[1]
           const type = tag.match(/\bmedia-type="([^"]+)"/i)?.[1] ?? ''
-          if (id && href) manifest.set(id, { href: joinPath(opfDir, decodeURIComponent(href)), type })
+          if (id && href) manifest.set(id, { href: joinPath(opfDir, safeDecode(href)), type })
         }
         const spineIds = [...opf.matchAll(/<itemref\b[^>]*\bidref="([^"]+)"/gi)].map(m => m[1])
         if (!spineIds.length) { setMessage('这本 EPUB 没有可读的章节顺序。'); return }
@@ -104,13 +125,21 @@ export function EpubReader({
           if (!page) continue
           let raw = await page.async('string')
 
-          // 图片换成本地 blob URL，顺手去掉写死的宽高，免得撑破手机屏幕
+          // 图片换成本地 blob URL，顺手去掉写死的宽高，免得撑破手机屏幕。
+          // http(s)/data 外链图不 joinPath，也不删；只有 zip 里找不到的本地图才移除。
           const doc = new DOMParser().parseFromString(raw, 'text/html')
           doc.querySelectorAll('img').forEach(img => {
             const src = img.getAttribute('src')
             if (!src) return
-            const path = joinPath(dirOf(entry.href), decodeURIComponent(src))
-            const asset = zip.file(path) ?? zip.file(joinPath(opfDir, decodeURIComponent(src)))
+            if (/^(https?:|data:|\/\/)/i.test(src)) {
+              img.removeAttribute('width')
+              img.removeAttribute('height')
+              img.setAttribute('style', 'max-width:100%;height:auto;')
+              return
+            }
+            const decoded = safeDecode(src)
+            const path = joinPath(dirOf(entry.href), decoded)
+            const asset = zip.file(path) ?? zip.file(joinPath(opfDir, decoded))
             if (!asset) { img.remove(); return }
             img.setAttribute('data-epub-src', path)
             img.removeAttribute('width')
@@ -131,7 +160,13 @@ export function EpubReader({
           }
 
           const heading = doc.querySelector('h1,h2,h3')?.textContent?.trim()
-          const hasOwnHeading = Boolean(doc.querySelector('h1,h2'))
+          const hasOwnHeading = Boolean(doc.querySelector('h1,h2,h3'))
+          // EPUB 的排版规则通常在每章 <head><style> 里；只 sanitize body 会把它们全丢掉，
+          // 结果标题/段落/汉字行距都退回浏览器默认。取第一份非空 CSS，统一放到书容器里。
+          if (!bookCss) {
+            const css = [...doc.querySelectorAll('style')].map(item => item.textContent || '').join('\n').trim()
+            if (css) bookCss = safeCss(css)
+          }
           const clean = DOMPurify.sanitize(doc.body?.innerHTML ?? raw, {
             FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'audio', 'video', 'form', 'input'],
             FORBID_ATTR: ['onerror', 'onload', 'onclick'],
@@ -144,6 +179,7 @@ export function EpubReader({
         if (!result.length) { setMessage('这本 EPUB 里没有能显示的正文。'); return }
         setTitles(result.map(c => c.title))
         setChapters(result)
+        setStyles(bookCss)
         if (spineIds.length > MAX_CHAPTERS) {
           setMessage(`这本电子书章节较多，先显示前 ${MAX_CHAPTERS} 节。`)
         }
@@ -162,13 +198,23 @@ export function EpubReader({
 
   useEffect(() => () => { urls.current.forEach(url => URL.revokeObjectURL(url)) }, [])
 
-  const onScroll = () => {
-    const el = body.current
-    if (!el || !onProgress) return
-    const total = el.scrollHeight - el.clientHeight
-    const percent = total <= 0 ? 100 : Math.round(el.scrollTop / total * 100)
-    if (percent !== lastReported.current) { lastReported.current = percent; onProgress(percent) }
-  }
+  // EPUB 的 .epub-body 被 ReaderZoom 改成 overflow:visible，真正滚动的是外层
+  // .reader-zoom-viewport。绑在 body 上进度永远是 0，这里绑实际滚动容器。
+  useEffect(() => {
+    if (!chapters || !onProgress) return
+    const anchor = body.current
+    const scroller = (anchor?.closest('.reader-zoom-viewport') as HTMLElement | null) ?? anchor
+    if (!scroller) return
+    lastReported.current = -1
+    const report = () => {
+      const total = scroller.scrollHeight - scroller.clientHeight
+      const percent = total <= 0 ? 100 : Math.round(scroller.scrollTop / total * 100)
+      if (percent !== lastReported.current) { lastReported.current = percent; onProgress(percent) }
+    }
+    report()
+    scroller.addEventListener('scroll', report, { passive: true })
+    return () => scroller.removeEventListener('scroll', report)
+  }, [chapters, onProgress])
 
   if (message && !chapters) {
     return <div className="format-container"><div className="format-external-card"><b>EPUB</b><p>{message}</p></div></div>
@@ -178,13 +224,18 @@ export function EpubReader({
   }
 
   return <div className="epub-reader">
+    {styles && <style>{styles}</style>}
     <div className="epub-toc" role="list">
       {titles.map((title, index) => <button key={index} type="button" role="listitem" onClick={() => {
         const el = body.current?.querySelectorAll<HTMLElement>('.epub-chapter')[index]
-        el?.scrollIntoView({ block: 'start' })
+        const scroller = (body.current?.closest('.reader-zoom-viewport') as HTMLElement | null)
+        if (!el || !scroller) return
+        // 只滚 ReaderZoom 的 viewport，不能 scrollIntoView 把整个 App 页面带跑。
+        const top = el.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop
+        scroller.scrollTo({ top: Math.max(0, top), behavior: 'smooth' })
       }}>{title}</button>)}
     </div>
-    <div className="epub-body" ref={body} onScroll={onScroll}>
+    <div className="epub-body" ref={body}>
       {chapters.map((chapter, index) => <article key={index} className="epub-chapter">
         {!chapter.ownHeading && <h3>{chapter.title}</h3>}
         <div dangerouslySetInnerHTML={{ __html: chapter.html }} />

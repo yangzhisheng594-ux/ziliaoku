@@ -56,6 +56,7 @@ export function TimetablePage({ documents, onOpenDocument, onOpenRecording, onIm
   const [adding, setAdding] = useState<CourseSegment | null>(null)
   const [editingTerm, setEditingTerm] = useState(false)
   const [importNote, setImportNote] = useState('')
+  const [saveHint, setSaveHint] = useState('')
   const [importGuide, setImportGuide] = useState(false)
   const [activeBlock, setActiveBlock] = useState<CourseBlock | null>(null)
   const [viewWeek, setViewWeek] = useState(() => weekOf(loadTerm(), new Date()) || 1)
@@ -81,7 +82,8 @@ export function TimetablePage({ documents, onOpenDocument, onOpenRecording, onIm
 
   const persist = useCallback((next: CourseBlock[]) => {
     setBlocks(next)
-    saveBlocks(next)
+    // 先别急着显示成功：localStorage 满了/隐私模式会写失败，必须告诉用户。
+    setSaveHint(saveBlocks(next) ? '' : '没保存上，手机存储空间可能满了')
   }, [])
 
   const now = new Date()
@@ -410,7 +412,7 @@ export function TimetablePage({ documents, onOpenDocument, onOpenRecording, onIm
                 const top = ((from - 1) / TOTAL_ROWS) * 100
                 const height = ((to - from + 1) / TOTAL_ROWS) * 100
                 return <button
-                  className="tt-block"
+                  className={`tt-block${to === from ? ' is-short' : ''}`}
                   key={block.id}
                   tabIndex={interactive ? 0 : -1}
                   aria-label={`${block.name} ${block.room}`}
@@ -468,6 +470,7 @@ export function TimetablePage({ documents, onOpenDocument, onOpenRecording, onIm
     </header>
 
     {importNote && <p className="tt-import-note">{importNote}</p>}
+    {saveHint && <p className="tt-import-note" role="alert">{saveHint}</p>}
 
     {importGuide && createPortal(<div className="tt-import-layer">
       <button className="tt-import-mask" aria-label="关闭导入说明" onClick={() => setImportGuide(false)} />

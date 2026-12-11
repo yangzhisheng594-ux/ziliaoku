@@ -26,6 +26,7 @@ import { createCourseDocumentCover, createDocumentCover } from './lib/covers'
 import { PAPER_DOCS } from './lib/paperBank'
 import { isImageFile, isTextFile, resolveMime, PICKER_EXTENSIONS } from './lib/filetypes'
 import { resolveRoute, type Route } from './lib/route'
+import { isLatestRequest } from './lib/readerInteraction'
 import { countLocalDocs, filterLocalDocs, localDocExt } from './lib/localDocs'
 import { useGridCols, nextGridCols } from './lib/gridDensity'
 import { yuketang, describeYuketangError, YuketangError, type RainState } from './services/yuketang'
@@ -180,6 +181,12 @@ function App() {
   const [busy, setBusy] = useState(false)
   // 打开文档的预览式加载：点下去立刻转圈，字节读完了再渲染阅读器，避免先空白后弹出
   const [opening, setOpening] = useState(false)
+  const openSeq = useRef(0)
+  // 进度回写是串行队列，任务真正执行时组件可能已经重渲染好几轮；闭包里的
+  // selectedDocument 会过期，必须读 ref 的最新值，否则会把星标/书架盖回去。
+  const selectedDocumentRef = useRef(selectedDocument)
+  selectedDocumentRef.current = selectedDocument
+  const progressQueue = useRef<Promise<void>>(Promise.resolve())
   const [importMenu, setImportMenu] = useState(false)
   // 手机全盘文档（Android 11+ 需「所有文件访问权限」）：开了就能像 WPS 一样直接列手机里的文件
   const [localDocs, setLocalDocs] = useState<{ open: boolean; loading: boolean; denied: boolean; files: { name: string; path: string; size: number; mtime: number; ext: string }[] }>({ open: false, loading: false, denied: false, files: [] })
@@ -453,6 +460,14 @@ function App() {
 
   const importFiles = async (files: FileList | File[] | null, courseOverride?: string, options?: ImportOptions) => {
     if (!files?.length || importing.current) return false
+    // 确认弹窗还开着时又选了一批：新选择应该替换旧待确认，而不是被 pendingImportRef
+    // 直接 return 丢掉。确认按钮传的是同一个数组引用，所以不会误判。
+    if (pendingImportRef.current && pendingImportRef.current.files !== files) {
+      const payload = { files: Array.from(files), course: courseOverride, options }
+      pendingImportRef.current = payload
+      setPendingImport(payload)
+      return false
+    }
     // 第一道：还没确认过就先弹确认单，一个字节都不写库
     if (!pendingImportRef.current) {
       const list = Array.from(files)
@@ -485,16 +500,26 @@ function App() {
             // 从课程详情直接上传旧文件时，文件虽然早就在资料库，也要挂进这门课，
             // 否则用户看到「重复」但资料夹还是空的。
             const same = existingDocs.find(item => item.hash === hash)
-            if (same && courseOverride) importedDocs.push(same)
+            if (same && courseOverride) {
+              // 文件早就在资料库，不代表它已经挂进这门课。以前只 push 进 importedDocs，
+              // 不写回 course，课程详情里永远看不到这份资料。
+              const linked = { ...same, course: courseOverride }
+              await putDocument(linked)
+              importedDocs.push(linked)
+            }
             continue
           }
           const extension = file.name.includes('.') ? file.name.split('.').pop()!.toLowerCase() : 'file'
           const course = courseOverride ?? selectedCourse
+          // 封面只是展示增强，生成失败不能把整份文件判成导入失败。
+          const cover = await (course && extension === 'pdf'
+            ? createCourseDocumentCover(file)
+            : createDocumentCover(file, file.name, course)).catch(() => null)
           const record: DocumentRecord = {
             id: crypto.randomUUID(), name: file.name, extension, size: file.size, hash,
             importedAt: Date.now(), lastReadAt: null, progress: 0, shelfIds: [],
             course, deletedAt: null, starredAt: null, pinnedAt: null, blob: file,
-            cover: course && extension === 'pdf' ? await createCourseDocumentCover(file) : await createDocumentCover(file, file.name, course),
+            cover,
           }
           await putDocument(record)
           existingHashes.add(hash)
@@ -536,17 +561,21 @@ function App() {
   sharedHandler.current = files => importFiles(files)
 
   const openDocument = async (document: DocumentRecord) => {
+    const seq = ++openSeq.current
     setOpening(true)
     try {
       const blob = await loadDocumentBlob(document)
+      // 快速点 A 再点 B：A 的字节读得慢，不能让它在 B 之后落地。
+      if (!isLatestRequest(seq, openSeq.current)) return
       const updated = { ...document, lastReadAt: Date.now(), blob }
       await putDocument(updated)
+      if (!isLatestRequest(seq, openSeq.current)) return
       setSelectedDocument(updated)
       await reload()
     } catch (error) {
-      setToast(`打开失败：${error instanceof Error ? error.message : String(error)}`)
+      if (isLatestRequest(seq, openSeq.current)) setToast(`打开失败：${error instanceof Error ? error.message : String(error)}`)
     } finally {
-      setOpening(false)
+      if (isLatestRequest(seq, openSeq.current)) setOpening(false)
     }
   }
 
@@ -665,6 +694,12 @@ function App() {
     if (!typed) { setToast('名字不能为空'); return }
     const oldExt = target.extension || (target.name.includes('.') ? target.name.split('.').pop() ?? '' : '')
     const hasExt = /\.[^./\\]{1,8}$/.test(typed)
+    // 改后缀会让路由和阅读器按错格式走（PDF 改成 .docx 仍按 PDF 渲染）。
+    // 这里只允许改主文件名，后缀必须和原文件一致；想转格式请用导出，不要靠改名。
+    if (hasExt && oldExt && typed.split('.').pop()!.toLowerCase() !== oldExt.toLowerCase()) {
+      setToast('不能改文件后缀，只改前面的名字')
+      return
+    }
     const name = hasExt || !oldExt ? typed : `${typed}.${oldExt}`
     if (name === target.name) { setRenameTarget(null); return }
     try {
@@ -715,12 +750,18 @@ function App() {
 
   /** 阅读进度单独回写：先取最新记录，避免把书架、星标等其它字段覆盖成旧值。 */
   const updateReadingProgress = async (progress: number) => {
-    if (!selectedDocument) return
-    const fresh = documents.find(item => item.id === selectedDocument.id) ?? selectedDocument
-    const updated = { ...fresh, progress, blob: selectedDocument.blob.size ? selectedDocument.blob : fresh.blob }
-    await putDocument(updated)
-    setSelectedDocument(current => (current && current.id === updated.id ? updated : current))
-    await reload()
+    const opened = selectedDocumentRef.current
+    if (!opened) return
+    const docId = opened.id
+    // 翻页会连着触发多次；不排队时后完成的旧请求会把新进度盖回去。
+    progressQueue.current = progressQueue.current.then(async () => {
+      const fresh = documentsRef.current.find(item => item.id === docId) ?? opened
+      const updated = { ...fresh, progress, blob: opened.blob.size ? opened.blob : fresh.blob }
+      await putDocument(updated)
+      setSelectedDocument(current => (current && current.id === docId ? { ...current, progress } : current))
+      setDocuments(current => current.map(item => item.id === docId ? { ...item, progress } : item))
+    }).catch(() => { /* 单次进度写失败不阻塞下一次 */ })
+    await progressQueue.current
   }
 
   const exportNote = (note: NoteRecord) => {
@@ -1787,6 +1828,7 @@ function Reader({ document, shelves, notes, url, onClose, onTrash, onToggleShelf
   // 侧栏以前写死「还没有笔记」，写完笔记也看不见，这里按当前资料过滤真实笔记
   const documentNotes = notes.filter(note => note.documentId === document.id)
   const [finished, setFinished] = useState(document.progress >= 100)
+  useEffect(() => { if (document.progress >= 100) setFinished(true) }, [document.progress])
   useEffect(() => {
     let last = Date.now()
     const timer = window.setInterval(() => {
@@ -1794,14 +1836,20 @@ function Reader({ document, shelves, notes, url, onClose, onTrash, onToggleShelf
       if (globalThis.document.visibilityState === 'visible' && globalThis.document.hasFocus()) {
         const delta = Math.min(5, (now - last) / 1000)
         // 按书累计：每本单独记时长，「阅读时长」页才能一本书一行。
-        const byDoc = JSON.parse(localStorage.getItem('reading-seconds-by-doc') || '{}') as Record<string, number>
+        const readSeconds = (key: string): Record<string, number> => {
+          try {
+            const parsed = JSON.parse(localStorage.getItem(key) || '{}')
+            return parsed && typeof parsed === 'object' ? parsed as Record<string, number> : {}
+          } catch { return {} }
+        }
+        const byDoc = readSeconds('reading-seconds-by-doc')
         byDoc[document.id] = (byDoc[document.id] || 0) + delta
-        localStorage.setItem('reading-seconds-by-doc', JSON.stringify(byDoc))
+        try { localStorage.setItem('reading-seconds-by-doc', JSON.stringify(byDoc)) } catch { /* 隐私模式忽略 */ }
         // 原有按天统计保留，用于首页/我的总时长。
         const date = new Date().toLocaleDateString('sv-SE')
-        const stored = JSON.parse(localStorage.getItem('reading-seconds') || '{}') as Record<string, number>
+        const stored = readSeconds('reading-seconds')
         stored[date] = (stored[date] || 0) + delta
-        localStorage.setItem('reading-seconds', JSON.stringify(stored))
+        try { localStorage.setItem('reading-seconds', JSON.stringify(stored)) } catch { /* 隐私模式忽略 */ }
       }
       last = now
     }, 5000)
@@ -1815,8 +1863,13 @@ function Reader({ document, shelves, notes, url, onClose, onTrash, onToggleShelf
       const bridge = (window as unknown as { LibraryImport?: { beginExport: (name: string) => string; exportChunk: (id: string, data: string) => void; openExport: (id: string) => void } }).LibraryImport
       if (bridge) {
         const id = bridge.beginExport(document.name)
-        const bytes = new Uint8Array(await document.blob.arrayBuffer())
-        for (let offset = 0; offset < bytes.length; offset += 32768) bridge.exportChunk(id, btoa(String.fromCharCode(...bytes.subarray(offset, offset + 32768))))
+        // 分块读、分块 base64：不要一次性 arrayBuffer 整个文件，几百 MB 的课件会直接把 WebView 内存打爆。
+        // 24576 是 3 的倍数，每块 base64 不会出现中间 padding。
+        const CHUNK = 24576
+        for (let offset = 0; offset < document.blob.size; offset += CHUNK) {
+          const bytes = new Uint8Array(await document.blob.slice(offset, offset + CHUNK).arrayBuffer())
+          bridge.exportChunk(id, btoa(String.fromCharCode(...bytes)))
+        }
         bridge.openExport(id)
       } else {
         const anchor = globalThis.document.createElement('a'); anchor.href = url; anchor.download = document.name; anchor.click()
@@ -1826,14 +1879,16 @@ function Reader({ document, shelves, notes, url, onClose, onTrash, onToggleShelf
   // 判定只看文件名 + 实际类型两条线，任何一个说「这是图」就当图渲染，
   // 避免安卓端 octet-stream 把照片打到文本分支变成乱码。
   const imageType = isImageFile(document.name, document.blob.type)
-  const pdfType = document.extension === 'pdf'
+  // 不能只看扩展名：无扩展名/改名文件会被 resolveRoute 按文件头识别成 PDF，
+  // 这里若还按 extension 判断，PDF 专属 padding/overflow 样式就不会挂上。
+  const pdfType = (route?.target === 'viewer' && route.plugin === 'pdf') || (!route && document.extension === 'pdf')
   const textType = !imageType && !pdfType && isTextFile(document.name, document.blob.type)
   const textMode = textType || (route?.target === 'viewer' && route.plugin === 'text')
   useEffect(() => () => URL.revokeObjectURL(url), [url])
   useEffect(() => {
     if (!textMode) return
     void document.blob.text().then(setText).catch(() => setText('此格式暂不支持预览，请在设备上使用对应应用打开。'))
-  }, [document, textMode])
+  }, [document.id, document.blob, textMode])
 
   return <div className={`reader-shell${pdfType ? ' is-pdf' : ''}${textMode ? ' is-text' : ''}${route?.target === 'viewer' && route.plugin === 'office' ? ' is-office' : ''}${route && 'plugin' in route && route.plugin === 'image' ? ' is-image' : ''}`}><header className="reader-topbar"><button className="icon-button" aria-label="返回" onClick={onClose}><ChevronLeft size={21} /></button><span className="reader-title"><b>{document.name}</b><small>{document.extension.toUpperCase()} · {formatSize(document.size)}</small></span><button className="button button-secondary reader-note" aria-label="写笔记" onClick={onNewNote}><NotebookPen size={16} />写笔记</button><button className="button button-secondary reader-finish" onClick={() => { const next = !finished; setFinished(next); onProgress(next ? 100 : 0) }}>{finished ? "已读完" : "标记读完"}</button><button className="icon-button inspector-toggle" aria-label="显示笔记与目录" onClick={() => setInspectorOpen(!inspectorOpen)}><Info size={20} /></button><button className="icon-button" aria-label="移入最近删除" title="移入最近删除" onClick={() => setConfirmTrash(true)}><MoreHorizontal size={20} /></button></header><div className="reader-body"><aside className="reader-rail"><button className="active" title="笔记" onClick={() => { setInspectorOpen(true); setReaderPanelTab('page') }}><FileText size={18} /></button><button title="阅读目录" onClick={() => { setInspectorOpen(true); setReaderPanelTab('outline') }}><List size={18} /></button></aside><div className="reader-content">{!route ? <OpeningOverlay /> : route.target === 'external' ? <div className="format-container"><div className="reader-panel-empty">{document.extension.toUpperCase()} 用系统应用打开</div><button className="button button-secondary" onClick={() => void openExternal()}>用其他应用打开</button></div> : route.plugin === 'pdf' ? <ErrorBoundary label="PDF 阅读器"><PdfReader blob={document.blob} documentId={document.id} onProgress={onProgress} /></ErrorBoundary> : <ReaderZoom key={document.id} resetKey={document.id} kind={route.plugin === 'epub' ? 'epub' : route.plugin === 'office' ? 'office' : route.plugin === 'image' ? 'image' : 'text'}>{route.plugin === 'epub' ? <ErrorBoundary label="EPUB 阅读器"><EpubReader file={document.blob} documentId={document.id} onProgress={onProgress} /></ErrorBoundary> : route.plugin === 'office' ? <ErrorBoundary label="Office 预览"><OfficeReader file={document.blob} extension={document.extension} onExternal={() => void openExternal()} /></ErrorBoundary> : route.plugin === 'image' ? (imageFailed ? <div className="format-container"><div className="reader-panel-empty">这张图片本机打不开</div><button className="button button-secondary" onClick={() => void openExternal()}>其他应用打开</button></div> : <img src={url} alt={document.name} draggable={false} onError={() => setImageFailed(true)} />) : <><pre>{text}</pre>{!text && <OpeningOverlay />}</>}</ReaderZoom>}</div><aside className={`reader-inspector ${inspectorOpen ? 'inspector-open' : ''}`}><div className="reader-panel-tabs" role="tablist" aria-label="阅读侧栏">{([['page', '本页笔记'], ['all', '全部笔记'], ['outline', '目录']] as const).map(([id, label]) => <button key={id} role="tab" aria-selected={readerPanelTab === id} className={readerPanelTab === id ? 'active' : ''} onClick={() => setReaderPanelTab(id)}>{label}</button>)}<button className="reader-panel-collapse" aria-label="收起侧栏" onClick={() => setInspectorOpen(false)}>‹‹</button></div>{readerPanelTab === 'outline' ? <div className="reader-panel-content"><div className="reader-outline-current"><span>当前阅读</span><b>{document.name.replace(/\.[^.]+$/, '')}</b></div><div className="reader-panel-empty">这份课件没有目录</div></div> : <div className="reader-panel-content"><div className="reader-note-page">阅读进度 {Math.round(document.progress || 0)}%</div><button className="reader-note-card" onClick={onNewNote}><span className="reader-note-mark" /><b>为这一页添加笔记</b></button><div className="reader-note-empty">{documentNotes.length ? '' : (readerPanelTab === 'page' ? '这一页还没有笔记' : '还没有笔记')}</div>{documentNotes.length > 0 && <div className="reader-note-list">{documentNotes.map(note => <div className="reader-note-item" key={note.id}><b>{note.title || '未命名笔记'}</b><small>{note.content.slice(0, 80)}</small></div>)}</div>}<button className="reader-note-compose" onClick={onNewNote}>写下你的疑问或经验…<span>➤</span></button><button className="reader-panel-info" onClick={() => setReaderPanelTab('all')}>{document.name}<small>{formatSize(document.size)} · {formatDate(document.importedAt)}</small></button><div className="reader-shelf-controls"><span>所属资料集</span><div>{document.shelfIds.map(id => { const shelf = shelves.find(item => item.id === id); return shelf ? <button key={id} onClick={() => onToggleShelf(id)}>{shelf.name} <X size={11} /></button> : null })}</div>{shelves.some(shelf => !document.shelfIds.includes(shelf.id)) && <select value="" aria-label="加入资料集" onChange={event => event.target.value && onToggleShelf(event.target.value)}><option value="" disabled>加入资料集…</option>{shelves.filter(shelf => !document.shelfIds.includes(shelf.id)).map(shelf => <option key={shelf.id} value={shelf.id}>{shelf.name}</option>)}</select>}</div><button className="inspector-action comment-placeholder" onClick={() => showComingSoon()}><MessageCircle size={16} />课程评论区<small>尚未开发</small></button></div>}</aside></div>{confirmTrash && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setConfirmTrash(false) }}><div className="modal confirm-modal" role="dialog" aria-modal="true"><div className="modal-heading"><div><h2>移入最近删除？</h2><p>《{document.name}》会从书架移除，最近删除里还能找回。</p></div><button className="icon-button" aria-label="取消" onClick={() => setConfirmTrash(false)}><X size={18} /></button></div><div className="confirm-actions"><button className="button button-secondary" onClick={() => setConfirmTrash(false)}>取消</button><button className="button button-danger" onClick={() => { setConfirmTrash(false); onTrash() }}><Trash2 size={15} />移入删除</button></div></div></div>}</div>
 }

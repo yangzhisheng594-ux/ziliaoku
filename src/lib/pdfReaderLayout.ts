@@ -31,3 +31,10 @@ export function prevPageTarget(mode: ReaderMode, page: number) {
   if (mode === 'double') return page <= 1 ? 1 : Math.max(1, page - 2)
   return Math.max(1, page - 1)
 }
+
+/** 整页适应窗口：usable 必须是「已经扣过舞台 padding」的可用区。
+ *  返回值保证内容不超出可用区，且至少一条边刚好贴满，避免二次扣 padding 把页面越算越小。 */
+export function fitScale(usableWidth: number, usableHeight: number, contentWidth: number, contentHeight: number) {
+  if (!(usableWidth > 0) || !(usableHeight > 0) || !(contentWidth > 0) || !(contentHeight > 0)) return 0
+  return Math.min(usableWidth / contentWidth, usableHeight / contentHeight)
+}

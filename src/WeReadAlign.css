@@ -230,11 +230,19 @@ button, .document-tile, .book-add-tile, .reference-add-book { -webkit-tap-highli
   overflow: auto; padding: 52px 8px 70px;
   text-align: center;
   scroll-padding-top: 52px;
+  /* 横向由 JS 推 scrollLeft，浏览器只处理竖向；否则安卓 WebView 会把横滑抢成
+     原生滚动并立刻发 touchcancel，表现就是“左右移不动/一移就翻页”。 */
+  touch-action: pan-y;
+  overscroll-behavior-x: contain;
   scroll-padding-bottom: 70px;
 }
 .pdf-reader .pdf-stage > .pdf-page-wrap,
 .pdf-reader .pdf-stage > .pdf-spread,
 .pdf-reader .pdf-stage > .pdf-scroll { margin-left: auto; margin-right: auto; }
+/* 双页/放大时必须从左边第一页开始看。auto 外边距 + 安全居中在某些 WebView 上会把
+   656px 的跨页居中成 -133px，第一页的文字全被推到屏幕左边外，用户只看到一页白纸。 */
+.pdf-reader.mode-double .pdf-stage { display: grid !important; justify-items: start !important; justify-content: start !important; }
+.pdf-reader.mode-double .pdf-stage > .pdf-spread { margin-left: 0 !important; margin-right: 0 !important; }
 .pdf-reader .pdf-stage > .pdf-spread { width: max-content; }
 .pdf-reader .pdf-toolbar {
   position: absolute; top: 8px; left: 50%; transform: translateX(-50%);
@@ -283,6 +291,12 @@ button, .document-tile, .book-add-tile, .reference-add-book { -webkit-tap-highli
   background: #fff; outline: 1px solid #e5e8ec; box-shadow: none; line-height: 0;
 }
 .pdf-reader .pdf-page-wrap canvas { display: block; width: auto; max-width: none; height: auto; }
+.pdf-reader .pdf-page-wrap { position: relative; }
+.pdf-reader .pdf-scroll-page { position: relative; }
+.pdf-reader .pdf-page-error { position: absolute; inset: 0; z-index: 6; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 16px; background: #f7f8f7; color: #465a4c; line-height: 1.4; text-align: center; }
+.pdf-reader .pdf-page-error b { font-size: 13px; }
+.pdf-reader .pdf-page-error small { font-size: 11px; color: #7c8b80; }
+.pdf-reader .pdf-page-error button { margin-top: 4px; border: 1px solid #cfd9d1; border-radius: 8px; background: #fff; color: #376046; padding: 5px 10px; font-size: 12px; }
 
 /* 4b) 双页 / 连续滚动：以前这两个布局只是换了个 class 名，页面纹丝不动（审计 D 级）。
       现在双页是左右两页并排（各自带批注层），连续滚动是全部页面竖排、滚到附近才渲染 */

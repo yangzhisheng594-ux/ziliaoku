@@ -115,6 +115,31 @@ async function main() {
     await cdp.screenshot(join(outDir, '01-single-after.png'))
     if (JSON.parse(singleBefore).page === JSON.parse(singleAfter).page) throw new Error(`单页左滑没翻页：${singleBefore} -> ${singleAfter}`)
 
+    // 单页 180%：同样必须先平移，顶到边缘才翻页；用户报的「放大后不能左右翻」不只双页。
+    for (let i = 0; i < 8; i += 1) {
+      await cdp.evaluate(`[...document.querySelectorAll('.pdf-zoom-float button')].find(x=>x.getAttribute('aria-label')==='放大')?.click()`)
+      await sleep(120)
+    }
+    await sleep(1200)
+    const singleZoom180 = JSON.parse(await read())
+    if (singleZoom180.stage.scrollWidth <= singleZoom180.stage.clientWidth + 8) throw new Error(`单页 180% 没有横向平移空间：${JSON.stringify(singleZoom180.stage)}`)
+    await cdp.evaluate(`(()=>{const s=document.querySelector('.pdf-stage'); s.scrollLeft=0; return s.scrollLeft})()`)
+    const singlePanStart = JSON.parse(await read())
+    await swipe(310, 80, 420)
+    const singlePan = JSON.parse(await read())
+    if (singlePan.page !== singleZoom180.page) throw new Error(`单页 180% 左滑直接翻页了：${singleZoom180.page} -> ${singlePan.page}`)
+    if (singlePan.stage.scrollLeft <= singlePanStart.stage.scrollLeft) throw new Error(`单页 180% 左滑没平移：${JSON.stringify(singlePanStart.stage)} -> ${JSON.stringify(singlePan.stage)}`)
+    await cdp.evaluate(`(()=>{const s=document.querySelector('.pdf-stage'); s.scrollLeft=s.scrollWidth; return s.scrollLeft})()`)
+    await swipe(310, 80, 420)
+    const singleNext = JSON.parse(await read())
+    if (singleNext.page === singleZoom180.page) throw new Error(`单页 180% 顶到右边缘左滑没翻页：${JSON.stringify(singleNext)}`)
+    await cdp.evaluate(`(()=>{const s=document.querySelector('.pdf-stage'); s.scrollLeft=0; return s.scrollLeft})()`)
+    await swipe(80, 310, 420)
+    const singleBack = JSON.parse(await read())
+    if (singleBack.page !== singleZoom180.page) throw new Error(`单页 180% 左边缘右滑没翻回去：${singleNext.page} -> ${singleBack.page}`)
+    await cdp.evaluate(`[...document.querySelectorAll('.pdf-zoom-float button')].find(x=>x.getAttribute('aria-label')==='恢复 100%')?.click()`)
+    await sleep(900)
+
     await mode('双页')
     const doubleBefore = await read()
     const doubleBeforeObj = JSON.parse(doubleBefore)
@@ -135,6 +160,30 @@ async function main() {
     const doubleBack = await read()
     if (JSON.parse(doubleBack).page !== doubleBeforeObj.page) throw new Error(`双页左边缘右滑没回屏：${doubleNext} -> ${doubleBack}`)
     await cdp.screenshot(join(outDir, '03-double-back.png'))
+
+    // 180%：用户明确报过「放大后不能左右翻页」。必须先能平移，顶到边缘才翻屏。
+    for (let i = 0; i < 8; i += 1) {
+      await cdp.evaluate(`[...document.querySelectorAll('.pdf-zoom-float button')].find(x=>x.getAttribute('aria-label')==='放大')?.click()`)
+      await sleep(120)
+    }
+    await sleep(1200)
+    const zoom180 = JSON.parse(await read())
+    if (zoom180.stage.scrollWidth <= zoom180.stage.clientWidth + 8) throw new Error(`180% 没有横向平移空间：${JSON.stringify(zoom180.stage)}`)
+    await cdp.evaluate(`(()=>{const s=document.querySelector('.pdf-stage'); s.scrollLeft=0; return s.scrollLeft})()`)
+    const panStart180 = JSON.parse(await read())
+    await swipe(310, 80, 420)
+    const pan180 = JSON.parse(await read())
+    if (pan180.page !== zoom180.page) throw new Error(`180% 左滑直接翻页了，应该先平移：${zoom180.page} -> ${pan180.page}`)
+    if (pan180.stage.scrollLeft <= panStart180.stage.scrollLeft) throw new Error(`180% 左滑没平移：${JSON.stringify(panStart180.stage)} -> ${JSON.stringify(pan180.stage)}`)
+    await cdp.evaluate(`(()=>{const s=document.querySelector('.pdf-stage'); s.scrollLeft=s.scrollWidth; return s.scrollLeft})()`)
+    await swipe(310, 80, 420)
+    const next180 = JSON.parse(await read())
+    if (next180.page === zoom180.page) throw new Error(`180% 顶到右边缘左滑没翻屏：${JSON.stringify(next180)}`)
+    await cdp.evaluate(`(()=>{const s=document.querySelector('.pdf-stage'); s.scrollLeft=0; return s.scrollLeft})()`)
+    await swipe(80, 310, 420)
+    const back180 = JSON.parse(await read())
+    if (back180.page !== zoom180.page) throw new Error(`180% 顶到左边缘右滑没回屏：${next180.page} -> ${back180.page}`)
+    await cdp.screenshot(join(outDir, '04-double-180.png'))
 
     // 去最后一屏（3 页只有第 3 页）；后面放大测左边缘右滑回翻要用到 canPrev
     await cdp.evaluate(`document.querySelector('.pdf-page-step[aria-label="下一页"]')?.click()`)

@@ -155,8 +155,14 @@ export function loadBlocks(): CourseBlock[] {
   } catch { return [] }
 }
 
-export function saveBlocks(blocks: CourseBlock[]) {
-  try { localStorage.setItem(KEY_BLOCKS, JSON.stringify(blocks)) } catch { /* 存不下就算了，不拦用户 */ }
+export function saveBlocks(blocks: CourseBlock[]): boolean {
+  try {
+    localStorage.setItem(KEY_BLOCKS, JSON.stringify(blocks))
+    return true
+  } catch {
+    // 存不下必须让界面知道，否则用户以为保存成功，刷新后全丢。
+    return false
+  }
 }
 
 export function loadTerm(): Term {

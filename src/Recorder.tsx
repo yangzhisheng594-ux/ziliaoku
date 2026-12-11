@@ -110,8 +110,10 @@ const ANDROID_SPEAKER_NOTE = '本机模型不分说话人，只按停顿分段'
 const DRAFT_INTERVAL_MS = 20000
 
 function loadMode(): RecordMode {
-  const saved = localStorage.getItem('ziliaoku-record-mode')
-  return RECORD_MODES.some(mode => mode.id === saved) ? (saved as RecordMode) : 'class'
+  try {
+    const saved = localStorage.getItem('ziliaoku-record-mode')
+    return RECORD_MODES.some(mode => mode.id === saved) ? (saved as RecordMode) : 'class'
+  } catch { return 'class' }
 }
 
 export function Recorder({ initialOpenId, onInitialOpen }: { initialOpenId?: string; onInitialOpen?: () => void } = {}) {
@@ -257,12 +259,19 @@ export function Recorder({ initialOpenId, onInitialOpen }: { initialOpenId?: str
   // 程序滚动也会触发 scroll 事件，用时间戳把这两种区分开
   const programScrollAt = useRef(0)
   useEffect(() => () => window.clearTimeout(followTimer.current), [])
+  // 实时字幕的跟随是另一块滚动区：用户往上翻历史时不能被新 partial 拽回底部。
+  const liveFollowRef = useRef(true)
+  const liveFollowTimer = useRef(0)
+  const liveProgramScrollAt = useRef(0)
+  useEffect(() => () => window.clearTimeout(liveFollowTimer.current), [])
   const [audioUrl, setAudioUrlState] = useState('')
   const audioUrlRef = useRef('')
   const setAudioUrl = useCallback((url: string) => {
-    if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current)
+    const old = audioUrlRef.current
     audioUrlRef.current = url
     setAudioUrlState(url)
+    // 等新 src 挂到 <audio> 后再 revoke 旧的，避免切换瞬间播放器读到已释放的 URL。
+    if (old && old !== url) window.setTimeout(() => URL.revokeObjectURL(old), 1000)
   }, [])
   /* ── 悬浮字幕 ──
      默认关：不是每个教室都希望屏幕上多一块东西，第一次用由用户自己打开。
@@ -682,9 +691,12 @@ export function Recorder({ initialOpenId, onInitialOpen }: { initialOpenId?: str
 
   // 新句子上屏后自动滚到底：用户看的是最新一句，不需要手动拖
   useEffect(() => {
-    if (!recording) return
+    if (!recording || !liveFollowRef.current) return
     const box = transcriptEndRef.current
-    if (box) box.scrollTop = box.scrollHeight
+    if (box) {
+      liveProgramScrollAt.current = Date.now()
+      box.scrollTop = box.scrollHeight
+    }
   }, [recording, lines, partial])
 
   const resetAfterSave = useCallback((record: Recording) => {
@@ -1335,6 +1347,13 @@ export function Recorder({ initialOpenId, onInitialOpen }: { initialOpenId?: str
     followTimer.current = window.setTimeout(() => { followRef.current = true }, 4000)
   }
 
+  const onLiveScroll = () => {
+    if (Date.now() - liveProgramScrollAt.current < 600) return
+    liveFollowRef.current = false
+    window.clearTimeout(liveFollowTimer.current)
+    liveFollowTimer.current = window.setTimeout(() => { liveFollowRef.current = true }, 4000)
+  }
+
   // 换了一条录音：高亮和跟随都归零，否则会拿上一条的句子位置去点亮这一条
   useEffect(() => {
     setActiveLine(-1)
@@ -1396,8 +1415,10 @@ export function Recorder({ initialOpenId, onInitialOpen }: { initialOpenId?: str
     {error && <p role="alert" className="rain-error">{error}</p>}
 
     {/* 开了悬浮字幕后主界面照常出字：两边看同一份转写，不要再把下面藏起来 */}
-    <div className="live-transcript" ref={transcriptEndRef}>
-      <div className="live-flow" aria-live="polite">
+    {/* 读屏只播报最新一句；以前 aria-live 放在整个转写流上，每个 partial 都重念全篇 */}
+    <div className="visually-hidden" aria-live="polite">{partial || lines[lines.length - 1]?.text || ''}</div>
+    <div className="live-transcript" ref={transcriptEndRef} onScroll={onLiveScroll}>
+      <div className="live-flow">
         {(() => {
           // 标记按时间插进转写流：光靠按钮上的「标记 N」看不出标在哪一段，
           // 边录边回看时完全分不清上下句。这里把每面小旗钉在它发生的那一句前面。
@@ -1414,7 +1435,7 @@ export function Recorder({ initialOpenId, onInitialOpen }: { initialOpenId?: str
           for (const line of lines) {
             insertMarksUntil(line.offsetMs)
             const speaker = line.speaker
-            nodes.push(<div className={`live-line${speaker === 'unknown' ? '' : ` spk-${speaker.slice(-1)}`}`} key={line.id}>
+            nodes.push(<div className={`live-line${speaker === 'unknown' ? '' : ` spk-${speaker.replace('spk-', '')}`}`} key={line.id}>
               {speaker !== 'unknown' && (renaming === speaker
                 ? <input className="spk-rename" autoFocus value={renameValue} aria-label="说话人改名" onChange={e => setRenameValue(e.target.value)} onBlur={commitRename}
                   onKeyDown={e => { if (e.key === 'Enter') commitRename(); if (e.key === 'Escape') setRenaming(null) }} />

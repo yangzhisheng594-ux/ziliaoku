@@ -1,4 +1,4 @@
-import { Component, type ErrorInfo, type ReactNode } from 'react'
+import { Component, Fragment, type ErrorInfo, type ReactNode } from 'react'
 
 /**
  * ErrorBoundary —— 第三方组件 / 重模块的兜底。
@@ -23,12 +23,13 @@ interface ErrorBoundaryProps {
 
 interface ErrorBoundaryState {
   error: Error | null
+  retryKey: number
 }
 
 export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
-  state: ErrorBoundaryState = { error: null }
+  state: ErrorBoundaryState = { error: null, retryKey: 0 }
 
-  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+  static getDerivedStateFromError(error: Error): Partial<ErrorBoundaryState> {
     return { error }
   }
 
@@ -37,7 +38,8 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   }
 
   private retry = () => {
-    this.setState({ error: null })
+    // 只清 error 不会重建子树，同一个错误会在下一次 render 立刻再抛。
+    this.setState(state => ({ error: null, retryKey: state.retryKey + 1 }))
   }
 
   private refresh = () => {
@@ -45,8 +47,8 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   }
 
   render() {
-    const { error } = this.state
-    if (!error) return this.props.children
+    const { error, retryKey } = this.state
+    if (!error) return <Fragment key={retryKey}>{this.props.children}</Fragment>
     if (this.props.fallback) return this.props.fallback
 
     const label = this.props.label ?? '这个组件'

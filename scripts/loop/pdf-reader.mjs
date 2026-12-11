@@ -213,20 +213,27 @@ export async function pdfReaderGate(ctx = {}) {
     add('双页模式', spread.canvases >= 1 && spreadNext.canvases === 2, `封面 ${spread.pages}（${spread.canvases} 页），点「下一页」→ ${spreadNext.pages}（2 页），缩略图高亮 ${spreadNext.active}`)
     await cdp.screenshot(join(outDir, 'pdf-double.png'))
 
-    // 双页左右滑：手机上「滑不到下一组」是 2026-12-09 用户报的，按钮能翻不代表手势能翻
+    // 双页左右滑：先平移、顶到边缘再翻屏。手机上「一横滑就翻页」是 2026-12 用户报的，
+    // 不能再用「左滑必须立刻换页」的老断言，否则修好的平移会被判成失败。
     const swipeBackTo = await cdp.evaluate(`document.querySelector('.pdf-spread')?.dataset.pages || ''`)
+    const beforePan = await cdp.evaluate(`(() => { const s = document.querySelector('.pdf-stage'); return { left: Math.round(s.scrollLeft), width: s.scrollWidth, client: s.clientWidth } })()`)
+    await swipeStage(-320)
+    const panned = await cdp.evaluate(`(() => { const s = document.querySelector('.pdf-stage'); return { pages: document.querySelector('.pdf-spread')?.dataset.pages || '', left: Math.round(s.scrollLeft) } })()`)
+    add('双页横滑先平移', beforePan.width > beforePan.client + 8 ? panned.pages === swipeBackTo && panned.left > beforePan.left : panned.pages !== swipeBackTo, `横滑前 ${beforePan.left}px → 后 ${panned.left}px，页组 ${swipeBackTo} → ${panned.pages}`)
+    await cdp.evaluate(`(() => { const s = document.querySelector('.pdf-stage'); s.scrollLeft = s.scrollWidth; return true })()`)
     await swipeStage(-320)
     const spreadSwipe = await waitUntil(async () => {
       const state = await cdp.evaluate(`({ pages: document.querySelector('.pdf-spread')?.dataset.pages || '', canvases: document.querySelectorAll('.pdf-spread canvas').length })`)
       return state.canvases === 2 && state.pages && state.pages !== swipeBackTo ? state : null
     }, { timeout: 12000, label: '双页滑动翻页' }).catch(error => ({ error }))
-    add('双页滑动翻页', !spreadSwipe.error, spreadSwipe.error ? `左滑没换屏：${spreadSwipe.error.message.slice(0, 120)}` : `左滑 ${swipeBackTo} → ${spreadSwipe.pages}`)
+    add('双页滑动翻页', !spreadSwipe.error, spreadSwipe.error ? `到右边缘左滑没换屏：${spreadSwipe.error.message.slice(0, 120)}` : `左滑 ${swipeBackTo} → ${spreadSwipe.pages}`)
+    await cdp.evaluate(`(() => { const s = document.querySelector('.pdf-stage'); s.scrollLeft = 0; return true })()`)
     await swipeStage(320)
     const spreadBack = await waitUntil(async () => {
       const pages = await cdp.evaluate(`document.querySelector('.pdf-spread')?.dataset.pages || ''`)
       return pages && pages === swipeBackTo ? pages : null
     }, { timeout: 12000, label: '双页右滑回退' }).catch(error => ({ error }))
-    add('双页右滑回退', !spreadBack.error, spreadBack.error ? `右滑没回去：${spreadBack.error.message.slice(0, 120)}` : `右滑回到 ${swipeBackTo}`)
+    add('双页右滑回退', !spreadBack.error, spreadBack.error ? `左边缘右滑没回去：${spreadBack.error.message.slice(0, 120)}` : `右滑回到 ${swipeBackTo}`)
 
     // 键盘：正文上空格翻页；文本框里空格不翻页
     await clickTab('单页')
@@ -267,20 +274,27 @@ export async function pdfReaderGate(ctx = {}) {
     await clickTab('双页')
     const touchSpread = await waitUntil(async () => {
       const value = await cdp.evaluate(`document.querySelector('.pdf-spread')?.dataset.pages || ''`)
-      return value || null
+      const first = Number(value.split(',')[0] || 0)
+      return value && first % 2 === 1 ? value : null
     }, { timeout: 12000, label: '触摸测试双页布局' })
+    await sleep(300)
+    await touchSwipeStage(-240)
+    const touchPan = await cdp.evaluate(`(() => { const s = document.querySelector('.pdf-stage'); return { pages: document.querySelector('.pdf-spread')?.dataset.pages || '', left: Math.round(s.scrollLeft) } })()`)
+    add('双页触摸先平移', touchPan.pages === touchSpread && touchPan.left > 0, `左滑后页组 ${touchSpread} → ${touchPan.pages}，scrollLeft=${touchPan.left}px`)
+    await cdp.evaluate(`(() => { const s = document.querySelector('.pdf-stage'); s.scrollLeft = s.scrollWidth; return true })()`)
     await touchSwipeStage(-240)
     const touchSpreadNext = await waitUntil(async () => {
       const value = await cdp.evaluate(`document.querySelector('.pdf-spread')?.dataset.pages || ''`)
       return value && value !== touchSpread ? value : null
     }, { timeout: 8000, label: '双页触摸左滑' }).catch(error => ({ error }))
-    add('双页触摸左滑', !touchSpreadNext.error, touchSpreadNext.error ? `没换屏：${touchSpreadNext.error.message.slice(0, 120)}` : `${touchSpread} → ${touchSpreadNext}`)
+    add('双页触摸左滑', !touchSpreadNext.error, touchSpreadNext.error ? `到右边缘没换屏：${touchSpreadNext.error.message.slice(0, 120)}` : `${touchSpread} → ${touchSpreadNext}`)
+    await cdp.evaluate(`(() => { const s = document.querySelector('.pdf-stage'); s.scrollLeft = 0; return true })()`)
     await touchSwipeStage(240)
     const touchSpreadBack = await waitUntil(async () => {
       const value = await cdp.evaluate(`document.querySelector('.pdf-spread')?.dataset.pages || ''`)
       return value === touchSpread ? value : null
     }, { timeout: 8000, label: '双页触摸右滑' }).catch(error => ({ error }))
-    add('双页触摸右滑', !touchSpreadBack.error, touchSpreadBack.error ? `没翻回去：${touchSpreadBack.error.message.slice(0, 120)}` : `回到 ${touchSpread}`)
+    add('双页触摸右滑', !touchSpreadBack.error, touchSpreadBack.error ? `左边缘没翻回去：${touchSpreadBack.error.message.slice(0, 120)}` : `回到 ${touchSpread}`)
     await cdp.screenshot(join(outDir, 'pdf-touch-mobile.png'))
 
     add('控制台', consoleErrors.length === 0, consoleErrors.length ? consoleErrors.slice(0, 3).join('；') : '0 错误')
