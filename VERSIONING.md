@@ -28,6 +28,7 @@
 
 - PR 合并到 `main` 之前，只能叫“待测”，不能叫稳定版。
 - 只有经过真机关键路径验证的版本，才允许打 `vX.Y.Z-stable`。
+- 推送 `v*` tag 后，GitHub Actions 会自动建 Release；已存在则跳过，不再出现“有 tag 没 Release”。
 
 ## 3. 当前状态（2026-12-12）
 
@@ -37,7 +38,7 @@
 | 公开稳定版 | `1.0.43-stable` |
 | 版本文件 | `package.json` / `package-lock.json` / `tauri.conf.json` 均为 `1.0.86` |
 | `1.0.86` 代码提交 | `5629a11`（`v1.0.86` tag），CI 2/2 绿 |
-| `main` 最新提交 | `207029b`，已合并 1.0.86 |
+| `main` 合并提交 | `207029b`（1.0.86 合并点；后续文档/CI 提交不改这个合并点） |
 | PR | #1 已合并，base `main`，head `explore` |
 | 版本标签 | `v1.0.84/85/86` 已推送；`v1.0.43-stable` 已补 release；`v1.0.86` 为 latest release |
 
