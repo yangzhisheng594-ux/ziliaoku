@@ -37,9 +37,9 @@
 | 公开稳定版 | `1.0.43-stable` |
 | 版本文件 | `package.json` / `package-lock.json` / `tauri.conf.json` 均为 `1.0.86` |
 | `1.0.86` 代码提交 | `5629a11`（`v1.0.86` tag），CI 2/2 绿 |
-| `main` 最新提交 | `2ba7605`，尚未合并 1.0.86 |
-| PR | #1 open，base `main`，head `explore` |
-| 版本标签 | `v1.0.84`、`v1.0.85`、`v1.0.86` 已推送；`v1.0.86` 指向 `5629a11` |
+| `main` 最新提交 | `207029b`，已合并 1.0.86 |
+| PR | #1 已合并，base `main`，head `explore` |
+| 版本标签 | `v1.0.84/85/86` 已推送；`v1.0.43-stable` 已补 release；`v1.0.86` 为 latest release |
 
 ## 4. 彩蛋和版本对应
 
