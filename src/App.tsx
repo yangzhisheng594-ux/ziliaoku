@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { invoke } from '@tauri-apps/api/core'
 import { ErrorBoundary } from './ErrorBoundary'
 import {
-  Archive, ArrowDownUp, BookOpen, Check, ChevronLeft, ChevronRight, ClipboardList,
+  Archive, ArrowDownUp, BookOpen, CalendarDays, Check, ChevronLeft, ChevronRight,
   FileImage, FilePlus2, FileText, Folder, FolderOpen, GraduationCap, Grid2X2, MessageCircle,
   Home, Info, Library, List, ListChecks, Menu, Mic, MoreHorizontal, NotebookPen, Pencil, Plus, Power, QrCode, Repeat2, Search, Settings2,
   Upload, UserRound, X, Trash2, RotateCcw, Star, StarOff, Pin, PinOff,
@@ -13,14 +13,22 @@ import {
   loadDocumentBlob, putDocument, putNote, putShelf, replaceDocumentCover,
 } from './lib/storage'
 import type { DocumentRecord, NoteRecord, ReviewStatus, ShelfRecord } from './lib/storage'
+import { useCoverPreload } from './lib/coverPrefs'
+import { addMaterials, loadMaterials, makeMaterial, saveMaterials } from './lib/courseMaterials'
 import { QuizPage } from './QuizPage'
+import { ShelfTabs } from './ShelfTabs'
 import { ReviewPage } from './ReviewPage'
+import { TimetablePage } from './TimetablePage'
 import { PrivacyPage } from './PrivacyPage'
 import { ensureSeed } from './lib/localStore'
 import { nativeBuildInfo, clearWebCache } from './lib/buildInfo'
 import { createCourseDocumentCover, createDocumentCover } from './lib/covers'
+import { PAPER_DOCS } from './lib/paperBank'
 import { isImageFile, isTextFile, resolveMime, PICKER_EXTENSIONS } from './lib/filetypes'
 import { resolveRoute, type Route } from './lib/route'
+import { isLatestRequest } from './lib/readerInteraction'
+import { countLocalDocs, filterLocalDocs, localDocExt } from './lib/localDocs'
+import { useGridCols, nextGridCols } from './lib/gridDensity'
 import { yuketang, describeYuketangError, YuketangError, type RainState } from './services/yuketang'
 import { nextRainState, type RainEvent } from './lib/yuketangState'
 import { RainProgress } from './RainProgress'
@@ -35,21 +43,23 @@ import './Learning.css'
 import './WeReadSkin.css'
 import './UxMotion.css'
 import { Skeleton } from './Skeleton'
-import { Loading } from './Loading'
+import { Loading, OpeningOverlay } from './Loading'
 import { PdfReader } from './PdfReader'
 import { EpubReader } from './EpubReader'
-import { FormatReader } from './FormatReader'
 import { OfficeReader } from './OfficeReader'
+import { ReaderZoom } from './ReaderZoom'
 import { ProfilePage } from './ProfilePage'
 import { Recorder } from './Recorder'
 
-type Page = 'home' | 'shelf' | 'documents' | 'courses' | 'notes' | 'settings' | 'import' | 'trash' | 'record' | 'quiz' | 'review' | 'privacy'
+type Page = 'home' | 'shelf' | 'documents' | 'courses' | 'notes' | 'settings' | 'import' | 'trash' | 'record' | 'quiz' | 'review' | 'timetable' | 'privacy'
 type ViewMode = 'cover' | 'grid' | 'list'
+type ImportedDocLite = { id: string; name: string; size: number }
+type ImportOptions = { onImported?: (documents: ImportedDocLite[]) => void }
 
 const navItems: { id: Page; label: string; icon: typeof Home }[] = [
   { id: 'record', label: '课堂录音', icon: Mic },
-  { id: 'quiz', label: '真题', icon: ClipboardList },
   { id: 'review', label: '我的复习', icon: Repeat2 },
+  { id: 'timetable', label: '课表', icon: CalendarDays },
   { id: 'home', label: '资料', icon: BookOpen },
   { id: 'shelf', label: '分类', icon: Library },
   { id: 'documents', label: '资料库', icon: Archive },
@@ -57,20 +67,61 @@ const navItems: { id: Page; label: string; icon: typeof Home }[] = [
   { id: 'notes', label: '我的笔记', icon: NotebookPen },
 ]
 
+/** 1.0.43 是稳定版；之后每个版本都是「待测」，等用户自己真机验过才对外。 */
+const RELEASE_STATUS = '待测'
+
+/** 点到还没做的功能时给一句准话，别让用户以为坏了。不依赖 React 状态，哪都能调。 */
+function showComingSoon(text = '尚未开发，敬请期待') {
+  document.querySelector('.zlk-coming-toast')?.remove()
+  const toast = document.createElement('div')
+  toast.className = 'zlk-coming-toast'
+  toast.setAttribute('role', 'status')
+  toast.textContent = text
+  document.body.append(toast)
+  window.setTimeout(() => toast.remove(), 1800)
+}
+
 const RELEASE_NOTES = [
-  '置顶真的会沉到第一位了（以前只多一个角标，位置纹丝不动）',
-  '多选终于有操作栏：全选 / 已选几份 / 退出 / 删除，固定在底部，不再被藏起来',
-  '上滑滑动彻底放开：删掉了那套一按下就全局锁滚动的逻辑，现在随时能滑',
-  '卡片右上角 ⋯ 是菜单唯一入口：点卡片直接打开，长按只负责拖拽',
-  '资料库页顶部让开状态栏；卡片标题最多两行，不再钻出卡片压住下一行',
+  'Word 纸面按容器宽铺满：100% 从 317px 提到 356px（占屏 91%），右侧文字不再被硬切，50% 也不再是一条细缝',
+  'PDF 单页 100% 回到整页可见：不再因为“裁白边放大”把页面撑到 415px、右边切掉一截',
+  'PDF 双页每页从 174px 提到 322px（1.9 倍），一页占大半屏、右边露 24px 提示下一页',
+  '放大后横向拖动和到边翻页重做锚点：按焦点在页面里的相对位置补滚动，110%/180% 不再甩到别处',
+  'PPT/图片/EPUB 缩放落定不再重复 layout，按钮放大后视点稳定在中心',
+  '新增视图回归门禁：白屏、断片、内容太小、横向被裁不能平移、缩放标签漂移，出包前自动拦',
 ]
 
 const coverColors = ['cover-blue', 'cover-green', 'cover-rose', 'cover-ink', 'cover-lilac', 'cover-mint']
-const refreshedCourseCovers = new Set<string>()
+const documentCoverJobs = new Map<string, Promise<Blob | null>>()
+const coverTasks: Array<() => Promise<unknown>> = []
+let coverRunning = 0
+
+/** 封面生成会读文件、解析 Office，不能一屏十几张一起上；最多两张并行，空闲时再跑。 */
+function pumpCoverQueue() {
+  while (coverRunning < 2 && coverTasks.length) {
+    const task = coverTasks.shift()!
+    coverRunning += 1
+    const start = () => {
+      task().finally(() => {
+        coverRunning -= 1
+        pumpCoverQueue()
+      })
+    }
+    const idle = (window as unknown as { requestIdleCallback?: (callback: () => void) => number }).requestIdleCallback
+    if (idle) idle(start)
+    else window.setTimeout(start, 240)
+  }
+}
+
+function scheduleDocumentCover<T>(task: () => Promise<T>) {
+  return new Promise<T>((resolve, reject) => {
+    coverTasks.push(() => task().then(resolve, reject))
+    pumpCoverQueue()
+  })
+}
 
 // 导航分组：同组换页滑动，跨组换页淡入淡出
 function navGroup(target: string) {
-  if (['home', 'shelf', 'documents', 'courses', 'import', 'trash', 'review'].includes(target)) return 'library'
+  if (['home', 'shelf', 'documents', 'courses', 'import', 'trash', 'review', 'timetable'].includes(target)) return 'library'
   if (['record', 'quiz'].includes(target)) return 'record'
   return 'me'
 }
@@ -100,6 +151,15 @@ function App() {
   const pageHistory = useRef<Page[]>([])
   const currentPage = useRef<Page>('home')
   const setPage = (next: Page) => { if (next !== currentPage.current) { pageHistory.current.push(currentPage.current); currentPage.current = next; updatePage(next) } }
+  // 书架 / 资料库 / 真题 那一行在页面内部渲染，切页靠这个事件回传
+  useEffect(() => {
+    const jump = (event: Event) => {
+      const target = (event as CustomEvent<string>).detail
+      if (target === 'home' || target === 'documents' || target === 'quiz') setPage(target)
+    }
+    window.addEventListener('zlk-goto', jump)
+    return () => window.removeEventListener('zlk-goto', jump)
+  }, [])
   const [booting, setBooting] = useState(true)
   const [documents, setDocuments] = useState<DocumentRecord[]>([])
   const [shelves, setShelves] = useState<ShelfRecord[]>([])
@@ -109,7 +169,7 @@ function App() {
   const [viewMode, setViewMode] = useState<ViewMode>('cover')
   const [selectedDocument, setSelectedDocument] = useState<DocumentRecord | null>(null)
   const [selectedNote, setSelectedNote] = useState<NoteRecord | null>(null)
-  const [modal, setModal] = useState<'shelf' | 'course' | 'note' | null>(null)
+  const [modal, setModal] = useState<'shelf' | 'collection' | 'course' | 'note' | null>(null)
   const [draftName, setDraftName] = useState('')
   const [draftNoteTitle, setDraftNoteTitle] = useState('')
   const [draftNoteContent, setDraftNoteContent] = useState('')
@@ -121,6 +181,12 @@ function App() {
   const [busy, setBusy] = useState(false)
   // 打开文档的预览式加载：点下去立刻转圈，字节读完了再渲染阅读器，避免先空白后弹出
   const [opening, setOpening] = useState(false)
+  const openSeq = useRef(0)
+  // 进度回写是串行队列，任务真正执行时组件可能已经重渲染好几轮；闭包里的
+  // selectedDocument 会过期，必须读 ref 的最新值，否则会把星标/书架盖回去。
+  const selectedDocumentRef = useRef(selectedDocument)
+  selectedDocumentRef.current = selectedDocument
+  const progressQueue = useRef<Promise<void>>(Promise.resolve())
   const [importMenu, setImportMenu] = useState(false)
   // 手机全盘文档（Android 11+ 需「所有文件访问权限」）：开了就能像 WPS 一样直接列手机里的文件
   const [localDocs, setLocalDocs] = useState<{ open: boolean; loading: boolean; denied: boolean; files: { name: string; path: string; size: number; mtime: number; ext: string }[] }>({ open: false, loading: false, denied: false, files: [] })
@@ -130,8 +196,8 @@ function App() {
    * 这里先攒着，确认后才真正写进资料库；取消就当没选过。
    * 用 ref + state 双份：ref 供 importFiles 判断这一轮是不是已确认，state 驱动弹窗。
    */
-  const pendingImportRef = useRef<{ files: File[]; course?: string } | null>(null)
-  const [pendingImport, setPendingImport] = useState<{ files: File[]; course?: string } | null>(null)
+  const pendingImportRef = useRef<{ files: File[]; course?: string; options?: ImportOptions } | null>(null)
+  const [pendingImport, setPendingImport] = useState<{ files: File[]; course?: string; options?: ImportOptions } | null>(null)
   // 「我的复习」点录音时要展开哪一条；进录音页后由 Recorder 消费一次
   const [recorderOpenId, setRecorderOpenId] = useState('')
   const [importLabel, setImportLabel] = useState('')
@@ -139,8 +205,11 @@ function App() {
   const [tileMenu, setTileMenu] = useState<{ document: DocumentRecord; x: number; y: number; at: number } | null>(null)
   const [renameTarget, setRenameTarget] = useState<DocumentRecord | null>(null)
   const [renameDraft, setRenameDraft] = useState('')
-  /** 长按菜单点「多选」时把要选中的那份带进资料库页：一次点选直达，不用再找多选按钮。 */
-  const [selectRequest, setSelectRequest] = useState<string | null>(null)
+  /** 长按菜单点「多选」时把要选中的那份带进当前页；必须带 page，
+   *  否则在书架点了多选再切资料库，选择态会跨页漏过去。 */
+  const [selectRequest, setSelectRequest] = useState<{ id: string; page: Page } | null>(null)
+  // 换页就丢掉还没消费的多选请求，避免书架的多选在资料库页面被误触发。
+  useEffect(() => { setSelectRequest(null) }, [page])
   // 侧栏/底栏换页动效：同一组内滑动，跨组淡入淡出
   const prevGroup = useRef(navGroup(page))
   const pageAnim = useMemo(() => {
@@ -165,15 +234,37 @@ function App() {
     if (localStorage.getItem('ziliaoku-last-version') !== __APP_VERSION__) setShowUpdate(true)
   }, [])
 
+  // 更新检查只在用户点「检查更新」时发起，不在启动时联网。
+  // 这样离线门禁不会被 api.github.com 打红，也符合「资料哭不主动联网」的承诺。
+
   // 题库种子只写一次（localStore 里用模块级 Promise 兜 StrictMode 双挂载）。
   // 以前 ensureSeed 从来没被调用过，所以「真题」进去是空的——不是没数据，是根本没种下去。
   useEffect(() => { void ensureSeed().catch(() => undefined) }, [])
+
+  // 悬浮窗点「返回」时原生带过来要落的页面（录音页）
+  useEffect(() => {
+    const host = window as unknown as { __zlkOpenPage?: (page: string) => void }
+    host.__zlkOpenPage = (target: string) => {
+      const allowed: Page[] = ['record', 'timetable', 'quiz', 'review', 'settings', 'home']
+      if (allowed.includes(target as Page)) { currentPage.current = target as Page; updatePage(target as Page) }
+    }
+    return () => { delete host.__zlkOpenPage }
+  }, [])
 
   useEffect(() => {
     const back = () => {
       const event = new Event("library-back", { cancelable: true })
       window.dispatchEvent(event)
       if (event.defaultPrevented) return true
+      // 一层一层往回退。以前只认导入菜单和加课弹窗，更新说明/版本自检这类浮层按返回键没反应，
+      // 再按一次直接退出应用（2026-12-09 真机冒烟就这么红的）。
+      if (tileMenu) { setTileMenu(null); return true }
+      if (trashTarget) { setTrashTarget(null); return true }
+      if (renameTarget) { setRenameTarget(null); return true }
+      if (pendingImport) { pendingImportRef.current = null; setPendingImport(null); return true }
+      if (localDocs.open) { setLocalDocs(state => ({ ...state, open: false })); return true }
+      if (showSelfCheck) { localStorage.setItem('zlk-selfcheck', build?.versionName ?? ''); setShowSelfCheck(false); return true }
+      if (showUpdate) { localStorage.setItem('ziliaoku-last-version', __APP_VERSION__); setShowUpdate(false); return true }
       if (importMenu) { setImportMenu(false); return true }
       if (modal) { setModal(null); return true }
       if (selectedDocument) { setSelectedDocument(null); void reload(); return true }
@@ -195,7 +286,7 @@ function App() {
       window.removeEventListener('keydown', onKeyDown)
       delete (window as unknown as { libraryBack?: () => boolean }).libraryBack
     }
-  }, [page, modal, importMenu, selectedDocument])
+  }, [page, modal, importMenu, selectedDocument, tileMenu, trashTarget, renameTarget, pendingImport, localDocs.open, showSelfCheck, showUpdate, build])
 
   // 原生扫盘结果回到这里（Kotlin 侧扫完调用 window.__localDocs）
   useEffect(() => {
@@ -268,9 +359,18 @@ function App() {
     let running = false
     const timer = window.setInterval(() => {
       if (running || importing.current) return
+      // 退到后台别再敲桥：WebView 被回收后 Java 接口会抛
+      // 「Java exception was raised during method invocation」，以前会当成导入失败弹到界面上。
+      if (document.visibilityState !== 'visible') return
       running = true
       void (async () => {
-        const files = JSON.parse(bridge.pending()) as { id: string; name: string; size: number; type: string; path: string; hash: string }[]
+        let files: { id: string; name: string; size: number; type: string; path: string; hash: string }[] = []
+        try {
+          files = JSON.parse(bridge.pending()) as typeof files
+        } catch {
+          // 桥暂时不可用（WebView 重载/Activity 重建）：这一轮当没有待导入文件，不打扰用户
+          return
+        }
         if (!files.length) return
         importing.current = true
         setBusy(true)
@@ -307,7 +407,7 @@ function App() {
         }
         await reloadRef.current()
         setToast(failures.length ? `导入完成：成功 ${added} 份，失败 ${failures.length} 份（${failures.join('、')}）` : duplicates ? `已导入 ${added} 份资料，跳过 ${duplicates} 个重复文件` : `已导入 ${added} 份资料`)
-      })().catch(error => { importing.current = false; setBusy(false); setImportLabel(''); setToast(String(error)) }).finally(() => { running = false })
+      })().catch(() => { importing.current = false; setBusy(false); setImportLabel(''); setToast('这次导入没成功，回书架再试一次') }).finally(() => { running = false })
     }, 800)
     return () => clearInterval(timer)
   }, [])
@@ -358,17 +458,27 @@ function App() {
     return notes.filter(note => `${note.title} ${note.content}`.toLocaleLowerCase().includes(query))
   }, [notes, search])
 
-  const importFiles = async (files: FileList | File[] | null, courseOverride?: string) => {
+  const importFiles = async (files: FileList | File[] | null, courseOverride?: string, options?: ImportOptions) => {
     if (!files?.length || importing.current) return false
-    // 第一道：还没确认过就先弹确认单，一个字节都不写库
-    if (!pendingImportRef.current) {
-      const list = Array.from(files)
-      const payload = { files: list, course: courseOverride }
+    // 确认弹窗还开着时又选了一批：新选择应该替换旧待确认，而不是被 pendingImportRef
+    // 直接 return 丢掉。确认按钮传的是同一个数组引用，所以不会误判。
+    if (pendingImportRef.current && pendingImportRef.current.files !== files) {
+      const payload = { files: Array.from(files), course: courseOverride, options }
       pendingImportRef.current = payload
       setPendingImport(payload)
       return false
     }
+    // 第一道：还没确认过就先弹确认单，一个字节都不写库
+    if (!pendingImportRef.current) {
+      const list = Array.from(files)
+      const payload = { files: list, course: courseOverride, options }
+      pendingImportRef.current = payload
+      setPendingImport(payload)
+      return false
+    }
+    const pending = pendingImportRef.current
     pendingImportRef.current = null
+    const resolvedOptions = options ?? pending?.options
     importing.current = true
     setImportMenu(false)
     setBusy(true)
@@ -376,24 +486,44 @@ function App() {
     let duplicates = 0
     let failed = 0
     const failedNames: string[] = []
+    const importedDocs: DocumentRecord[] = []
     try {
-      const existingHashes = new Set((await getDocuments()).filter(document => !document.deletedAt).map(document => document.hash))
+      const existingDocs = (await getDocuments()).filter(document => !document.deletedAt)
+      const existingHashes = new Set(existingDocs.map(document => document.hash))
       // 单文件容错：try 放在循环内部，一个文件失败只跳过它，不中断整批。
       // 雨课堂批量下载课件走同一条路径，单份课件异常不能拖垮其余课件。
       for (const file of Array.from(files)) {
         try {
           const hash = await hashFile(file)
-          if (existingHashes.has(hash)) { duplicates += 1; continue }
+          if (existingHashes.has(hash)) {
+            duplicates += 1
+            // 从课程详情直接上传旧文件时，文件虽然早就在资料库，也要挂进这门课，
+            // 否则用户看到「重复」但资料夹还是空的。
+            const same = existingDocs.find(item => item.hash === hash)
+            if (same && courseOverride) {
+              // 文件早就在资料库，不代表它已经挂进这门课。以前只 push 进 importedDocs，
+              // 不写回 course，课程详情里永远看不到这份资料。
+              const linked = { ...same, course: courseOverride }
+              await putDocument(linked)
+              importedDocs.push(linked)
+            }
+            continue
+          }
           const extension = file.name.includes('.') ? file.name.split('.').pop()!.toLowerCase() : 'file'
           const course = courseOverride ?? selectedCourse
+          // 封面只是展示增强，生成失败不能把整份文件判成导入失败。
+          const cover = await (course && extension === 'pdf'
+            ? createCourseDocumentCover(file)
+            : createDocumentCover(file, file.name, course)).catch(() => null)
           const record: DocumentRecord = {
             id: crypto.randomUUID(), name: file.name, extension, size: file.size, hash,
             importedAt: Date.now(), lastReadAt: null, progress: 0, shelfIds: [],
             course, deletedAt: null, starredAt: null, pinnedAt: null, blob: file,
-            cover: course && extension === 'pdf' ? await createCourseDocumentCover(file) : await createDocumentCover(file),
+            cover,
           }
           await putDocument(record)
           existingHashes.add(hash)
+          importedDocs.push(record)
           added += 1
         } catch (fileError) {
           failed += 1
@@ -404,6 +534,11 @@ function App() {
         const nextCourses = [...courseNames, courseOverride]
         localStorage.setItem('ziliaoku-courses', JSON.stringify(nextCourses))
         setCourseNames(nextCourses)
+      }
+      if (courseOverride && importedDocs.length) {
+        const incoming = importedDocs.map(document => makeMaterial('document', document.id, document.name, undefined, document.size))
+        saveMaterials(courseOverride, addMaterials(loadMaterials(courseOverride), incoming))
+        resolvedOptions?.onImported?.(importedDocs)
       }
       await reload()
       if (!courseOverride) setPage('documents')
@@ -426,17 +561,21 @@ function App() {
   sharedHandler.current = files => importFiles(files)
 
   const openDocument = async (document: DocumentRecord) => {
+    const seq = ++openSeq.current
     setOpening(true)
     try {
       const blob = await loadDocumentBlob(document)
+      // 快速点 A 再点 B：A 的字节读得慢，不能让它在 B 之后落地。
+      if (!isLatestRequest(seq, openSeq.current)) return
       const updated = { ...document, lastReadAt: Date.now(), blob }
       await putDocument(updated)
+      if (!isLatestRequest(seq, openSeq.current)) return
       setSelectedDocument(updated)
       await reload()
     } catch (error) {
-      setToast(`打开失败：${error instanceof Error ? error.message : String(error)}`)
+      if (isLatestRequest(seq, openSeq.current)) setToast(`打开失败：${error instanceof Error ? error.message : String(error)}`)
     } finally {
-      setOpening(false)
+      if (isLatestRequest(seq, openSeq.current)) setOpening(false)
     }
   }
 
@@ -448,6 +587,35 @@ function App() {
     setModal(null)
     await reload()
     setToast('书架已创建')
+  }
+
+  // 资料库的「资料集」复用同一张 shelves 表：它本来就是一组资料的名字，
+  // 只是资料库把它画成一叠纸，不画文件夹图标。这样旧书架数据不会丢。
+  const createCollection = async () => {
+    const name = draftName.trim()
+    if (!name) return
+    await putShelf({ id: crypto.randomUUID(), name, createdAt: Date.now() })
+    setDraftName('')
+    setModal(null)
+    await reload()
+    setToast('资料集已创建')
+  }
+
+  const removeCollection = async (shelf: ShelfRecord) => {
+    if (!window.confirm(`删除资料集「${shelf.name}」？里面的资料不会被删除。`)) return
+    await deleteShelf(shelf.id)
+    if (selectedShelf === shelf.id) setSelectedShelf(null)
+    await reload()
+    setToast('资料集已删除')
+  }
+
+  const addDocumentsToCollection = async (shelfId: string, ids: string[]) => {
+    const targets = documents.filter(document => ids.includes(document.id) && !document.shelfIds.includes(shelfId))
+    for (const document of targets) {
+      await putDocument({ ...document, shelfIds: [...document.shelfIds, shelfId] })
+    }
+    await reload()
+    if (targets.length) setToast(`已加入 ${targets.length} 份资料`)
   }
 
   const addCourse = () => {
@@ -500,9 +668,19 @@ function App() {
 
   const toggleDocumentFlag = async (document: DocumentRecord, flag: 'starredAt' | 'pinnedAt') => {
     const value = document[flag] ? null : Date.now()
-    await putDocument({ ...document, [flag]: value })
-    await reload()
-    setToast(flag === 'starredAt' ? (value ? '已加星标' : '已取消星标') : (value ? '已置顶' : '已取消置顶'))
+    const next = { ...document, [flag]: value }
+    // 先改界面再落库：星标动画和金色填充同一帧发生，不等 IndexedDB 回来再整页刷新
+    setDocuments(current => current.map(item => item.id === document.id ? next : item))
+    try {
+      await putDocument(next)
+      const message = flag === 'starredAt' ? (value ? '已加星标' : '已取消星标') : (value ? '已置顶' : '已取消置顶')
+      // 星标动画 0.62s，提示等它收完再出，避免动画中途整页重渲染抢帧
+      if (flag === 'starredAt' && value) window.setTimeout(() => setToast(message), 620)
+      else setToast(message)
+    } catch {
+      setDocuments(current => current.map(item => item.id === document.id ? document : item))
+      setToast('没保存成功，再点一次')
+    }
   }
 
   /**
@@ -516,6 +694,12 @@ function App() {
     if (!typed) { setToast('名字不能为空'); return }
     const oldExt = target.extension || (target.name.includes('.') ? target.name.split('.').pop() ?? '' : '')
     const hasExt = /\.[^./\\]{1,8}$/.test(typed)
+    // 改后缀会让路由和阅读器按错格式走（PDF 改成 .docx 仍按 PDF 渲染）。
+    // 这里只允许改主文件名，后缀必须和原文件一致；想转格式请用导出，不要靠改名。
+    if (hasExt && oldExt && typed.split('.').pop()!.toLowerCase() !== oldExt.toLowerCase()) {
+      setToast('不能改文件后缀，只改前面的名字')
+      return
+    }
     const name = hasExt || !oldExt ? typed : `${typed}.${oldExt}`
     if (name === target.name) { setRenameTarget(null); return }
     try {
@@ -566,12 +750,18 @@ function App() {
 
   /** 阅读进度单独回写：先取最新记录，避免把书架、星标等其它字段覆盖成旧值。 */
   const updateReadingProgress = async (progress: number) => {
-    if (!selectedDocument) return
-    const fresh = documents.find(item => item.id === selectedDocument.id) ?? selectedDocument
-    const updated = { ...fresh, progress, blob: selectedDocument.blob.size ? selectedDocument.blob : fresh.blob }
-    await putDocument(updated)
-    setSelectedDocument(current => (current && current.id === updated.id ? updated : current))
-    await reload()
+    const opened = selectedDocumentRef.current
+    if (!opened) return
+    const docId = opened.id
+    // 翻页会连着触发多次；不排队时后完成的旧请求会把新进度盖回去。
+    progressQueue.current = progressQueue.current.then(async () => {
+      const fresh = documentsRef.current.find(item => item.id === docId) ?? opened
+      const updated = { ...fresh, progress, blob: opened.blob.size ? opened.blob : fresh.blob }
+      await putDocument(updated)
+      setSelectedDocument(current => (current && current.id === docId ? { ...current, progress } : current))
+      setDocuments(current => current.map(item => item.id === docId ? { ...item, progress } : item))
+    }).catch(() => { /* 单次进度写失败不阻塞下一次 */ })
+    await progressQueue.current
   }
 
   const exportNote = (note: NoteRecord) => {
@@ -584,7 +774,7 @@ function App() {
     URL.revokeObjectURL(url)
   }
 
-  const pageTitle = page === 'record' ? '课堂录音' : page === 'home' ? '资料' : page === 'shelf' ? '分类' : page === 'documents' ? '资料库' : page === 'courses' ? '课程中心' : page === 'notes' ? '笔记' : page === 'trash' ? '最近删除' : page === 'import' ? '导入' : page === 'quiz' ? '真题' : page === 'review' ? '我的复习' : page === 'privacy' ? '隐私政策' : '我'
+  const pageTitle = page === 'record' ? '课堂录音' : page === 'home' ? '资料' : page === 'shelf' ? '分类' : page === 'documents' ? '资料库' : page === 'courses' ? '课程中心' : page === 'notes' ? '笔记' : page === 'trash' ? '最近删除' : page === 'import' ? '导入' : page === 'quiz' ? '真题' : page === 'review' ? '我的复习' : page === 'timetable' ? '课表' : page === 'privacy' ? '隐私政策' : '我'
 
   // 阅读页用的 blob 地址按「当前打开的资料」建一次，换资料时再释放；以前每次渲染都新建一个，从不释放
   const readerUrl = useMemo(() => (selectedDocument ? URL.createObjectURL(selectedDocument.blob) : ''), [selectedDocument?.id, selectedDocument?.blob])
@@ -620,13 +810,13 @@ function App() {
         <input ref={fileInput} className="visually-hidden" type="file" multiple onChange={event => void importFiles(event.target.files)} />
         <div className={`page-content ${pageAnim}`} key={page}>
           {booting ? <Skeleton variant="grid" rows={8} /> : <>
-          {page === 'home' && <HomePage documents={filteredDocuments} shelves={shelves} search={search} onSearch={setSearch} onImport={() => setImportMenu(true)} onOpen={document => void openDocument(document)} onToggleStar={document => void toggleDocumentFlag(document, 'starredAt')} onLongPress={(document, x, y) => setTileMenu({ document, x, y, at: Date.now() })} onMenuClose={() => setTileMenu(null)} onNavigate={setPage} />}
-          {page === 'shelf' && <section><PageHeading title={selectedShelf ? shelves.find(shelf => shelf.id === selectedShelf)?.name ?? '我的书架' : '我的书架'} actions={<button className="button button-secondary" onClick={() => { setDraftName(''); setModal('shelf') }}><Plus size={16} />新建书架</button>} /><div className="shelf-grid">{shelves.map((shelf, index) => <button key={shelf.id} className={`shelf-card ${selectedShelf === shelf.id ? 'selected' : ''}`} onClick={() => setSelectedShelf(selectedShelf === shelf.id ? null : shelf.id)}><div className={`shelf-cover shelf-art-${index % 6}`}><span>{shelf.name.slice(0, 1)}</span><div className="shelf-books"><i /><i /><i /></div></div><b>{shelf.name}</b><small>{liveDocuments.filter(document => document.shelfIds.includes(shelf.id)).length} 份资料</small><button className="shelf-remove" aria-label={`删除${shelf.name}`} onClick={event => { event.stopPropagation(); if (!window.confirm(`删除书架「${shelf.name}」？书架里的资料不会被删除。`)) return; void deleteShelf(shelf.id).then(reload); if (selectedShelf === shelf.id) setSelectedShelf(null) }}><MoreHorizontal size={17} /></button></button>)}</div>{selectedShelf && <div className="shelf-filter-label"><span>书架内资料</span><button onClick={() => setSelectedShelf(null)}>清除筛选 <X size={14} /></button></div>}<DocumentCollection documents={filteredDocuments} mode={viewMode} onMode={setViewMode} onOpen={document => void openDocument(document)} onToggleStar={document => void toggleDocumentFlag(document, 'starredAt')} onLongPress={(document, x, y) => setTileMenu({ document, x, y, at: Date.now() })} emptyTitle={selectedShelf ? '这个书架还没有资料' : '还没有资料'} emptyAction={() => pickFiles()} /></section>}
-          {page === 'documents' && <DocumentsShelf documents={filteredDocuments} mode={viewMode} onMode={setViewMode} onOpen={document => void openDocument(document)} onToggleStar={document => void toggleDocumentFlag(document, 'starredAt')} onLongPress={(document, x, y) => setTileMenu({ document, x, y, at: Date.now() })} onMenuClose={() => setTileMenu(null)} search={search} onImport={() => pickFiles()} onBatchTrash={batchMoveToTrash} selectRequest={selectRequest} onSelectRequestDone={() => setSelectRequest(null)} />}
+          {page === 'home' && <HomePage documents={filteredDocuments} shelves={shelves} mode={viewMode} onMode={setViewMode} search={search} onSearch={setSearch} onImport={() => setImportMenu(true)} onOpen={document => void openDocument(document)} onToggleStar={document => void toggleDocumentFlag(document, 'starredAt')} onLongPress={(document, x, y) => setTileMenu({ document, x, y, at: Date.now() })} onMenuClose={() => setTileMenu(null)} onBatchTrash={batchMoveToTrash} selectRequest={selectRequest?.page === 'home' ? selectRequest.id : null} onSelectRequestDone={() => setSelectRequest(null)} />}
+          {page === 'shelf' && <section><PageHeading title={selectedShelf ? shelves.find(shelf => shelf.id === selectedShelf)?.name ?? '我的书架' : '我的书架'} actions={<button className="button button-secondary" onClick={() => { setDraftName(''); setModal('shelf') }}><Plus size={16} />新建书架</button>} /><div className="shelf-grid">{shelves.map((shelf, index) => <button key={shelf.id} className={`shelf-card ${selectedShelf === shelf.id ? 'selected' : ''}`} onClick={() => setSelectedShelf(selectedShelf === shelf.id ? null : shelf.id)}><div className={`shelf-cover shelf-art-${index % 6}`}><span>{shelf.name.slice(0, 1)}</span><div className="shelf-books"><i /><i /><i /></div></div><b>{shelf.name}</b><small>{liveDocuments.filter(document => document.shelfIds.includes(shelf.id)).length} 份资料</small><button className="shelf-remove" aria-label={`删除${shelf.name}`} onClick={event => { event.stopPropagation(); if (!window.confirm(`删除书架「${shelf.name}」？书架里的资料不会被删除。`)) return; void deleteShelf(shelf.id).then(reload); if (selectedShelf === shelf.id) setSelectedShelf(null) }}><MoreHorizontal size={17} /></button></button>)}</div>{selectedShelf && <div className="shelf-filter-label"><span>书架内资料</span><button onClick={() => setSelectedShelf(null)}>清除筛选 <X size={14} /></button></div>}<DocumentCollection documents={filteredDocuments} mode={viewMode} onMode={setViewMode} onOpen={document => void openDocument(document)} onToggleStar={document => void toggleDocumentFlag(document, 'starredAt')} onLongPress={(document, x, y) => setTileMenu({ document, x, y, at: Date.now() })} emptyTitle={selectedShelf ? '这个书架还没有资料' : '还没有资料'} emptyAction={() => pickFiles()} onBatchTrash={batchMoveToTrash} selectRequest={selectRequest?.page === 'shelf' ? selectRequest.id : null} onSelectRequestDone={() => setSelectRequest(null)} /></section>}
+          {page === 'documents' && <DocumentsShelf documents={filteredDocuments} shelves={shelves} mode={viewMode} onMode={setViewMode} onOpen={document => void openDocument(document)} onToggleStar={document => void toggleDocumentFlag(document, 'starredAt')} onLongPress={(document, x, y) => setTileMenu({ document, x, y, at: Date.now() })} onMenuClose={() => setTileMenu(null)} search={search} onSearch={setSearch} onImport={() => pickFiles()} onBatchTrash={batchMoveToTrash} selectRequest={selectRequest?.page === 'documents' ? selectRequest.id : null} onSelectRequestDone={() => setSelectRequest(null)} onCreateCollection={() => { setDraftName(''); setModal('collection') }} onDeleteCollection={shelf => void removeCollection(shelf)} onAddToCollection={addDocumentsToCollection} onOpenQuiz={() => setPage('quiz')} />}
           {page === 'import' && <ImportPage busy={busy} onBack={() => setPage('home')} onLocalImport={() => pickFiles()} onScanDevice={scanLocalDocs} canScanDevice={Boolean((window as unknown as { LocalFiles?: unknown }).LocalFiles)} />}
           {page === 'courses' && <CoursesPage courses={courseNames} documents={liveDocuments} onBack={() => setPage('import')} onCreate={() => { setDraftName(''); setModal('course') }} onSelect={setSelectedCourse} selectedCourse={selectedCourse} onImport={() => pickFiles()} onOpen={document => void openDocument(document)} onRainImport={async (file, course) => { if (!await importFiles([file], course)) throw new Error("保存失败") }} />}
           {page === 'notes' && <NotesPage notes={filteredNotes} documents={liveDocuments} onCreate={() => { setSelectedNote(null); setDraftNoteTitle(''); setDraftNoteContent(''); setModal('note') }} onEdit={note => { setSelectedNote(note); setDraftNoteTitle(note.title); setDraftNoteContent(note.content); setModal('note') }} onDelete={note => { if (window.confirm(`删除笔记「${note.title}」？删除后不能恢复。`)) void deleteNote(note.id).then(reload) }} onExport={exportNote} />}
-          {page === 'record' && <ErrorBoundary label="课堂录音"><Recorder initialOpenId={recorderOpenId} /></ErrorBoundary>}
+          {page === 'record' && <ErrorBoundary label="课堂录音"><Recorder initialOpenId={recorderOpenId} onInitialOpen={() => setRecorderOpenId('')} /></ErrorBoundary>}
           {page === 'quiz' && <ErrorBoundary label="真题"><QuizPage /></ErrorBoundary>}
           {page === 'review' && <ErrorBoundary label="我的复习">
             <ReviewPage
@@ -637,6 +827,14 @@ function App() {
               onNavigate={target => setPage(target as Page)}
             />
           </ErrorBoundary>}
+          {page === 'timetable' && <ErrorBoundary label="课表">
+            <TimetablePage
+              documents={liveDocuments}
+              onOpenDocument={id => { const target = liveDocuments.find(document => document.id === id); if (target) void openDocument(target) }}
+              onOpenRecording={id => { setRecorderOpenId(id); setPage('record') }}
+              onImport={(files, course, options) => { void importFiles(files, course, options) }}
+            />
+          </ErrorBoundary>}
           {page === 'privacy' && <ErrorBoundary label="隐私政策"><PrivacyPage onBack={() => setPage('settings')} /></ErrorBoundary>}
           {page === 'trash' && <TrashPage documents={documents.filter(document => document.deletedAt)} onRestore={document => void restoreDocument(document)} onPurge={document => void purgeDocument(document)} onBack={() => setPage('settings')} />}
           </>}
@@ -644,43 +842,37 @@ function App() {
         </div>
       </main>
       {importMenu && <div className="import-menu-backdrop" onClick={event => { if (event.target === event.currentTarget) setImportMenu(false) }}><div className="import-menu" role="dialog" aria-modal="true"><div className="import-menu-title"><b>导入资料</b><button className="icon-button" aria-label="关闭导入" onClick={() => setImportMenu(false)}><X size={20} /></button></div>{Boolean((window as unknown as { LocalFiles?: unknown }).LocalFiles) && <button className="import-menu-option" disabled={busy} onClick={() => { setImportMenu(false); scanLocalDocs() }}><FolderOpen size={21} /><span><b>手机里的文档</b></span><ChevronRight size={18} /></button>}<button className="import-menu-option" disabled={busy} onClick={() => pickFiles()}><Upload size={21} /><span><b>选择文件</b></span><ChevronRight size={18} /></button></div></div>}
-      {localDocs.open && <div className="import-menu-backdrop local-docs-backdrop" onClick={event => { if (event.target === event.currentTarget) setLocalDocs(state => ({ ...state, open: false })) }}><div className="import-menu local-docs-menu" role="dialog" aria-modal="true">
-        <div className="import-menu-title"><b>手机里的文档</b><button className="icon-button" aria-label="关闭" onClick={() => setLocalDocs(state => ({ ...state, open: false }))}><X size={20} /></button></div>
-        {localDocs.loading && <p className="local-docs-note">正在扫描手机存储…</p>}
-        {localDocs.denied && <div className="local-docs-note"><p>系统还没给「所有文件访问权限」，给了才能直接列文件。</p><button className="button button-primary" onClick={() => (window as unknown as { LocalFiles?: { requestAccess: () => void } }).LocalFiles?.requestAccess()}>去设置里打开</button></div>}
-        {!localDocs.loading && !localDocs.denied && localDocs.files.length === 0 && <p className="local-docs-note">没扫到文档。照片、PDF、Word、Excel、PPT、txt 都在扫描范围里。</p>}
-        {localDocs.files.length > 0 && <ul className="local-docs-list">{localDocs.files.map(file => { const ext = (file.ext || file.name.split('.').pop() || '').toLowerCase(); return <li key={file.path}><button onClick={() => importLocalDocs([file.path])}><span className={`local-doc-icon kind-${docKind(ext)}`}>{(ext || 'file').slice(0, 4).toUpperCase()}</span><span className="local-doc-meta"><b>{file.name}</b><small>{humanSize(file.size)} · {new Date(file.mtime).toLocaleDateString('zh-CN')}</small></span><ChevronRight size={18} className="local-doc-chevron" /></button></li> })}</ul>}
-      </div></div>}
-      {trashTarget && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setTrashTarget(null) }}><div className="modal confirm-modal" role="dialog" aria-modal="true"><div className="modal-heading"><div><h2>移入最近删除？</h2><p>《{trashTarget.name}》会从书架移除，可在「我 → 最近删除」里恢复。</p></div><button className="icon-button" aria-label="取消" onClick={() => setTrashTarget(null)}><X size={18} /></button></div><div className="confirm-actions"><button className="button button-secondary" onClick={() => setTrashTarget(null)}>取消</button><button className="button button-danger" onClick={() => void moveToTrash(trashTarget)}><Trash2 size={15} />移入删除</button></div></div></div>}
-      {renameTarget && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setRenameTarget(null) }}><div className="modal" role="dialog" aria-modal="true"><div className="modal-heading"><div><h2>重命名</h2><p>原名《{renameTarget.name}》，只改显示名，不动文件本身。</p></div><button className="icon-button" aria-label="取消" onClick={() => setRenameTarget(null)}><X size={18} /></button></div><label className="field-label">新名字<input autoFocus value={renameDraft} onChange={event => setRenameDraft(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') void renameDocument() }} placeholder="输入新的名字" /></label><div className="modal-footer"><button className="button button-secondary" onClick={() => setRenameTarget(null)}>取消</button><button className="button button-primary" onClick={() => void renameDocument()}><Check size={16} />保存</button></div></div></div>}
+      {localDocs.open && <LocalDocsDialog docs={localDocs.files} loading={localDocs.loading} denied={localDocs.denied} onClose={() => setLocalDocs(state => ({ ...state, open: false }))} onImport={paths => importLocalDocs(paths)} />}
+      {trashTarget && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setTrashTarget(null) }}><div className="modal confirm-modal" role="dialog" aria-modal="true"><div className="modal-heading"><div><h2>移入最近删除？</h2><p>《{trashTarget.name}》可在最近删除里找回。</p></div><button className="icon-button" aria-label="取消" onClick={() => setTrashTarget(null)}><X size={18} /></button></div><div className="confirm-actions"><button className="button button-secondary" onClick={() => setTrashTarget(null)}>取消</button><button className="button button-danger" onClick={() => void moveToTrash(trashTarget)}><Trash2 size={15} />移入删除</button></div></div></div>}
+      {renameTarget && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setRenameTarget(null) }}><div className="modal" role="dialog" aria-modal="true"><div className="modal-heading"><div><h2>重命名</h2></div><button className="icon-button" aria-label="取消" onClick={() => setRenameTarget(null)}><X size={18} /></button></div><label className="field-label">新名字<input autoFocus value={renameDraft} onChange={event => setRenameDraft(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') void renameDocument() }} placeholder="输入新的名字" /></label><div className="modal-footer"><button className="button button-secondary" onClick={() => setRenameTarget(null)}>取消</button><button className="button button-primary" onClick={() => void renameDocument()}><Check size={16} />保存</button></div></div></div>}
       {busy && importLabel && <div className="import-progress-toast" role="status"><Loading size="sm" /><span>正在导入<b>{importLabel}</b></span></div>}
-      {opening && <div className="opening-overlay" role="status" aria-live="polite"><div className="opening-card"><Loading size="lg" /><span>正在打开…</span></div></div>}
+      {opening && <OpeningOverlay />}
       {tileMenu && <><button className="context-scrim" aria-label="关闭菜单" onClick={() => { if (Date.now() - tileMenu.at < 260) return; setTileMenu(null) }} onContextMenu={event => { event.preventDefault(); setTileMenu(null) }} /><div className="context-menu" onClickCapture={event => { if (Date.now() - tileMenu.at < 260) { event.preventDefault(); event.stopPropagation() } }} style={{ left: Math.max(10, Math.min(tileMenu.x - 55, window.innerWidth - 160)), top: Math.max(10, Math.min(tileMenu.y - 20, window.innerHeight - 230)) }}>
         <button onClick={() => { const doc = tileMenu.document; setTileMenu(null); setRenameDraft(doc.name.replace(/\.[^./\\]+$/, '')); setRenameTarget(doc) }}><Pencil size={16} />重命名</button>
         <button onClick={() => { const doc = tileMenu.document; setTileMenu(null); void toggleDocumentFlag(doc, 'starredAt') }}>{tileMenu.document.starredAt ? <><StarOff size={16} />取消收藏</> : <><Star size={16} />收藏</>}</button>
         <button onClick={() => { const doc = tileMenu.document; setTileMenu(null); void toggleDocumentFlag(doc, 'pinnedAt') }}>{tileMenu.document.pinnedAt ? <><PinOff size={16} />取消置顶</> : <><Pin size={16} />置顶</>}</button>
-        <button onClick={() => { const doc = tileMenu.document; setTileMenu(null); setPage('documents'); setSelectRequest(doc.id) }}><ListChecks size={16} />多选</button>
+        <button onClick={() => { const doc = tileMenu.document; setTileMenu(null); setSelectRequest({ id: doc.id, page }) }}><ListChecks size={16} />多选</button>
         <button className="danger" onClick={() => { const doc = tileMenu.document; setTileMenu(null); setTrashTarget(doc) }}><Trash2 size={16} />删除</button>
       </div></>}
       {pendingImport && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) { pendingImportRef.current = null; setPendingImport(null) } }}><div className="modal import-confirm-modal" role="dialog" aria-modal="true">
-        <div className="modal-heading"><div><h2>导入这 {pendingImport.files.length} 个文件？</h2><p>导入后会存进这台设备的资料库，不上传任何服务器。</p></div><button className="icon-button" aria-label="取消" onClick={() => { pendingImportRef.current = null; setPendingImport(null) }}><X size={18} /></button></div>
+        <div className="modal-heading"><div><h2>导入这 {pendingImport.files.length} 个文件？</h2></div><button className="icon-button" aria-label="取消" onClick={() => { pendingImportRef.current = null; setPendingImport(null) }}><X size={18} /></button></div>
         <ul className="import-confirm-list">
           {pendingImport.files.slice(0, 5).map(file => <li key={file.name}>{file.name}<small>{Math.round(file.size / 1024)} KB</small></li>)}
           {pendingImport.files.length > 5 && <li className="more">还有 {pendingImport.files.length - 5} 个…</li>}
         </ul>
         <div className="modal-footer">
           <button className="button button-secondary" onClick={() => { pendingImportRef.current = null; setPendingImport(null) }}>取消</button>
-          <button className="button button-primary" onClick={() => { const payload = pendingImport; setPendingImport(null); if (payload) void importFiles(payload.files, payload.course) }}><Check size={16} />确认导入</button>
+          <button className="button button-primary" onClick={() => { const payload = pendingImport; setPendingImport(null); if (payload) void importFiles(payload.files, payload.course, payload.options) }}><Check size={16} />确认导入</button>
         </div>
       </div></div>}
       {modal && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setModal(null) }}><div className={`modal ${modal === 'note' ? 'note-modal' : ''}`} role="dialog" aria-modal="true">
-        <div className="modal-heading"><div><h2>{modal === 'shelf' ? '新建书架' : modal === 'course' ? '添加课程' : selectedNote?.id ? '编辑笔记' : '新建笔记'}</h2><p>{modal === 'shelf' ? '为一组资料建立一个新书架。' : modal === 'course' ? '课程名称会用于整理导入的课件。' : '笔记内容只保存在本机。'}</p></div><button className="icon-button" aria-label="关闭" onClick={() => setModal(null)}><X size={18} /></button></div>
-        {modal === 'note' ? <><input className="note-title-input" autoFocus value={draftNoteTitle} onChange={event => setDraftNoteTitle(event.target.value)} placeholder="笔记标题" /><textarea className="note-content-input" value={draftNoteContent} onChange={event => setDraftNoteContent(event.target.value)} placeholder="记录想法、摘录和待办…" /><div className="modal-footer"><span>Markdown · 点「保存笔记」才存到本机</span><button className="button button-primary" onClick={() => void saveNote()}><Check size={16} />保存笔记</button></div></> : <><label className="field-label">名称<input autoFocus value={draftName} onChange={event => setDraftName(event.target.value)} onKeyDown={event => event.key === 'Enter' && (modal === 'shelf' ? void createShelf() : addCourse())} placeholder={modal === 'shelf' ? '例如：阅读清单' : '例如：现代文学导论'} /></label><div className="modal-footer"><button className="button button-secondary" onClick={() => setModal(null)}>取消</button><button className="button button-primary" onClick={() => modal === 'shelf' ? void createShelf() : addCourse()}><Plus size={16} />{modal === 'shelf' ? '创建书架' : '添加课程'}</button></div></>}
+        <div className="modal-heading"><div><h2>{modal === 'shelf' ? '新建书架' : modal === 'collection' ? '新建资料集' : modal === 'course' ? '添加课程' : selectedNote?.id ? '编辑笔记' : '新建笔记'}</h2></div><button className="icon-button" aria-label="关闭" onClick={() => setModal(null)}><X size={18} /></button></div>
+        {modal === 'note' ? <><input className="note-title-input" autoFocus value={draftNoteTitle} onChange={event => setDraftNoteTitle(event.target.value)} placeholder="笔记标题" /><textarea className="note-content-input" value={draftNoteContent} onChange={event => setDraftNoteContent(event.target.value)} placeholder="记录想法、摘录和待办…" /><div className="modal-footer"><span>本机</span><button className="button button-primary" onClick={() => void saveNote()}><Check size={16} />保存笔记</button></div></> : <><label className="field-label">名称<input autoFocus value={draftName} onChange={event => setDraftName(event.target.value)} onKeyDown={event => event.key === 'Enter' && (modal === 'shelf' ? void createShelf() : modal === 'collection' ? void createCollection() : addCourse())} placeholder={modal === 'shelf' ? '例如：阅读清单' : modal === 'collection' ? '例如：生态学期末' : '例如：现代文学导论'} /></label><div className="modal-footer"><button className="button button-secondary" onClick={() => setModal(null)}>取消</button><button className="button button-primary" onClick={() => modal === 'shelf' ? void createShelf() : modal === 'collection' ? void createCollection() : addCourse()}><Plus size={16} />{modal === 'shelf' ? '创建书架' : modal === 'collection' ? '创建资料集' : '添加课程'}</button></div></>}
       </div></div>}
       {showSelfCheck && build && <div className="modal-backdrop"><div className="modal selfcheck-modal" role="dialog" aria-modal="true"><div className="modal-heading"><div><h2>版本自检</h2><p>先确认你用的是这次装的包</p></div><button className="icon-button" aria-label="关闭" onClick={() => { localStorage.setItem('zlk-selfcheck', build.versionName); setShowSelfCheck(false) }}><X size={18} /></button></div><ul className="update-notes"><li>界面版本：{__APP_VERSION__}</li><li>安装包版本：{build.versionName}</li><li>包名：{build.packageName}</li></ul>{build.versionName !== __APP_VERSION__ ? <p className="selfcheck-bad">安装包已经是 {build.versionName}，界面还停在 {__APP_VERSION__}，说明读的是旧缓存：点「清缓存并重启」即可。</p> : <p className="selfcheck-ok">界面与安装包一致，可以正常使用。</p>}<div className="modal-footer">{build.versionName !== __APP_VERSION__ && <button className="button button-secondary" onClick={() => clearWebCache()}>清缓存并重启</button>}<button className="button button-primary" onClick={() => { localStorage.setItem('zlk-selfcheck', build.versionName); setShowSelfCheck(false) }}><Check size={16} />我知道了</button></div></div></div>}
-      {showUpdate && <div className="modal-backdrop"><div className="modal update-modal" role="dialog" aria-modal="true"><div className="modal-heading"><div><h2>更新到 {__APP_VERSION__}</h2><p>本次新增功能</p></div><button className="icon-button" aria-label="关闭" onClick={() => { localStorage.setItem('ziliaoku-last-version', __APP_VERSION__); setShowUpdate(false) }}><X size={18} /></button></div><ul className="update-notes">{RELEASE_NOTES.map(note => <li key={note}>{note}</li>)}</ul><div className="modal-footer"><span>音频、笔记、资料只存本机</span><button className="button button-primary" onClick={() => { localStorage.setItem('ziliaoku-last-version', __APP_VERSION__); setShowUpdate(false) }}><Check size={16} />知道了</button></div></div></div>}
+      {showUpdate && <div className="modal-backdrop"><div className="modal update-modal" role="dialog" aria-modal="true"><div className="modal-heading"><div><h2>更新到 {__APP_VERSION__}（{RELEASE_STATUS}）</h2><p>本次新增功能</p></div><button className="icon-button" aria-label="关闭" onClick={() => { localStorage.setItem('ziliaoku-last-version', __APP_VERSION__); setShowUpdate(false) }}><X size={18} /></button></div><ul className="update-notes">{RELEASE_NOTES.map(note => <li key={note}>{note}</li>)}</ul><div className="modal-footer"><span>音频、笔记、资料只存本机</span><button className="button button-primary" onClick={() => { localStorage.setItem('ziliaoku-last-version', __APP_VERSION__); setShowUpdate(false) }}><Check size={16} />知道了</button></div></div></div>}
       {toast && <div className="toast"><Check size={16} />{toast}</div>}
-      <nav className="mobile-tabbar"><button className={['home', 'shelf', 'documents', 'courses', 'import'].includes(page) ? 'active' : ''} onClick={() => setPage('home')}><BookOpen size={24} strokeWidth={1.7} /><span>书架</span></button><button className={page === 'quiz' ? 'active' : ''} onClick={() => setPage('quiz')}><ClipboardList size={24} strokeWidth={1.7} /><span>真题</span></button><button className={page === 'record' ? 'active' : ''} onClick={() => setPage('record')}><Mic size={24} strokeWidth={1.7} /><span>录音</span></button><button className={['settings', 'notes', 'trash'].includes(page) ? 'active' : ''} onClick={() => setPage('settings')}><UserRound size={24} strokeWidth={1.7} /><span>我</span></button></nav>
+      <nav className="mobile-tabbar"><button className={['home', 'shelf', 'documents', 'courses', 'import', 'quiz', 'review'].includes(page) ? 'active' : ''} onClick={() => setPage('home')}><BookOpen size={24} strokeWidth={1.7} /><span>书架</span></button><button className={page === 'timetable' ? 'active' : ''} onClick={() => setPage('timetable')}><CalendarDays size={24} strokeWidth={1.7} /><span>课表</span></button><button className={page === 'record' ? 'active' : ''} onClick={() => setPage('record')}><Mic size={24} strokeWidth={1.7} /><span>录音</span></button><button className={['settings', 'notes', 'trash'].includes(page) ? 'active' : ''} onClick={() => setPage('settings')}><UserRound size={24} strokeWidth={1.7} /><span>我</span></button></nav>
     </div>
   )
 }
@@ -906,14 +1098,16 @@ function useGridReorder(enabled: boolean, opts?: { onMenu?: (id: string, x: numb
   return { orderIndex, dragId, gridRef, handleOpen, gridProps: { onPointerDown: gridDown, onPointerMove: gridMove, onPointerUp: gridUp, onPointerCancel: gridUp } }
 }
 
-function HomePage({ documents, shelves, search, onSearch, onImport, onOpen, onToggleStar, onLongPress, onMenuClose, onNavigate }: {
-  documents: DocumentRecord[]; shelves: ShelfRecord[]; search: string; onSearch: (value: string) => void; onImport: () => void; onOpen: (document: DocumentRecord) => void; onToggleStar: (document: DocumentRecord) => void; onLongPress: (document: DocumentRecord, x: number, y: number) => void; onMenuClose: () => void; onNavigate: (page: Page) => void
+function HomePage({ documents, shelves, mode, onMode, search, onSearch, onImport, onOpen, onToggleStar, onLongPress, onMenuClose, onBatchTrash, selectRequest, onSelectRequestDone }: {
+  documents: DocumentRecord[]; shelves: ShelfRecord[]; mode: ViewMode; onMode: (mode: ViewMode) => void; search: string; onSearch: (value: string) => void; onImport: () => void; onOpen: (document: DocumentRecord) => void; onToggleStar: (document: DocumentRecord) => void; onLongPress: (document: DocumentRecord, x: number, y: number) => void; onMenuClose: () => void; onBatchTrash: (documents: DocumentRecord[]) => Promise<void>; selectRequest?: string | null; onSelectRequestDone?: () => void
 }) {
   const [sort, setSort] = useState<'default' | 'progress' | 'name' | 'category'>('default')
+  const [gridCols, setGridCols] = useGridCols()
   const [activeShelf, setActiveShelf] = useState<string | null>(null)
+  const selection = useDocumentSelection({ onBatchTrash, selectRequest, onSelectRequestDone })
   const docRef = useRef(documents)
   docRef.current = documents
-  const drag = useGridReorder(sort === 'default', {
+  const drag = useGridReorder(sort === 'default' && !selection.selectMode, {
     onMenu: (id, x, y) => { const found = docRef.current.find(document => document.id === id); if (found) onLongPress(found, x, y) },
     onMenuClose,
   })
@@ -929,12 +1123,63 @@ function HomePage({ documents, shelves, search, onSearch, onImport, onOpen, onTo
   ]
   return <section className="home-page weread-home">
     <div className="mobile-home-search"><Search size={18} /><input value={search} onChange={event => onSearch(event.target.value)} placeholder="搜索书名、作者或笔记" aria-label="搜索资料" /><button type="button" className="home-search-add" aria-label="导入资料" onClick={onImport}><Plus size={22} strokeWidth={1.6} /></button></div>
-    <div className="home-shortcuts"><button onClick={() => onNavigate('shelf')}>书架 <ChevronRight size={16} /></button><button onClick={() => onNavigate('documents')}>资料库 <ChevronRight size={16} /></button></div>
-    <div className="shelf-home-heading"><div><span className="eyebrow">资料哭 · 本地书架</span><h1>书架</h1><p>{documents.length} 份资料 · {shelves.length} 个分类</p></div><button className="icon-button shelf-add" aria-label="导入资料" title="导入资料" onClick={onImport}><Plus size={22} /></button></div>
-    <div className="book-sort-tabs" role="tablist" aria-label="书架排序">{sortOptions.map(option => <button key={option.id} className={sort === option.id ? 'active' : ''} role="tab" aria-selected={sort === option.id} onClick={() => setSort(option.id)}>{option.label}</button>)}</div>
+    {!selection.selectMode && <ShelfTabs current="home" />}
+    <div className="shelf-home-heading"><div><h1>书架</h1><p>{documents.length} 份资料 · {shelves.length} 个分类</p></div><button className="icon-button shelf-add" aria-label="导入资料" title="导入资料" onClick={onImport}><Plus size={22} /></button></div>
+    <div className="book-sort-row">
+      <div className="book-sort-tabs" role="tablist" aria-label="书架排序">{sortOptions.map(option => <button key={option.id} className={sort === option.id ? 'active' : ''} role="tab" aria-selected={sort === option.id} onClick={() => setSort(option.id)}>{option.label}</button>)}</div>
+      <div className="home-view-switch" role="group" aria-label="书架排列">
+        <button type="button" title="封面视图" aria-label="封面视图" className={mode === 'cover' ? 'active' : ''} onClick={() => onMode('cover')}><BookOpen size={16} /></button>
+        <button type="button" title="网格视图" aria-label="网格视图" className={mode === 'grid' ? 'active' : ''} onClick={() => onMode('grid')}><Grid2X2 size={16} /></button>
+        <button type="button" title="列表视图" aria-label="列表视图" className={mode === 'list' ? 'active' : ''} onClick={() => onMode('list')}><List size={16} /></button>
+        <button type="button" title="多选" aria-label="多选" onClick={() => selection.setSelectMode(true)}><Check size={16} /></button>
+        <button type="button" className="grid-cols-chip" aria-label={`每行 ${gridCols} 个，点一下换一档`} onClick={() => setGridCols(nextGridCols(gridCols))}>{gridCols} 列</button>
+      </div>
+    </div>
     {sort === 'category' && shelves.length > 0 && <div className="home-shelf-tabs"><button className={!activeShelf ? 'active' : ''} onClick={() => setActiveShelf(null)}>全部</button>{shelves.map(shelf => <button key={shelf.id} className={activeShelf === shelf.id ? 'active' : ''} onClick={() => setActiveShelf(activeShelf === shelf.id ? null : shelf.id)}>{shelf.name}</button>)}</div>}
-    {visible.length > 0 ? <div ref={drag.gridRef} className={`weread-book-grid${drag.dragId ? ' is-dragging' : ''}`} {...drag.gridProps}>{visible.map((document, index) => <DocumentTile key={document.id} document={document} index={index} onOpen={d => drag.handleOpen(d, onOpen)} onToggleStar={onToggleStar} onLongPress={onLongPress} dragManaged={sort === 'default'} isDragging={drag.dragId === document.id} />)}<button className="book-add-tile" onClick={onImport} aria-label="添加资料"><Plus size={42} strokeWidth={1.2} /></button></div> : <div className="weread-empty"><BookOpen size={34} strokeWidth={1.3} /><b>{search ? '没找到相关资料' : '书架还没有书'}</b><button onClick={onImport}><Plus size={17} />添加资料</button></div>}
+    {selection.selectMode && <DocumentSelectionBar visible={visible} selection={selection} />}
+    {visible.length > 0 ? <div ref={drag.gridRef} className={`weread-book-grid mode-${mode}${drag.dragId ? ' is-dragging' : ''}${selection.selectMode ? ' is-selecting' : ''}`} style={mode === 'list' ? undefined : { gridTemplateColumns: `repeat(${gridCols}, minmax(0, 1fr))` }} {...drag.gridProps}>{visible.map((document, index) => <DocumentTile key={document.id} document={document} index={index} onOpen={selection.selectMode ? selection.togglePick : d => drag.handleOpen(d, onOpen)} onToggleStar={onToggleStar} onLongPress={selection.selectMode ? undefined : onLongPress} selectMode={selection.selectMode} selected={selection.picked.includes(document.id)} dragManaged={sort === 'default' && !selection.selectMode} isDragging={drag.dragId === document.id} />)}{!selection.selectMode && <button className="book-add-tile" onClick={onImport} aria-label="添加资料"><Plus size={42} strokeWidth={1.2} /></button>}</div> : <div className="weread-empty"><BookOpen size={34} strokeWidth={1.3} /><b>{search ? '没找到相关资料' : '书架还没有书'}</b><button onClick={onImport}><Plus size={17} />添加资料</button></div>}
   </section>
+}
+
+function LocalDocsDialog({ docs, loading, denied, onClose, onImport }: {
+  docs: { name: string; path: string; size: number; mtime: number; ext: string }[]
+  loading: boolean
+  denied: boolean
+  onClose: () => void
+  onImport: (paths: string[]) => void
+}) {
+  const [tab, setTab] = useState<'all' | 'pdf' | 'word' | 'sheet' | 'other'>('all')
+  const [query, setQuery] = useState('')
+  const [selected, setSelected] = useState<Set<string>>(() => new Set())
+  const extOf = localDocExt
+  const counts = countLocalDocs(docs)
+  const visible = filterLocalDocs(docs, tab, query)
+  const toggle = (path: string) => setSelected(existing => {
+    const next = new Set(existing)
+    if (next.has(path)) next.delete(path); else next.add(path)
+    return next
+  })
+  const tabs: { id: typeof tab; label: string }[] = [
+    { id: 'all', label: '全部' }, { id: 'pdf', label: 'PDF' }, { id: 'word', label: 'Word' }, { id: 'sheet', label: '表格/PPT' }, { id: 'other', label: '其他' },
+  ]
+  return <div className="import-menu-backdrop local-docs-backdrop" onClick={event => { if (event.target === event.currentTarget) onClose() }}><div className="import-menu local-docs-menu" role="dialog" aria-modal="true">
+    <div className="import-menu-title"><b>手机里的文档</b><button className="icon-button" aria-label="关闭" onClick={onClose}><X size={20} /></button></div>
+    {loading && <p className="local-docs-note">正在扫描手机存储…</p>}
+    {denied && <div className="local-docs-note"><p>系统还没给「所有文件访问权限」，给了才能直接列文件。</p><button className="button button-primary" onClick={() => (window as unknown as { LocalFiles?: { requestAccess: () => void } }).LocalFiles?.requestAccess()}>去设置里打开</button></div>}
+    {!loading && !denied && docs.length === 0 && <p className="local-docs-note">没扫到文档。照片、PDF、Word、Excel、PPT、txt 都在扫描范围里。</p>}
+    {!loading && !denied && docs.length > 0 && <>
+      <div className="local-docs-tabs" role="tablist" aria-label="按格式筛选">{tabs.map(item => <button key={item.id} role="tab" aria-selected={tab === item.id} className={tab === item.id ? 'active' : ''} onClick={() => setTab(item.id)}>{item.label}<small>{counts[item.id]}</small></button>)}</div>
+      <div className="local-docs-search"><Search size={16} /><input value={query} onChange={event => setQuery(event.target.value)} placeholder="搜文件名" aria-label="搜索文件名" />{query && <button aria-label="清空搜索" onClick={() => setQuery('')}><X size={15} /></button>}</div>
+      <div className="local-docs-bar"><span>共 {visible.length} 个{selected.size ? ` · 已选 ${selected.size}` : ''}</span>{visible.length > 0 && <button onClick={() => setSelected(existing => { const next = new Set(existing); const allOn = visible.every(file => next.has(file.path)); visible.forEach(file => { if (allOn) next.delete(file.path); else next.add(file.path) }); return next })}>{visible.every(file => selected.has(file.path)) ? '取消全选' : '全选这些'}</button>}</div>
+      {visible.length === 0 && <p className="local-docs-note">这个筛选下没有文件。</p>}
+      {visible.length > 0 && <ul className="local-docs-list">{visible.map(file => {
+        const ext = extOf(file)
+        const on = selected.has(file.path)
+        return <li key={file.path} className={on ? 'on' : ''}><button onClick={() => toggle(file.path)}><span className={`local-doc-icon kind-${docKind(ext)}`}>{(ext || 'file').slice(0, 4).toUpperCase()}</span><span className="local-doc-meta"><b>{file.name}</b><small>{humanSize(file.size)} · {new Date(file.mtime).toLocaleDateString('zh-CN')}</small></span>{on ? <Check size={18} className="local-doc-check" /> : <Plus size={18} className="local-doc-chevron" />}</button></li>
+      })}</ul>}
+      <div className="local-docs-footer"><button className="button button-secondary" onClick={onClose}>取消</button><button className="button button-primary" disabled={!selected.size} onClick={() => onImport([...selected])}>导入选中{selected.size ? `（${selected.size}）` : ''}</button></div>
+    </>}
+  </div></div>
 }
 
 function ImportPage({ busy, onBack, onLocalImport, onScanDevice, canScanDevice }: { busy: boolean; onBack: () => void; onLocalImport: () => void; onScanDevice: () => void; canScanDevice: boolean }) {
@@ -963,8 +1208,50 @@ function humanSize(bytes: number) {
   return `${Math.max(1, Math.round(bytes / 1024))} KB`
 }
 
-function DocumentsShelf({ documents, mode, onMode, onOpen, onToggleStar, onLongPress, onMenuClose, search, onImport, onBatchTrash, selectRequest, onSelectRequestDone }: { documents: DocumentRecord[]; mode: ViewMode; onMode: (mode: ViewMode) => void; onOpen: (document: DocumentRecord) => void; onToggleStar: (document: DocumentRecord) => void; onLongPress: (document: DocumentRecord, x: number, y: number) => void; onMenuClose: () => void; search: string; onImport: () => void; onBatchTrash: (documents: DocumentRecord[]) => Promise<void>; selectRequest?: string | null; onSelectRequestDone?: () => void }) {
+function useDocumentSelection({ onBatchTrash, selectRequest, onSelectRequestDone }: {
+  onBatchTrash: (documents: DocumentRecord[]) => Promise<void>
+  selectRequest?: string | null
+  onSelectRequestDone?: () => void
+}) {
+  const [selectMode, setSelectMode] = useState(false)
+  const [picked, setPicked] = useState<string[]>([])
+  const [batchBusy, setBatchBusy] = useState(false)
+  // 长按菜单里的「多选」只把目标 id 交给当前页，不再跨页跳转
+  useEffect(() => {
+    if (!selectRequest) return
+    setSelectMode(true)
+    setPicked([selectRequest])
+    onSelectRequestDone?.()
+  }, [selectRequest, onSelectRequestDone])
+  const exitSelect = () => { setSelectMode(false); setPicked([]) }
+  const togglePick = (document: DocumentRecord) => setPicked(previous => previous.includes(document.id) ? previous.filter(id => id !== document.id) : [...previous, document.id])
+  const runBatchTrash = async (targets: DocumentRecord[]) => {
+    if (!targets.length || batchBusy) return
+    if (!window.confirm(`把选中的 ${targets.length} 份资料移入最近删除？可以在「最近删除」里恢复。`)) return
+    setBatchBusy(true)
+    try { await onBatchTrash(targets); exitSelect() } finally { setBatchBusy(false) }
+  }
+  return { selectMode, setSelectMode, picked, setPicked, batchBusy, exitSelect, togglePick, runBatchTrash }
+}
+
+function DocumentSelectionBar({ visible, selection }: { visible: DocumentRecord[]; selection: ReturnType<typeof useDocumentSelection> }) {
+  return createPortal(<div className="select-action-bar">
+    <button className="text-button" onClick={() => selection.setPicked(selection.picked.length === visible.length ? [] : visible.map(document => document.id))}>{selection.picked.length === visible.length ? '取消全选' : '全选'}</button>
+    <span>已选 {selection.picked.length} 份</span>
+    <button className="button button-secondary" onClick={selection.exitSelect}>退出</button>
+    <button className="button button-danger" disabled={!selection.picked.length || selection.batchBusy} onClick={() => void selection.runBatchTrash(visible.filter(document => selection.picked.includes(document.id)))}><Trash2 size={15} />{selection.batchBusy ? '处理中…' : '删除'}</button>
+  </div>, document.body)
+}
+
+function DocumentsShelf({ documents, shelves, mode, onMode, onOpen, onToggleStar, onLongPress, onMenuClose, search, onSearch, onImport, onBatchTrash, selectRequest, onSelectRequestDone, onCreateCollection, onDeleteCollection, onAddToCollection, onOpenQuiz }: { documents: DocumentRecord[]; shelves: ShelfRecord[]; mode: ViewMode; onMode: (mode: ViewMode) => void; onOpen: (document: DocumentRecord) => void; onToggleStar: (document: DocumentRecord) => void; onLongPress: (document: DocumentRecord, x: number, y: number) => void; onMenuClose: () => void; search: string; onSearch: (value: string) => void; onImport: () => void; onBatchTrash: (documents: DocumentRecord[]) => Promise<void>; selectRequest?: string | null; onSelectRequestDone?: () => void; onCreateCollection: () => void; onDeleteCollection: (shelf: ShelfRecord) => void; onAddToCollection: (shelfId: string, ids: string[]) => Promise<void>; onOpenQuiz: () => void }) {
   const [activeCourse, setActiveCourse] = useState('全部')
+  const [activeCollection, setActiveCollection] = useState<string | null>(null)
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const [pickerQuery, setPickerQuery] = useState('')
+  const [pickerPicked, setPickerPicked] = useState<string[]>([])
+  const [pickerBusy, setPickerBusy] = useState(false)
+  // 资料库和书架共用同一档列数
+  const [gridCols, setGridCols] = useGridCols()
   // 多选删除：只走「移入最近删除」，不给永久删除开后门
   const [selectMode, setSelectMode] = useState(false)
   const [picked, setPicked] = useState<string[]>([])
@@ -976,22 +1263,48 @@ function DocumentsShelf({ documents, mode, onMode, onOpen, onToggleStar, onLongP
     setPicked([selectRequest])
     onSelectRequestDone?.()
   }, [selectRequest, onSelectRequestDone])
-  const courses = useMemo(() => [...new Set(documents.map(document => document.course).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh-CN')), [documents])
+  const currentCollection = shelves.find(shelf => shelf.id === activeCollection) ?? null
+  // 进入资料集后，课程分类、拖拽、空状态都只针对这一叠资料。
+  const collectionDocuments = useMemo(() => activeCollection ? documents.filter(document => document.shelfIds.includes(activeCollection)) : documents, [documents, activeCollection])
+  const courses = useMemo(() => [...new Set(collectionDocuments.map(document => document.course).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh-CN')), [collectionDocuments])
   useEffect(() => { if (activeCourse !== '全部' && !courses.includes(activeCourse)) setActiveCourse('全部') }, [activeCourse, courses])
+  // 资料集被删掉时，别把页面卡在一个不存在的分组里。
+  useEffect(() => { if (activeCollection && !shelves.some(shelf => shelf.id === activeCollection)) setActiveCollection(null) }, [activeCollection, shelves])
   const docRef = useRef(documents)
   docRef.current = documents
   const drag = useGridReorder(!selectMode, {
     onMenu: (id, x, y) => { const found = docRef.current.find(document => document.id === id); if (found) onLongPress(found, x, y) },
     onMenuClose,
   })
-  const visible = useMemo(() => [...documents].sort((a, b) => {
+  const visible = useMemo(() => [...collectionDocuments].sort((a, b) => {
     const manual = drag.orderIndex(a.id) - drag.orderIndex(b.id)
     const flag = flagOrder(b) - flagOrder(a)
     // 只有置顶压过手动顺序；收藏不参与排序。
     return flag || manual || (a.course || '个人资料').localeCompare(b.course || '个人资料', 'zh-CN') || b.importedAt - a.importedAt
-  }).filter(document => activeCourse === '全部' || document.course === activeCourse), [documents, activeCourse, drag.orderIndex])
+  }).filter(document => activeCourse === '全部' || document.course === activeCourse), [collectionDocuments, activeCourse, drag.orderIndex])
   const exitSelect = () => { setSelectMode(false); setPicked([]) }
   const togglePick = (document: DocumentRecord) => setPicked(previous => previous.includes(document.id) ? previous.filter(id => id !== document.id) : [...previous, document.id])
+  const collectionCount = (shelf: ShelfRecord) => documents.filter(document => document.shelfIds.includes(shelf.id)).length
+  const openPicker = () => { setPickerQuery(''); setPickerPicked([]); setPickerOpen(true) }
+  const pickerDocuments = useMemo(() => {
+    const keyword = pickerQuery.trim().toLowerCase()
+    return documents.filter(document => !activeCollection || !document.shelfIds.includes(activeCollection)).filter(document => !keyword || document.name.toLowerCase().includes(keyword) || document.course.toLowerCase().includes(keyword))
+  }, [documents, activeCollection, pickerQuery])
+  const confirmPicker = async () => {
+    if (!activeCollection || !pickerPicked.length || pickerBusy) return
+    setPickerBusy(true)
+    try {
+      await onAddToCollection(activeCollection, pickerPicked)
+      setPickerOpen(false)
+      setPickerPicked([])
+    } finally {
+      setPickerBusy(false)
+    }
+  }
+  const openCollection = (shelf: ShelfRecord | null) => {
+    setActiveCollection(shelf?.id ?? null)
+    setActiveCourse('全部')
+  }
   const runBatchTrash = async () => {
     const targets = visible.filter(document => picked.includes(document.id))
     if (!targets.length || batchBusy) return
@@ -1000,26 +1313,101 @@ function DocumentsShelf({ documents, mode, onMode, onOpen, onToggleStar, onLongP
     try { await onBatchTrash(targets); exitSelect() } finally { setBatchBusy(false) }
   }
   return <section className={`documents-shelf reference-library${selectMode ? ' is-selecting' : ''}`}>
-    <div className="reference-library-heading"><div><span className="eyebrow">我的学习空间</span><h1>资料库</h1></div><span className="reference-library-count">{documents.length} 份资料</span></div>
-    <div className="reference-category-tabs" role="tablist" aria-label="课程分类"><button className={activeCourse === '全部' ? 'active' : ''} role="tab" aria-selected={activeCourse === '全部'} onClick={() => setActiveCourse('全部')}>全部</button>{courses.map(course => <button key={course} className={activeCourse === course ? 'active' : ''} role="tab" aria-selected={activeCourse === course} onClick={() => setActiveCourse(course)}>{course}</button>)}</div>
+    <div className="mobile-home-search"><Search size={18} /><input value={search} onChange={event => onSearch(event.target.value)} placeholder="搜索资料" aria-label="搜索资料" /><button type="button" className="home-search-add" aria-label="导入资料" onClick={onImport}><Plus size={22} strokeWidth={1.6} /></button></div>
+    <div className="reference-library-heading"><div><h1>资料库</h1></div><span className="reference-library-count">{documents.length} 份资料</span></div>
+    {!selectMode && <ShelfTabs current="documents" />}
+    <div className="library-collections">
+      <button type="button" className={`library-collections-master${activeCollection ? '' : ' is-current'}`} onClick={() => openCollection(null)} aria-label="查看全部资料">
+        <span className="library-collections-art" aria-hidden="true"><i /><i /><i /><u /></span>
+        <span className="library-collections-copy"><strong>全部资料</strong><em>{documents.length} 份资料 · {PAPER_DOCS.length} 套真题 · {shelves.length} 个资料集</em></span>
+        <ChevronRight size={18} />
+      </button>
+      {activeCollection ? <div className="library-collections-inside">
+        <button type="button" className="library-collections-back" onClick={() => openCollection(null)}><ChevronLeft size={13} />全部资料</button>
+        <div className="library-collections-inside-title"><span>{currentCollection?.name}</span><button type="button" className="library-collections-add" onClick={openPicker}><Plus size={13} />添加资料</button></div>
+      </div> : <div className="library-collections-branches">
+        <div className="library-collections-branch-head"><span>资料集</span><button type="button" onClick={onCreateCollection}><Plus size={13} />新建</button></div>
+        <div className="library-collections-branch-row">
+          <div className="library-collections-branch-wrap library-collections-fixed">
+            <button type="button" className="library-collections-branch" onClick={onOpenQuiz}>
+              <span className="library-collections-branch-art" data-tone="3" aria-hidden="true"><i /><b>真</b><u /></span>
+              <strong>真题</strong>
+              <small>{PAPER_DOCS.length} 套真题</small>
+            </button>
+          </div>
+          {shelves.map((shelf, index) => <div className="library-collections-branch-wrap" key={shelf.id}>
+            <button type="button" className="library-collections-branch" onClick={() => openCollection(shelf)}>
+              <span className="library-collections-branch-art" data-tone={index % 6} aria-hidden="true"><i /><b>{shelf.name.slice(0, 1)}</b><u /></span>
+              <strong>{shelf.name}</strong>
+              <small>{collectionCount(shelf)} 份资料</small>
+            </button>
+            <button type="button" className="library-collections-branch-more" aria-label={`删除${shelf.name}`} onClick={() => onDeleteCollection(shelf)}><MoreHorizontal size={14} /></button>
+          </div>)}
+          <button type="button" className="library-collections-new" onClick={onCreateCollection}><span><Plus size={17} /></span><b>新建资料集</b></button>
+        </div>
+      </div>}
+    </div>
+    {courses.length > 0 && <div className="reference-category-tabs" role="tablist" aria-label="课程分类"><button className={activeCourse === '全部' ? 'active' : ''} role="tab" aria-selected={activeCourse === '全部'} onClick={() => setActiveCourse('全部')}>全部</button>{courses.map(course => <button key={course} className={activeCourse === course ? 'active' : ''} role="tab" aria-selected={activeCourse === course} onClick={() => setActiveCourse(course)}>{course}</button>)}</div>}
     {selectMode && createPortal(<div className="select-action-bar">
       <button className="text-button" onClick={() => setPicked(picked.length === visible.length ? [] : visible.map(document => document.id))}>{picked.length === visible.length ? '取消全选' : '全选'}</button>
       <span>已选 {picked.length} 份</span>
       <button className="button button-secondary" onClick={exitSelect}>退出</button>
       <button className="button button-danger" disabled={!picked.length || batchBusy} onClick={() => void runBatchTrash()}><Trash2 size={15} />{batchBusy ? '处理中…' : '删除'}</button>
     </div>, document.body)}
-    {selectMode ? null : <div className="reference-library-tools"><span>{activeCourse === '全部' ? '全部课程' : activeCourse}</span><div className="view-switch"><button title="封面视图" aria-label="封面视图" className={mode === 'cover' ? 'active' : ''} onClick={() => onMode('cover')}><BookOpen size={16} /></button><button title="网格视图" aria-label="网格视图" className={mode === 'grid' ? 'active' : ''} onClick={() => onMode('grid')}><Grid2X2 size={16} /></button><button title="列表视图" aria-label="列表视图" className={mode === 'list' ? 'active' : ''} onClick={() => onMode('list')}><List size={16} /></button><button title="多选" aria-label="多选" onClick={() => setSelectMode(true)}><Check size={16} /></button></div></div>}
-    {visible.length ? <div ref={drag.gridRef} className={`document-grid mode-${mode} reference-book-grid${drag.dragId ? ' is-dragging' : ''}`} {...drag.gridProps}>{visible.map((document, index) => <DocumentTile key={document.id} document={document} index={index} onOpen={selectMode ? togglePick : d => drag.handleOpen(d, onOpen)} onToggleStar={onToggleStar} onLongPress={selectMode ? () => undefined : onLongPress} selectMode={selectMode} selected={picked.includes(document.id)} dragManaged={!selectMode} isDragging={drag.dragId === document.id} />)}{!selectMode && <button className="reference-add-book" onClick={onImport} aria-label="添加资料"><Plus size={30} strokeWidth={1.3} /><span>添加资料</span></button>}</div> : <EmptyState title={search ? '没找到相关资料' : activeCourse === '全部' ? '还没有资料' : '这门课还没有课件'} action={onImport} />}
+    {selectMode ? null : <div className="reference-library-tools"><span>{activeCourse === '全部' ? (activeCollection ? `资料集 · ${currentCollection?.name ?? ''}` : '全部课程') : activeCourse}</span><div className="view-switch"><button title="封面视图" aria-label="封面视图" className={mode === 'cover' ? 'active' : ''} onClick={() => onMode('cover')}><BookOpen size={16} /></button><button title="网格视图" aria-label="网格视图" className={mode === 'grid' ? 'active' : ''} onClick={() => onMode('grid')}><Grid2X2 size={16} /></button><button title="列表视图" aria-label="列表视图" className={mode === 'list' ? 'active' : ''} onClick={() => onMode('list')}><List size={16} /></button><button title="多选" aria-label="多选" onClick={() => setSelectMode(true)}><Check size={16} /></button></div><button type="button" className="grid-cols-chip" aria-label={`每行 ${gridCols} 个，点一下换一档`} onClick={() => setGridCols(nextGridCols(gridCols))}>{gridCols} 列</button></div>}
+    {visible.length ? <div ref={drag.gridRef} className={`document-grid mode-${mode} reference-book-grid${drag.dragId ? ' is-dragging' : ''}`} style={mode === 'list' ? undefined : { gridTemplateColumns: `repeat(${gridCols}, minmax(0, 1fr))` }} {...drag.gridProps}>{visible.map((document, index) => <DocumentTile key={document.id} document={document} index={index} onOpen={selectMode ? togglePick : d => drag.handleOpen(d, onOpen)} onToggleStar={onToggleStar} onLongPress={selectMode ? () => undefined : onLongPress} selectMode={selectMode} selected={picked.includes(document.id)} dragManaged={!selectMode} isDragging={drag.dragId === document.id} />)}{!selectMode && <button className="reference-add-book" onClick={activeCollection ? openPicker : onImport} aria-label={activeCollection ? '添加已有资料' : '添加资料'}><Plus size={30} strokeWidth={1.3} /><span>{activeCollection ? '添加已有资料' : '添加资料'}</span></button>}</div> : <EmptyState title={search ? '没找到相关资料' : activeCollection ? '这个资料集还没有资料' : activeCourse === '全部' ? '还没有资料' : '这门课还没有课件'} action={activeCollection ? openPicker : onImport} />}
+    {pickerOpen && activeCollection && createPortal(<div className="library-collection-picker-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setPickerOpen(false) }}>
+      <div className="library-collection-picker" role="dialog" aria-modal="true" aria-label="添加资料到资料集">
+        <div className="library-collection-picker-head"><div><b>添加到「{currentCollection?.name}」</b></div><button type="button" aria-label="关闭" onClick={() => setPickerOpen(false)}><X size={17} /></button></div>
+        <label className="library-collection-picker-search"><Search size={15} /><input value={pickerQuery} onChange={event => setPickerQuery(event.target.value)} placeholder="搜索资料名或课程" /></label>
+        <div className="library-collection-picker-list">{pickerDocuments.length ? pickerDocuments.map(document => {
+          const picked = pickerPicked.includes(document.id)
+          return <button type="button" key={document.id} className={`library-collection-pick${picked ? ' is-picked' : ''}`} onClick={() => setPickerPicked(previous => previous.includes(document.id) ? previous.filter(id => id !== document.id) : [...previous, document.id])}>
+            <span className="library-collection-pick-mark" aria-hidden="true">{document.extension.slice(0, 4).toUpperCase() || 'FILE'}</span>
+            <span className="library-collection-pick-main"><b>{document.name}</b><small>{document.course || '未分类'} · {formatSize(document.size)}</small></span>
+            <span className="library-collection-pick-check" aria-hidden="true"><Check size={12} /></span>
+          </button>
+        }) : <div className="library-collection-picker-empty">{pickerQuery ? '没找到资料' : '资料库里的文件都在这了'}</div>}</div>
+        <div className="library-collection-picker-foot"><button type="button" className="button button-secondary" onClick={() => setPickerOpen(false)}>取消</button><button type="button" className="button button-primary" disabled={!pickerPicked.length || pickerBusy} onClick={() => void confirmPicker()}>{pickerBusy ? '加入中…' : `加入 ${pickerPicked.length} 份`}</button></div>
+      </div>
+    </div>, document.body)}
   </section>
 }
 
-function DocumentCollection({ documents, mode, onMode, onOpen, onToggleStar, onLongPress, emptyTitle, emptyHint, emptyAction }: { documents: DocumentRecord[]; mode: ViewMode; onMode: (mode: ViewMode) => void; onOpen: (document: DocumentRecord) => void; onToggleStar: (document: DocumentRecord) => void; onLongPress: (document: DocumentRecord, x: number, y: number) => void; emptyTitle: string; emptyHint?: string; emptyAction: () => void }) {  return <div className="document-collection"><div className="collection-toolbar"><span>{documents.length ? `${documents.length} 份资料` : '资料列表'}</span><div className="view-switch"><button title="封面视图" aria-label="封面视图" className={mode === 'cover' ? 'active' : ''} onClick={() => onMode('cover')}><BookOpen size={16} /></button><button title="网格视图" aria-label="网格视图" className={mode === 'grid' ? 'active' : ''} onClick={() => onMode('grid')}><Grid2X2 size={16} /></button><button title="列表视图" aria-label="列表视图" className={mode === 'list' ? 'active' : ''} onClick={() => onMode('list')}><List size={16} /></button></div></div>{documents.length ? <div className={`document-grid mode-${mode}`}>{documents.map((document, index) => <DocumentTile key={document.id} document={document} index={index} onOpen={onOpen} onToggleStar={onToggleStar} onLongPress={onLongPress} />)}</div> : <EmptyState title={emptyTitle} hint={emptyHint} action={emptyAction} />}</div>
+function DocumentCollection({ documents, mode, onMode, onOpen, onToggleStar, onLongPress, emptyTitle, emptyHint, emptyAction, onBatchTrash, selectRequest, onSelectRequestDone }: { documents: DocumentRecord[]; mode: ViewMode; onMode: (mode: ViewMode) => void; onOpen: (document: DocumentRecord) => void; onToggleStar: (document: DocumentRecord) => void; onLongPress: (document: DocumentRecord, x: number, y: number) => void; emptyTitle: string; emptyHint?: string; emptyAction: () => void; onBatchTrash: (documents: DocumentRecord[]) => Promise<void>; selectRequest?: string | null; onSelectRequestDone?: () => void }) {
+  const selection = useDocumentSelection({ onBatchTrash, selectRequest, onSelectRequestDone })
+  return <div className={`document-collection${selection.selectMode ? ' is-selecting' : ''}`}>
+    <div className="collection-toolbar"><span>{documents.length ? `${documents.length} 份资料` : '资料列表'}</span><div className="view-switch"><button title="封面视图" aria-label="封面视图" className={mode === 'cover' ? 'active' : ''} onClick={() => onMode('cover')}><BookOpen size={16} /></button><button title="网格视图" aria-label="网格视图" className={mode === 'grid' ? 'active' : ''} onClick={() => onMode('grid')}><Grid2X2 size={16} /></button><button title="列表视图" aria-label="列表视图" className={mode === 'list' ? 'active' : ''} onClick={() => onMode('list')}><List size={16} /></button><button title="多选" aria-label="多选" onClick={() => selection.setSelectMode(true)}><Check size={16} /></button></div></div>
+    {selection.selectMode && <DocumentSelectionBar visible={documents} selection={selection} />}
+    {documents.length ? <div className={`document-grid mode-${mode}`}>{documents.map((document, index) => <DocumentTile key={document.id} document={document} index={index} onOpen={selection.selectMode ? selection.togglePick : onOpen} onToggleStar={onToggleStar} onLongPress={selection.selectMode ? undefined : onLongPress} selectMode={selection.selectMode} selected={selection.picked.includes(document.id)} dragManaged={selection.selectMode} />)}</div> : <EmptyState title={emptyTitle} hint={emptyHint} action={emptyAction} />}
+  </div>
 }
 
+const STAR_POP_FRAMES: Keyframe[] = [
+  { offset: 0, transform: 'scale(.82) rotate(-10deg)' },
+  { offset: .10, transform: 'scale(1.08) rotate(-7deg)' },
+  { offset: .22, transform: 'scale(1.24) rotate(-2deg)' },
+  { offset: .34, transform: 'scale(1.3) rotate(3deg)' },
+  { offset: .46, transform: 'scale(1.18) rotate(6deg)' },
+  { offset: .58, transform: 'scale(.97) rotate(3deg)' },
+  { offset: .70, transform: 'scale(1.06) rotate(-1.5deg)' },
+  { offset: .82, transform: 'scale(.99) rotate(.8deg)' },
+  { offset: .91, transform: 'scale(1.015) rotate(-.3deg)' },
+  { offset: 1, transform: 'scale(1) rotate(0deg)' },
+]
+
 function DocumentTile({ document, index, onOpen, onToggleStar, onLongPress, selectMode, selected, dragManaged, isDragging }: { document: DocumentRecord; index: number; onOpen: (document: DocumentRecord) => void; onToggleStar?: (document: DocumentRecord) => void; onLongPress?: (document: DocumentRecord, x: number, y: number) => void; selectMode?: boolean; selected?: boolean; dragManaged?: boolean; isDragging?: boolean }) {
+  const preloadCovers = useCoverPreload()
   const [coverUrl, setCoverUrl] = useState(() => document.cover ? URL.createObjectURL(document.cover) : '')
-  // 收藏的「转一下 + 甩一颗小星」：每点一次加一，星形重挂载就会重播一遍动画
+  // 收藏的「弹一下 + 甩一颗小星」：星形节点不重挂载，直接在当前合成层上重播，避免点下去先掉一帧
   const [starBurst, setStarBurst] = useState(0)
+  const starGlyph = useRef<HTMLSpanElement | null>(null)
+  const playStarBurst = () => {
+    const glyph = starGlyph.current
+    if (!glyph || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
+    glyph.getAnimations().forEach(animation => animation.cancel())
+    glyph.animate(STAR_POP_FRAMES, { duration: 560, easing: 'linear', fill: 'both' })
+  }
   const coursePdf = Boolean(document.course) && document.extension.toLowerCase() === 'pdf'
   const courseMeta = courseCoverMeta(document.name, document.course)
   const pressTimer = useRef(0)
@@ -1041,7 +1429,7 @@ function DocumentTile({ document, index, onOpen, onToggleStar, onLongPress, sele
   const icon = ['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(document.extension) ? <FileImage /> : <FileText />
   useEffect(() => () => { if (coverUrl) URL.revokeObjectURL(coverUrl) }, [coverUrl])
   useEffect(() => {
-    if (!coursePdf || refreshedCourseCovers.has(document.id)) return
+    if (!coursePdf || !preloadCovers) return
     let cancelled = false
     const currentUrl = coverUrl
     void (async () => {
@@ -1053,30 +1441,60 @@ function DocumentTile({ document, index, onOpen, onToggleStar, onLongPress, sele
           bitmap.close()
         } catch { needsRefresh = true }
       }
-      if (!needsRefresh) {
-        refreshedCourseCovers.add(document.id)
-        return
-      }
+      if (!needsRefresh) return
       if (cancelled) return
       const source = await loadDocumentBlob(document)
-      const cover = await createCourseDocumentCover(source)
+      const cover = await createCourseDocumentCover(source) ?? await createDocumentCover(source, document.name, document.course)
       if (!cover || cancelled) return
       await replaceDocumentCover(document, cover)
-      refreshedCourseCovers.add(document.id)
       if (cancelled) return
       const nextUrl = URL.createObjectURL(cover)
       setCoverUrl(nextUrl)
       if (currentUrl) URL.revokeObjectURL(currentUrl)
     })().catch(() => undefined)
     return () => { cancelled = true }
-  }, [coursePdf, document.id])
+  }, [coursePdf, preloadCovers, document.id])
+  // 老资料/Word/PPT/Excel/文本没有封面时补一张：能解析就画第一页/第一段真实内容，
+  // 实在解析不了（压缩包、旧版 Office）也画一张有类型、有标题的设计封面，不再只剩白卡。
+  useEffect(() => {
+    if (!preloadCovers || coursePdf || coverUrl || !document.id) return
+    let cancelled = false
+    const showCover = (cover: Blob | null) => {
+      if (!cover || cancelled) return
+      const nextUrl = URL.createObjectURL(cover)
+      setCoverUrl(previous => {
+        if (previous) URL.revokeObjectURL(previous)
+        return nextUrl
+      })
+    }
+    // 首页和资料库可能同时挂同一份资料；共用一条生成任务，
+    // 后挂载的卡片直接等结果，不会因为「已经生成过」而一直白着。
+    const existing = documentCoverJobs.get(document.id)
+    if (existing) {
+      void existing.then(showCover).catch(() => undefined)
+      return () => { cancelled = true }
+    }
+    const job = scheduleDocumentCover(async () => {
+      const source = await loadDocumentBlob(document)
+      const cover = await createDocumentCover(source, document.name, document.course)
+      if (!cover) return null
+      await replaceDocumentCover(document, cover)
+      return cover
+    })
+    documentCoverJobs.set(document.id, job)
+    void job.then(showCover).catch(() => undefined).finally(() => {
+      if (documentCoverJobs.get(document.id) === job) documentCoverJobs.delete(document.id)
+    })
+    return () => { cancelled = true }
+  }, [coursePdf, coverUrl, preloadCovers, document.id, document.name, document.course])
+  const showRealCover = preloadCovers && Boolean(coverUrl)
   return <div className={`document-tile-wrap${coursePdf ? ' course-pdf-tile' : ''}${selectMode ? ' is-selecting' : ''}${selected ? ' is-selected' : ''}${isDragging ? ' is-dragging' : ''}`} data-doc-id={document.id}>{selectMode && <span className="tile-check" aria-hidden="true">{selected ? <Check size={14} /> : null}</span>}<button className="document-tile" onClick={() => onOpen(document)}
     onPointerDown={event => startPress(event.clientX, event.clientY)}
     onPointerMove={event => cancelPress(event.clientX, event.clientY)}
     onPointerUp={() => window.clearTimeout(pressTimer.current)}
     onPointerCancel={() => window.clearTimeout(pressTimer.current)}
     onContextMenu={event => { event.preventDefault(); if (dragManaged) return; onLongPress?.(document, event.clientX, event.clientY) }}
-    onDragStart={event => event.preventDefault()}><div className={`document-cover ${colorClass} ${coverUrl ? 'has-real-cover' : ''}`}>{coverUrl ? <><img className="real-document-cover" src={coverUrl} alt="" />{coursePdf && <div className="course-cover-title"><span>{courseMeta.chapter || '课件'}</span><strong>{courseMeta.title}</strong></div>}</> : <><div className="cover-topline"><span>{document.extension.toUpperCase()}</span></div><div className="cover-decoration">{icon}</div><div className="cover-title">{document.name.replace(/\.[^.]+$/, '').slice(0, 30)}</div><div className="cover-footer"><span>{document.course || '个人资料'}</span><span className="cover-rule" /></div></>}{document.progress > 0 && <div className="reading-progress"><i style={{ width: `${document.progress}%` }} /></div>}</div><div className="document-info"><b title={document.name}>{coursePdf ? courseMeta.title : document.name.replace(/\.[^.]+$/, '')}</b><span>{coursePdf ? `${courseMeta.chapter || '课件'} · ${document.course}` : document.course || formatDate(document.lastReadAt ?? document.importedAt)}</span></div></button>{onToggleStar && <button type="button" className={`document-star${document.starredAt ? ' is-starred' : ''}${starBurst ? ' has-burst' : ''}`} aria-label={document.starredAt ? `取消收藏${document.name}` : `收藏${document.name}`} aria-pressed={Boolean(document.starredAt)} title={document.starredAt ? '取消收藏' : '收藏'} onClick={event => { event.stopPropagation(); if (!document.starredAt) setStarBurst(value => value + 1); onToggleStar(document) }}><Star key={`glyph-${starBurst}`} size={18} className="star-glyph" fill={document.starredAt ? 'currentColor' : 'none'} />{starBurst > 0 && <span key={`spark-${starBurst}`} className="star-spark" aria-hidden="true"><Star size={6} fill="currentColor" strokeWidth={1.4} /></span>}</button>}{onLongPress && !selectMode && <button type="button" className="tile-more" aria-label={`${document.name} 更多操作`} title="更多" onClick={event => { event.stopPropagation(); const rect = event.currentTarget.getBoundingClientRect(); onLongPress(document, rect.left + rect.width / 2, rect.top + rect.height / 2) }}><MoreHorizontal size={18} /></button>}</div>
+    onDragStart={event => event.preventDefault()}><div className={`document-cover ${colorClass} ${showRealCover ? 'has-real-cover' : ''}`}>{showRealCover ? <><img className="real-document-cover" src={coverUrl} alt="" />{coursePdf && <div className="course-cover-title"><span>{courseMeta.chapter || '课件'}</span><strong>{courseMeta.title}</strong></div>}</> : <><div className="cover-topline"><span>{document.extension.toUpperCase()}</span></div><div className="cover-decoration">{icon}</div><div className="designed-cover-mark">{Array.from(document.name.trim().replace(/\.[^.]+$/, ''))[0] || document.extension.slice(0, 1).toUpperCase()}</div><div className="cover-title">{document.name.replace(/\.[^.]+$/, '').slice(0, 30)}</div><div className="cover-footer"><span>{document.course || '个人资料'}</span><span className="cover-rule" /></div></>}{document.progress > 0 && <div className="reading-progress"><i style={{ width: `${document.progress}%` }} /></div>}</div><div className="document-info"><b title={document.name}>{coursePdf ? courseMeta.title : document.name.replace(/\.[^.]+$/, '')}</b><span>{coursePdf ? `${courseMeta.chapter || '课件'} · ${document.course}` : document.course || formatDate(document.lastReadAt ?? document.importedAt)}</span></div></button>{onToggleStar && <button type="button" className={`document-star${document.starredAt ? ' is-starred' : ''}`} aria-label={document.starredAt ? `取消收藏${document.name}` : `收藏${document.name}`} aria-pressed={Boolean(document.starredAt)} title={document.starredAt ? '取消收藏' : '收藏'} onClick={event => { event.stopPropagation(); if (!document.starredAt) { setStarBurst(value => value + 1); playStarBurst() } onToggleStar(document) }}><span ref={starGlyph} className="star-glyph"><Star size={18} fill={document.starredAt ? 'currentColor' : 'none'} /></span>{starBurst > 0 && <span key={`spark-${starBurst}`} className="star-spark" aria-hidden="true"><Star size={6} fill="currentColor" strokeWidth={1.4} /></span>}</button>}{onLongPress && !selectMode && <button type="button" className="tile-more" aria-label={`${document.name} 更多操作`} title="更多" onClick={event => { event.stopPropagation(); const rect = event.currentTarget.getBoundingClientRect(); onLongPress(document, rect.left + rect.width / 2, rect.top + rect.height / 2) }}><MoreHorizontal size={18} /></button>}</div>
 }
 
 function TrashPage({ documents, onRestore, onPurge, onBack }: { documents: DocumentRecord[]; onRestore: (document: DocumentRecord) => void; onPurge: (document: DocumentRecord) => void; onBack: () => void }) {
@@ -1357,10 +1775,9 @@ export function CoursesPage({ courses, documents, onBack, onCreate, onSelect, se
             <span>已选 {selectedPpts.length} / {selectableItems.length} 份</span>
             <button className="button button-secondary" disabled={batchRunning || checkingVersions} onClick={() => void checkVersions()}>{checkingVersions ? '正在对比课件页…' : '检查重复版本'}</button>
             <button className="button button-primary" disabled={batchRunning || checkingVersions || !selectedPpts.length} onClick={() => void runDownloads(selectedPpts)}>{batchRunning ? '批量保存中…' : `保存所选（${selectedPpts.length}）`}</button>
-            <small>一次同时存 2 份，内容重复的版本自动跳过，同名但内容不同的都会留下。</small>
           </div>}
           {batchRunning && <RainProgress stage={3} detail={batchDetail || '正在准备下载'} seconds={jobSeconds} />}
-          {batchSummary && <p role="status" className="rain-batch-summary">{batchSummary}{!batchRunning && '没存上的可以再存一次，已存好的不受影响。'}</p>}
+          {batchSummary && <p role="status" className="rain-batch-summary">{batchSummary}</p>}
           {busyItem.startsWith('course:') ? <RainProgress stage={2} detail={lessons.length ? `已找到 ${lessons.length} 节课的课件` : '正在读取这节课的课件'} /> : lessons.length ? lessons.map(lesson => <article key={lesson.lesson_id} className="rain-lesson">
             <div className="rain-lesson-title"><b>{lesson.lesson_name}</b><small>{lesson.presentation_ids.length} 个 PPT 课件</small></div>
             {lesson.presentation_ids.map((presentationId, index) => {
@@ -1378,11 +1795,11 @@ export function CoursesPage({ courses, documents, onBack, onCreate, onSelect, se
             })}
           </article>) : connectorError ? <p className="rain-error">{connectorError}</p> : <div className="rain-empty">{selectedClassroom ? '这门课没有课件' : '未选课程'}</div>}
         </div>
-      </div> : <div className="rain-connect-body">{connectionState === 'waiting_scan' ? <div className="rain-qr"><img src={yuketang.qrUrl(connectionState)} alt="长江雨课堂微信登录二维码" /><span>使用微信扫一扫并确认登录</span></div> : <div className="rain-qr-placeholder"><QrCode size={35} /><span>{connectionState === 'connecting' ? '正在连接雨课堂并获取实时二维码…' : connectionState === 'offline' ? (engineAlive === false ? '雨课堂引擎没在运行' : '雨课堂引擎没响应') : connectionState === 'error' ? '二维码已过期，点下面按钮重新获取' : '使用微信扫码登录雨课堂'}</span></div>}<div className="rain-connect-copy"><b>{connectionState === 'waiting_scan' ? '微信扫码以读取你的课堂' : connectionState === 'offline' ? '雨课堂引擎没连上' : '连接你的雨课堂账号'}</b><p>登录凭据仅保存在本机。课件仅从你有权访问的课堂中读取。</p>{connectorError && <p className="rain-error">{connectorError}</p>}{connectionState === 'offline' && engineAlive !== true ? <button className="button button-primary" onClick={() => void restartEngine()} disabled={busyItem === 'engine'}><Power size={16} />{busyItem === 'engine' ? '正在启动引擎…' : '启动雨课堂引擎'}</button> : <button className="button button-primary" onClick={() => void startLogin(connectionState === 'waiting_scan' || connectionState === 'error')} disabled={connectionState === 'connecting'}><QrCode size={16} />{connectionState === 'waiting_scan' ? '刷新二维码' : connectionState === 'connecting' ? '正在连接…' : connectionState === 'error' ? '重新获取二维码' : '微信扫码登录'}</button>}</div></div>}
+      </div> : <div className="rain-connect-body">{connectionState === 'waiting_scan' ? <div className="rain-qr"><img src={yuketang.qrUrl(connectionState)} alt="长江雨课堂微信登录二维码" /><span>使用微信扫一扫并确认登录</span></div> : <div className="rain-qr-placeholder"><QrCode size={35} /><span>{connectionState === 'connecting' ? '正在连接雨课堂并获取实时二维码…' : connectionState === 'offline' ? (engineAlive === false ? '雨课堂引擎没在运行' : '雨课堂引擎没响应') : connectionState === 'error' ? '二维码已过期，点下面按钮重新获取' : '使用微信扫码登录雨课堂'}</span></div>}<div className="rain-connect-copy"><b>{connectionState === 'waiting_scan' ? '微信扫码以读取你的课堂' : connectionState === 'offline' ? '雨课堂引擎没连上' : '连接你的雨课堂账号'}</b><p>仅保存在本机</p>{connectorError && <p className="rain-error">{connectorError}</p>}{connectionState === 'offline' && engineAlive !== true ? <button className="button button-primary" onClick={() => void restartEngine()} disabled={busyItem === 'engine'}><Power size={16} />{busyItem === 'engine' ? '正在启动引擎…' : '启动雨课堂引擎'}</button> : <button className="button button-primary" onClick={() => void startLogin(connectionState === 'waiting_scan' || connectionState === 'error')} disabled={connectionState === 'connecting'}><QrCode size={16} />{connectionState === 'waiting_scan' ? '刷新二维码' : connectionState === 'connecting' ? '正在连接…' : connectionState === 'error' ? '重新获取二维码' : '微信扫码登录'}</button>}</div></div>}
       {supported && connectorError && connectionState === 'connected' && <p className="rain-error rain-error-bottom">{connectorError}</p>}
     </div>
-    <div className="course-saved-heading"><div><span className="section-eyebrow">本地资料库</span><h2>已保存的课程资料</h2></div><button className="text-button" onClick={onCreate}><Plus size={15} />添加课程</button></div>
-    <div className="course-layout"><div className="course-list">{courses.length ? courses.map((course, index) => <button key={course} className={`course-row ${selectedCourse === course ? 'active' : ''}`} onClick={() => onSelect(selectedCourse === course ? '' : course)}><span className={`course-avatar course-avatar-${index % 4}`}><GraduationCap size={19} /></span><span><b>{course}</b><small>{courseDocs.filter(document => document.course === course).length} 份资料</small></span><ChevronRight size={16} /></button>) : <button className="create-shelf-link" onClick={onCreate}><Plus size={16} />添加课程分类</button>}</div><div className="course-content"><div className="course-content-head"><div><span className="section-eyebrow">课程资料</span><h2>{selectedCourse || '全部课程'}</h2></div></div>{courseDocs.filter(document => !selectedCourse || document.course === selectedCourse).length ? courseDocs.filter(document => !selectedCourse || document.course === selectedCourse).map(document => <button key={document.id} className="course-doc-row" onClick={() => onOpen(document)}><span className="file-type-icon">{document.extension.toUpperCase().slice(0, 4)}</span><span><b>{document.name}</b><small>{formatSize(document.size)} · {formatDate(document.importedAt)}</small></span><ChevronRight size={16} /></button>) : <div className="course-empty"><BookOpen size={24} /><b>还没有课件</b></div>}</div></div>
+    <div className="course-saved-heading"><div><h2>已保存的课程资料</h2></div><button className="text-button" onClick={onCreate}><Plus size={15} />添加课程</button></div>
+    <div className="course-layout"><div className="course-list">{courses.length ? courses.map((course, index) => <button key={course} className={`course-row ${selectedCourse === course ? 'active' : ''}`} onClick={() => onSelect(selectedCourse === course ? '' : course)}><span className={`course-avatar course-avatar-${index % 4}`}><GraduationCap size={19} /></span><span><b>{course}</b><small>{courseDocs.filter(document => document.course === course).length} 份资料</small></span><ChevronRight size={16} /></button>) : <button className="create-shelf-link" onClick={onCreate}><Plus size={16} />添加课程分类</button>}</div><div className="course-content"><div className="course-content-head"><div><h2>{selectedCourse || '全部课程'}</h2></div></div>{courseDocs.filter(document => !selectedCourse || document.course === selectedCourse).length ? courseDocs.filter(document => !selectedCourse || document.course === selectedCourse).map(document => <button key={document.id} className="course-doc-row" onClick={() => onOpen(document)}><span className="file-type-icon">{document.extension.toUpperCase().slice(0, 4)}</span><span><b>{document.name}</b><small>{formatSize(document.size)} · {formatDate(document.importedAt)}</small></span><ChevronRight size={16} /></button>) : <div className="course-empty"><BookOpen size={24} /><b>还没有课件</b></div>}</div></div>
   </section>
 }
 
@@ -1411,6 +1828,7 @@ function Reader({ document, shelves, notes, url, onClose, onTrash, onToggleShelf
   // 侧栏以前写死「还没有笔记」，写完笔记也看不见，这里按当前资料过滤真实笔记
   const documentNotes = notes.filter(note => note.documentId === document.id)
   const [finished, setFinished] = useState(document.progress >= 100)
+  useEffect(() => { if (document.progress >= 100) setFinished(true) }, [document.progress])
   useEffect(() => {
     let last = Date.now()
     const timer = window.setInterval(() => {
@@ -1418,47 +1836,40 @@ function Reader({ document, shelves, notes, url, onClose, onTrash, onToggleShelf
       if (globalThis.document.visibilityState === 'visible' && globalThis.document.hasFocus()) {
         const delta = Math.min(5, (now - last) / 1000)
         // 按书累计：每本单独记时长，「阅读时长」页才能一本书一行。
-        const byDoc = JSON.parse(localStorage.getItem('reading-seconds-by-doc') || '{}') as Record<string, number>
+        const readSeconds = (key: string): Record<string, number> => {
+          try {
+            const parsed = JSON.parse(localStorage.getItem(key) || '{}')
+            return parsed && typeof parsed === 'object' ? parsed as Record<string, number> : {}
+          } catch { return {} }
+        }
+        const byDoc = readSeconds('reading-seconds-by-doc')
         byDoc[document.id] = (byDoc[document.id] || 0) + delta
-        localStorage.setItem('reading-seconds-by-doc', JSON.stringify(byDoc))
+        try { localStorage.setItem('reading-seconds-by-doc', JSON.stringify(byDoc)) } catch { /* 隐私模式忽略 */ }
         // 原有按天统计保留，用于首页/我的总时长。
         const date = new Date().toLocaleDateString('sv-SE')
-        const stored = JSON.parse(localStorage.getItem('reading-seconds') || '{}') as Record<string, number>
+        const stored = readSeconds('reading-seconds')
         stored[date] = (stored[date] || 0) + delta
-        localStorage.setItem('reading-seconds', JSON.stringify(stored))
+        try { localStorage.setItem('reading-seconds', JSON.stringify(stored)) } catch { /* 隐私模式忽略 */ }
       }
       last = now
     }, 5000)
     return () => clearInterval(timer)
   }, [document.id])
-  // 纯文本/图片阅读器没有分页，靠 pre 的滚动位置记「读到哪」。
-  // 打开时回到上次位置，滚动时防抖写入，这样从「阅读时长」点进来能接着读。
-  useEffect(() => {
-    let cleanup: (() => void) | undefined
-    const raf = window.setTimeout(() => {
-      const box = globalThis.document.querySelector('.reader-content pre') as HTMLElement | null
-      if (!box) return
-      const saved = Number(localStorage.getItem(`reader-scroll-${document.id}`) || 0)
-      if (saved > 0) box.scrollTop = saved
-      let timer: number | undefined
-      const onScroll = () => {
-        window.clearTimeout(timer)
-        timer = window.setTimeout(() => {
-          localStorage.setItem(`reader-scroll-${document.id}`, String(Math.round(box.scrollTop)))
-        }, 260)
-      }
-      box.addEventListener('scroll', onScroll, { passive: true })
-      cleanup = () => { box.removeEventListener('scroll', onScroll); window.clearTimeout(timer) }
-    }, 220)
-    return () => { window.clearTimeout(raf); cleanup?.() }
-  }, [document.id, text])
+  // 纯文本/图片阅读器没有分页，靠 reader-content 自己连续向下滚。
+  // 以前这里会把上次 scrollTop 直接赋值，打开就跳到底部；已去掉自动跳转，
+  // 只保留手动滚动，打开永远从开头看。
   const openExternal = async () => {
     try {
       const bridge = (window as unknown as { LibraryImport?: { beginExport: (name: string) => string; exportChunk: (id: string, data: string) => void; openExport: (id: string) => void } }).LibraryImport
       if (bridge) {
         const id = bridge.beginExport(document.name)
-        const bytes = new Uint8Array(await document.blob.arrayBuffer())
-        for (let offset = 0; offset < bytes.length; offset += 32768) bridge.exportChunk(id, btoa(String.fromCharCode(...bytes.subarray(offset, offset + 32768))))
+        // 分块读、分块 base64：不要一次性 arrayBuffer 整个文件，几百 MB 的课件会直接把 WebView 内存打爆。
+        // 24576 是 3 的倍数，每块 base64 不会出现中间 padding。
+        const CHUNK = 24576
+        for (let offset = 0; offset < document.blob.size; offset += CHUNK) {
+          const bytes = new Uint8Array(await document.blob.slice(offset, offset + CHUNK).arrayBuffer())
+          bridge.exportChunk(id, btoa(String.fromCharCode(...bytes)))
+        }
         bridge.openExport(id)
       } else {
         const anchor = globalThis.document.createElement('a'); anchor.href = url; anchor.download = document.name; anchor.click()
@@ -1468,15 +1879,18 @@ function Reader({ document, shelves, notes, url, onClose, onTrash, onToggleShelf
   // 判定只看文件名 + 实际类型两条线，任何一个说「这是图」就当图渲染，
   // 避免安卓端 octet-stream 把照片打到文本分支变成乱码。
   const imageType = isImageFile(document.name, document.blob.type)
-  const pdfType = document.extension === 'pdf'
+  // 不能只看扩展名：无扩展名/改名文件会被 resolveRoute 按文件头识别成 PDF，
+  // 这里若还按 extension 判断，PDF 专属 padding/overflow 样式就不会挂上。
+  const pdfType = (route?.target === 'viewer' && route.plugin === 'pdf') || (!route && document.extension === 'pdf')
   const textType = !imageType && !pdfType && isTextFile(document.name, document.blob.type)
+  const textMode = textType || (route?.target === 'viewer' && route.plugin === 'text')
   useEffect(() => () => URL.revokeObjectURL(url), [url])
   useEffect(() => {
-    if (!(textType || (route?.target === 'viewer' && route.plugin === 'text'))) return
+    if (!textMode) return
     void document.blob.text().then(setText).catch(() => setText('此格式暂不支持预览，请在设备上使用对应应用打开。'))
-  }, [document, textType, route])
+  }, [document.id, document.blob, textMode])
 
-  return <div className={`reader-shell${pdfType ? ' is-pdf' : ''}${route?.target === 'viewer' && route.plugin === 'office' ? ' is-office' : ''}`}><header className="reader-topbar"><button className="icon-button" aria-label="返回" onClick={onClose}><ChevronLeft size={21} /></button><span className="reader-title"><b>{document.name}</b><small>{document.extension.toUpperCase()} · {formatSize(document.size)}</small></span><button className="button button-secondary reader-note" aria-label="写笔记" onClick={onNewNote}><NotebookPen size={16} />写笔记</button><button className="button button-secondary reader-finish" onClick={() => { const next = !finished; setFinished(next); onProgress(next ? 100 : 0) }}>{finished ? "已读完" : "标记读完"}</button><button className="icon-button inspector-toggle" aria-label="显示笔记与目录" onClick={() => setInspectorOpen(!inspectorOpen)}><Info size={20} /></button><button className="icon-button" aria-label="移入最近删除" title="移入最近删除" onClick={() => setConfirmTrash(true)}><MoreHorizontal size={20} /></button></header><div className="reader-body"><aside className="reader-rail"><button className="active" title="笔记"><FileText size={18} /></button><button title="阅读目录" disabled><List size={18} /></button></aside><div className="reader-content">{!route ? <div className="format-container"><Loading size="sm" variant="dots" /> 正在识别文件格式…</div> : route.target === 'external' ? <div className="format-container"><FormatReader file={document.blob} extension={document.extension} url={url} documentId={document.id} onExternal={() => void openExternal()} /><button className="button button-secondary" onClick={() => void openExternal()}>其他应用打开</button></div> : route.plugin === 'pdf' ? <ErrorBoundary label="PDF 阅读器"><PdfReader blob={document.blob} documentId={document.id} onProgress={onProgress} /></ErrorBoundary> : route.plugin === 'epub' ? <ErrorBoundary label="EPUB 阅读器"><EpubReader file={document.blob} documentId={document.id} onProgress={onProgress} /></ErrorBoundary> : route.plugin === 'office' ? <ErrorBoundary label="Office 预览"><OfficeReader file={document.blob} extension={document.extension} onExternal={() => void openExternal()} /></ErrorBoundary> : route.plugin === 'image' ? (imageFailed ? <div className="format-container"><div className="reader-panel-empty">这张图片本机打不开</div><button className="button button-secondary" onClick={() => void openExternal()}>其他应用打开</button></div> : <img src={url} alt={document.name} onError={() => setImageFailed(true)} />) : <pre>{text || '正在读取文件…'}</pre>}</div><aside className={`reader-inspector ${inspectorOpen ? 'inspector-open' : ''}`}><div className="reader-panel-tabs" role="tablist" aria-label="阅读侧栏">{([['page', '本页笔记'], ['all', '全部笔记'], ['outline', '目录']] as const).map(([id, label]) => <button key={id} role="tab" aria-selected={readerPanelTab === id} className={readerPanelTab === id ? 'active' : ''} onClick={() => setReaderPanelTab(id)}>{label}</button>)}<button className="reader-panel-collapse" aria-label="收起侧栏" onClick={() => setInspectorOpen(false)}>‹‹</button></div>{readerPanelTab === 'outline' ? <div className="reader-panel-content"><div className="reader-outline-current"><span>当前阅读</span><b>{document.name.replace(/\.[^.]+$/, '')}</b></div><div className="reader-panel-empty">这份课件没有目录</div></div> : <div className="reader-panel-content"><div className="reader-note-page">阅读进度 {Math.round(document.progress || 0)}%</div><button className="reader-note-card" onClick={onNewNote}><span className="reader-note-mark" /><b>为这一页添加笔记</b></button><div className="reader-note-empty">{documentNotes.length ? '' : (readerPanelTab === 'page' ? '这一页还没有笔记' : '还没有笔记')}</div>{documentNotes.length > 0 && <div className="reader-note-list">{documentNotes.map(note => <div className="reader-note-item" key={note.id}><b>{note.title || '未命名笔记'}</b><small>{note.content.slice(0, 80)}</small></div>)}</div>}<button className="reader-note-compose" onClick={onNewNote}>写下你的疑问或经验…<span>➤</span></button><button className="reader-panel-info" onClick={() => setReaderPanelTab('all')}>{document.name}<small>{formatSize(document.size)} · {formatDate(document.importedAt)}</small></button><div className="reader-shelf-controls"><span>所属书架</span><div>{document.shelfIds.map(id => { const shelf = shelves.find(item => item.id === id); return shelf ? <button key={id} onClick={() => onToggleShelf(id)}>{shelf.name} <X size={11} /></button> : null })}</div>{shelves.some(shelf => !document.shelfIds.includes(shelf.id)) && <select value="" aria-label="加入书架" onChange={event => event.target.value && onToggleShelf(event.target.value)}><option value="" disabled>加入书架…</option>{shelves.filter(shelf => !document.shelfIds.includes(shelf.id)).map(shelf => <option key={shelf.id} value={shelf.id}>{shelf.name}</option>)}</select>}</div><button className="inspector-action comment-placeholder" disabled><MessageCircle size={16} />课程评论区<small>预留</small></button></div>}</aside></div>{confirmTrash && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setConfirmTrash(false) }}><div className="modal confirm-modal" role="dialog" aria-modal="true"><div className="modal-heading"><div><h2>移入最近删除？</h2><p>《{document.name}》会从书架移除，最近删除里还能找回。</p></div><button className="icon-button" aria-label="取消" onClick={() => setConfirmTrash(false)}><X size={18} /></button></div><div className="confirm-actions"><button className="button button-secondary" onClick={() => setConfirmTrash(false)}>取消</button><button className="button button-danger" onClick={() => { setConfirmTrash(false); onTrash() }}><Trash2 size={15} />移入删除</button></div></div></div>}</div>
+  return <div className={`reader-shell${pdfType ? ' is-pdf' : ''}${textMode ? ' is-text' : ''}${route?.target === 'viewer' && route.plugin === 'office' ? ' is-office' : ''}${route && 'plugin' in route && route.plugin === 'image' ? ' is-image' : ''}`}><header className="reader-topbar"><button className="icon-button" aria-label="返回" onClick={onClose}><ChevronLeft size={21} /></button><span className="reader-title"><b>{document.name}</b><small>{document.extension.toUpperCase()} · {formatSize(document.size)}</small></span><button className="button button-secondary reader-note" aria-label="写笔记" onClick={onNewNote}><NotebookPen size={16} />写笔记</button><button className="button button-secondary reader-finish" onClick={() => { const next = !finished; setFinished(next); onProgress(next ? 100 : 0) }}>{finished ? "已读完" : "标记读完"}</button><button className="icon-button inspector-toggle" aria-label="显示笔记与目录" onClick={() => setInspectorOpen(!inspectorOpen)}><Info size={20} /></button><button className="icon-button" aria-label="移入最近删除" title="移入最近删除" onClick={() => setConfirmTrash(true)}><MoreHorizontal size={20} /></button></header><div className="reader-body"><aside className="reader-rail"><button className="active" title="笔记" onClick={() => { setInspectorOpen(true); setReaderPanelTab('page') }}><FileText size={18} /></button><button title="阅读目录" onClick={() => { setInspectorOpen(true); setReaderPanelTab('outline') }}><List size={18} /></button></aside><div className="reader-content">{!route ? <OpeningOverlay /> : route.target === 'external' ? <div className="format-container"><div className="reader-panel-empty">{document.extension.toUpperCase()} 用系统应用打开</div><button className="button button-secondary" onClick={() => void openExternal()}>用其他应用打开</button></div> : route.plugin === 'pdf' ? <ErrorBoundary label="PDF 阅读器"><PdfReader blob={document.blob} documentId={document.id} onProgress={onProgress} /></ErrorBoundary> : <ReaderZoom key={document.id} resetKey={document.id} kind={route.plugin === 'epub' ? 'epub' : route.plugin === 'office' ? 'office' : route.plugin === 'image' ? 'image' : 'text'}>{route.plugin === 'epub' ? <ErrorBoundary label="EPUB 阅读器"><EpubReader file={document.blob} documentId={document.id} onProgress={onProgress} /></ErrorBoundary> : route.plugin === 'office' ? <ErrorBoundary label="Office 预览"><OfficeReader file={document.blob} extension={document.extension} onExternal={() => void openExternal()} /></ErrorBoundary> : route.plugin === 'image' ? (imageFailed ? <div className="format-container"><div className="reader-panel-empty">这张图片本机打不开</div><button className="button button-secondary" onClick={() => void openExternal()}>其他应用打开</button></div> : <img src={url} alt={document.name} draggable={false} onError={() => setImageFailed(true)} />) : <><pre>{text}</pre>{!text && <OpeningOverlay />}</>}</ReaderZoom>}</div><aside className={`reader-inspector ${inspectorOpen ? 'inspector-open' : ''}`}><div className="reader-panel-tabs" role="tablist" aria-label="阅读侧栏">{([['page', '本页笔记'], ['all', '全部笔记'], ['outline', '目录']] as const).map(([id, label]) => <button key={id} role="tab" aria-selected={readerPanelTab === id} className={readerPanelTab === id ? 'active' : ''} onClick={() => setReaderPanelTab(id)}>{label}</button>)}<button className="reader-panel-collapse" aria-label="收起侧栏" onClick={() => setInspectorOpen(false)}>‹‹</button></div>{readerPanelTab === 'outline' ? <div className="reader-panel-content"><div className="reader-outline-current"><span>当前阅读</span><b>{document.name.replace(/\.[^.]+$/, '')}</b></div><div className="reader-panel-empty">这份课件没有目录</div></div> : <div className="reader-panel-content"><div className="reader-note-page">阅读进度 {Math.round(document.progress || 0)}%</div><button className="reader-note-card" onClick={onNewNote}><span className="reader-note-mark" /><b>为这一页添加笔记</b></button><div className="reader-note-empty">{documentNotes.length ? '' : (readerPanelTab === 'page' ? '这一页还没有笔记' : '还没有笔记')}</div>{documentNotes.length > 0 && <div className="reader-note-list">{documentNotes.map(note => <div className="reader-note-item" key={note.id}><b>{note.title || '未命名笔记'}</b><small>{note.content.slice(0, 80)}</small></div>)}</div>}<button className="reader-note-compose" onClick={onNewNote}>写下你的疑问或经验…<span>➤</span></button><button className="reader-panel-info" onClick={() => setReaderPanelTab('all')}>{document.name}<small>{formatSize(document.size)} · {formatDate(document.importedAt)}</small></button><div className="reader-shelf-controls"><span>所属资料集</span><div>{document.shelfIds.map(id => { const shelf = shelves.find(item => item.id === id); return shelf ? <button key={id} onClick={() => onToggleShelf(id)}>{shelf.name} <X size={11} /></button> : null })}</div>{shelves.some(shelf => !document.shelfIds.includes(shelf.id)) && <select value="" aria-label="加入资料集" onChange={event => event.target.value && onToggleShelf(event.target.value)}><option value="" disabled>加入资料集…</option>{shelves.filter(shelf => !document.shelfIds.includes(shelf.id)).map(shelf => <option key={shelf.id} value={shelf.id}>{shelf.name}</option>)}</select>}</div><button className="inspector-action comment-placeholder" onClick={() => showComingSoon()}><MessageCircle size={16} />课程评论区<small>尚未开发</small></button></div>}</aside></div>{confirmTrash && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setConfirmTrash(false) }}><div className="modal confirm-modal" role="dialog" aria-modal="true"><div className="modal-heading"><div><h2>移入最近删除？</h2><p>《{document.name}》会从书架移除，最近删除里还能找回。</p></div><button className="icon-button" aria-label="取消" onClick={() => setConfirmTrash(false)}><X size={18} /></button></div><div className="confirm-actions"><button className="button button-secondary" onClick={() => setConfirmTrash(false)}>取消</button><button className="button button-danger" onClick={() => { setConfirmTrash(false); onTrash() }}><Trash2 size={15} />移入删除</button></div></div></div>}</div>
 }
 
 export default App

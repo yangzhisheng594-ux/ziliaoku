@@ -2,6 +2,7 @@ package com.ziliaoku.app
 
 import android.os.Bundle
 import android.os.Build
+import com.ziliaoku.overlay.TranslatePrefs
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.OnBackPressedCallback
 import android.Manifest
@@ -34,6 +35,22 @@ class MainActivity : TauriActivity() {
   override val handleBackNavigation = false
   private var lastBack = 0L
   private var webViewRef: WebView? = null
+  /**
+   * 只允许应用自己的页面调用原生桥。
+   * 外部网页被加载进同一个 WebView 时，url 会变成 http/https，这里直接拒绝。
+   */
+  private fun trustedCaller(): Boolean {
+    val current = webViewRef?.url ?: return false
+    return current.startsWith("tauri://localhost") ||
+      current.startsWith("http://tauri.localhost") ||
+      current.startsWith("https://tauri.localhost") ||
+      current.startsWith("http://localhost:1420") ||
+      current.startsWith("http://127.0.0.1:1420") ||
+      current.startsWith("http://localhost:4197") ||
+      current.startsWith("http://127.0.0.1:4197")
+  }
+
+  private var pendingOpenPage: String? = null
   private var nativeAsr: NativeAsr? = null
   private var localAsr: LocalAsr? = null
   private var speakerDiarizer: SpeakerDiarizer? = null
@@ -42,30 +59,63 @@ class MainActivity : TauriActivity() {
   data class PendingImport(val file: File, val mime: String, val hash: String)
   /** WebView 的 navigator.clipboard 在部分机型上静默失败，复制直接交给系统剪贴板。 */
   inner class ClipboardBridge {
-    @JavascriptInterface fun copy(text: String): Boolean = try {
-      val manager = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-      runOnUiThread { manager.setPrimaryClip(ClipData.newPlainText("资料哭文稿", text)) }
-      true
-    } catch (error: Exception) {
-      false
+    @JavascriptInterface fun copy(text: String): Boolean {
+      if (!trustedCaller()) return false
+      if (text.isEmpty()) return false
+      return try {
+        val manager = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        // 同步写，不再 runOnUiThread：异步时 JS 已经提示「已复制」，系统剪贴板可能还没写进去
+        manager.setPrimaryClip(ClipData.newPlainText("资料哭文稿", text))
+        true
+      } catch (error: Exception) {
+        false
+      }
     }
     /** 只用于自检：确认写进去的字真能从系统剪贴板读回来。 */
-    @JavascriptInterface fun read(): String = try {
-      val manager = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-      manager.primaryClip?.getItemAt(0)?.text?.toString() ?: ""
-    } catch (error: Exception) {
-      ""
+    @JavascriptInterface fun read(): String {
+      if (!trustedCaller()) return ""
+      return try {
+        val manager = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        manager.primaryClip?.getItemAt(0)?.text?.toString() ?: ""
+      } catch (error: Exception) {
+        ""
+      }
+    }
+  }
+  /** 通知写好后直接拉起系统分享面板，发微信/QQ 不经过网页。 */
+  inner class ShareBridge {
+    @JavascriptInterface fun text(text: String, title: String): String {
+      if (!trustedCaller()) return "0"
+      if (text.isEmpty()) return "0"
+      runOnUiThread {
+        try {
+          val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+            putExtra(Intent.EXTRA_SUBJECT, title)
+          }
+          startActivity(Intent.createChooser(send, "分享通知"))
+        } catch (error: Exception) {
+          Toast.makeText(this@MainActivity, "没有可用的分享应用", Toast.LENGTH_SHORT).show()
+        }
+      }
+      return "1"
     }
   }
   inner class ImportBridge {
     @JavascriptInterface fun beginExport(name: String): String {
+      if (!trustedCaller()) return ""
       val id = java.util.UUID.randomUUID().toString()
       val directory = File(cacheDir, "exports/$id").apply { mkdirs() }
       synchronized(exports) { exports[id] = File(directory, name.replace(Regex("[/\\\\]"), "_").takeLast(180)) }
       return id
     }
-    @JavascriptInterface fun exportChunk(id: String, data: String) { synchronized(exports) { exports[id]?.appendBytes(Base64.decode(data, Base64.DEFAULT)) } }
+    @JavascriptInterface fun exportChunk(id: String, data: String) {
+      if (!trustedCaller()) return
+      synchronized(exports) { exports[id]?.appendBytes(Base64.decode(data, Base64.DEFAULT)) }
+    }
     @JavascriptInterface fun openExport(id: String) {
+      if (!trustedCaller()) return
       val file = synchronized(exports) { exports.remove(id) } ?: return
       runOnUiThread {
         val uri = androidx.core.content.FileProvider.getUriForFile(this@MainActivity, "$packageName.fileprovider", file)
@@ -103,12 +153,36 @@ class MainActivity : TauriActivity() {
         catch (error: Exception) { Toast.makeText(this@MainActivity, "没有可打开此文件的应用，装个 WPS 就行", Toast.LENGTH_LONG).show() }
       }
     }
-    @JavascriptInterface fun pending(): String = synchronized(incoming) {
-      JSONArray(incoming.map { (id, value) -> JSONObject().put("id", id).put("name", value.file.name).put("size", value.file.length()).put("type", value.mime).put("path", value.file.absolutePath).put("hash", value.hash) }).toString()
+    @JavascriptInterface fun pending(): String {
+      // 这个方法每 800ms 被前端轮询一次。WebView 重载 / Activity 重建的瞬间，
+      // incoming 里的缓存文件可能已经被系统清掉，抛异常会被前端显示成一整条红色报错。
+      // 桥里自己兜住：拿不到就返回空数组，前端当「没有待导入文件」。
+      if (!trustedCaller()) return "[]"
+      return try {
+        synchronized(incoming) {
+          val list = JSONArray()
+          for ((id, value) in incoming) {
+            try {
+              list.put(JSONObject().put("id", id).put("name", value.file.name).put("size", value.file.length())
+                .put("type", value.mime).put("path", value.file.absolutePath).put("hash", value.hash))
+            } catch (error: Exception) {
+              // 单个文件读不到就跳过，不影响其它待导入文件
+            }
+          }
+          list.toString()
+        }
+      } catch (error: Exception) {
+        "[]"
+      }
     }
-    @JavascriptInterface fun acknowledge(id: String) { synchronized(incoming) { incoming.remove(id)?.file?.delete() } }
+    @JavascriptInterface fun acknowledge(id: String) {
+      if (!trustedCaller()) return
+      synchronized(incoming) { incoming.remove(id)?.file?.delete() }
+    }
     @JavascriptInterface fun discard(id: String) { acknowledge(id) }
-    @JavascriptInterface fun pick() { runOnUiThread {
+    @JavascriptInterface fun pick() {
+      if (!trustedCaller()) return
+      runOnUiThread {
       // 用 ACTION_GET_CONTENT 而不是 ACTION_OPEN_DOCUMENT：
       // 后者在国产 ROM 上会默认停在「图片」分类，看着就像只能选照片。
       // GET_CONTENT 打开的是「最近文件」混排列表，文档、PDF、照片都在一屏，能直接挑。
@@ -125,6 +199,7 @@ class MainActivity : TauriActivity() {
   inner class BuildBridge {
     /** 给前端做「安装包 vs 界面」自检：更新后如果还显示旧版本，能立刻看出是缓存还是装错包。 */
     @JavascriptInterface fun info(): String {
+      if (!trustedCaller()) return "{}"
       val pkg = packageManager.getPackageInfo(packageName, 0)
       val code = if (android.os.Build.VERSION.SDK_INT >= 28) pkg.longVersionCode else @Suppress("DEPRECATION") pkg.versionCode.toLong()
       return JSONObject()
@@ -138,6 +213,7 @@ class MainActivity : TauriActivity() {
 
     /** 覆盖安装后 WebView 可能还端着旧 index.html 的缓存，这里强制清一次并重载。 */
     @JavascriptInterface fun clearWebCache() {
+      if (!trustedCaller()) return
       runOnUiThread {
         webViewRef?.clearCache(true)
         webViewRef?.settings?.cacheMode = WebSettings.LOAD_NO_CACHE
@@ -162,9 +238,11 @@ class MainActivity : TauriActivity() {
     )
 
     @JavascriptInterface fun hasAccess(): Boolean =
-      android.os.Build.VERSION.SDK_INT < 30 || android.os.Environment.isExternalStorageManager()
+      trustedCaller() && (android.os.Build.VERSION.SDK_INT < 30 || android.os.Environment.isExternalStorageManager())
 
-    @JavascriptInterface fun requestAccess() { runOnUiThread {
+    @JavascriptInterface fun requestAccess() {
+      if (!trustedCaller()) return
+      runOnUiThread {
       if (android.os.Build.VERSION.SDK_INT < 30) return@runOnUiThread
       try {
         startActivity(Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, android.net.Uri.parse("package:$packageName")))
@@ -174,7 +252,9 @@ class MainActivity : TauriActivity() {
     } }
 
     /** 扫描结果通过 window.__localDocs(json, denied) 回给前端；扫描在后台线程，不卡界面。 */
-    @JavascriptInterface fun scan() { Thread {
+    @JavascriptInterface fun scan() {
+      if (!trustedCaller()) return
+      Thread {
       if (android.os.Build.VERSION.SDK_INT >= 30 && !android.os.Environment.isExternalStorageManager()) {
         reply("[]", true)
         return@Thread
@@ -218,7 +298,9 @@ class MainActivity : TauriActivity() {
     }
 
     /** 把选中的原始路径复制进导入暂存区，之后走和分享导入同一条 pending 轮询。 */
-    @JavascriptInterface fun importPaths(pathsJson: String) { Thread {
+    @JavascriptInterface fun importPaths(pathsJson: String) {
+      if (!trustedCaller()) return
+      Thread {
       try {
         val array = JSONArray(pathsJson)
         for (index in 0 until array.length()) {
@@ -252,23 +334,31 @@ class MainActivity : TauriActivity() {
     if (data.action == Intent.ACTION_SEND_MULTIPLE) data.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?.let { uris.addAll(it) }
     Thread {
       for (uri in uris.distinct()) {
-        if (uri.scheme != "content") continue
+        val scheme = uri.scheme ?: continue
+        // QQ / 微信的「在更多应用打开」有的给 content://，有的给 file://；
+        // 以前只认 content，file:// 直接被跳过，用户看到的就是「打开了但没导进来」。
+        if (scheme != "content" && scheme != "file") continue
         try {
-          var name = "资料"
-          contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor -> if (cursor.moveToFirst()) name = cursor.getString(0) }
+          val sourceFile = if (scheme == "file") uri.path?.let { File(Uri.decode(it)) } else null
+          if (sourceFile != null && (!sourceFile.isFile || sourceFile.length() == 0L)) continue
+          var name = sourceFile?.name ?: "资料"
+          if (sourceFile == null) {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor -> if (cursor.moveToFirst()) name = cursor.getString(0) }
+          }
           val id = java.util.UUID.randomUUID().toString()
           val directory = File(cacheDir, "imports/$id").apply { mkdirs() }
-          val file = File(directory, name.replace(Regex("[/\\\\]"), "_"))
+          val file = File(directory, name.replace(Regex("[/\\\\]"), "_").takeLast(180))
           val digest = java.security.MessageDigest.getInstance("SHA-256")
-          contentResolver.openInputStream(uri)?.use { input ->
-            java.security.DigestInputStream(input, digest).use { hashed ->
+          val input = sourceFile?.inputStream() ?: contentResolver.openInputStream(uri)
+          input?.use { stream ->
+            java.security.DigestInputStream(stream, digest).use { hashed ->
               file.outputStream().use { output -> hashed.copyTo(output) }
             }
           } ?: continue
           val hash = digest.digest().joinToString("") { "%02x".format(it) }
           // 很多相册/文件管理器不给类型（返回 null 或 octet-stream），照片就被前端当文本渲染成乱码。
           // 这里先拿 provider 的声明，再按后缀兜一层。
-          val declared = contentResolver.getType(uri)
+          val declared = if (sourceFile == null) contentResolver.getType(uri) else null
           val byExtension = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase())
           val mime = when {
             declared != null && declared != "application/octet-stream" -> declared
@@ -370,12 +460,47 @@ class MainActivity : TauriActivity() {
     }
   }
 
+  /** 悬浮字幕的自动翻译配置：存在 SharedPreferences，overlay 服务和设置页共用同一份。 */
+  inner class TranslateBridge {
+    @JavascriptInterface fun get(): String = TranslatePrefs.asJson(this@MainActivity)
+
+    @JavascriptInterface fun set(json: String): Boolean {
+      if (!trustedCaller()) return false
+      TranslatePrefs.write(this@MainActivity, json)
+      return true
+    }
+  }
+
   /**
    * WebView 默认不允许网页拿麦克风：不实现 onPermissionRequest 时 getUserMedia 一定抛
    * NotAllowedError，前端只能统一报「被其他应用占用」——用户看到的假故障就是这么来的。
-   * 这里只放行麦克风/摄像头，其余请求（含文件选择）原样交给 Tauri 原来的 client，
-   * 保证 <input type="file"> 还能正常弹系统选择器。
+   * 这里只放行麦克风/摄像头，文件选择统一走下面的 openAnyFileChooser。
    */
+  /**
+   * WebView 的 <input type="file"> 统一走这里：ACTION_GET_CONTENT + 所有文件，
+   * 不再按 accept 过滤。国产 ROM 会按 accept 把「最近」筛成只剩 txt，
+   * PDF、图片全看不见；打开所有文件的「最近文件」混排页，文档、PDF、照片都在一屏。
+   */
+  private fun openAnyFileChooser(callback: ValueCallback<Array<Uri>>?, multiple: Boolean) {
+    if (callback == null) return
+    val picker = Intent(Intent.ACTION_GET_CONTENT).apply {
+      type = "*/*"
+      addCategory(Intent.CATEGORY_OPENABLE)
+      putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple)
+      // 让文件管理器显示「内部存储」入口，能自己翻目录
+      putExtra("android.content.extra.SHOW_ADVANCED", true)
+    }
+    launchActivityForResult(picker) { result ->
+      val data = result?.data
+      val uris = mutableListOf<Uri>()
+      if (result?.resultCode == Activity.RESULT_OK && data != null) {
+        data.clipData?.let { clip -> for (index in 0 until clip.itemCount) uris.add(clip.getItemAt(index).uri) }
+        data.data?.let { uris.add(it) }
+      }
+      callback.onReceiveValue(if (uris.isEmpty()) null else uris.toTypedArray())
+    }
+  }
+
   private class MicPermissionClient(private val activity: MainActivity, private val delegate: WebChromeClient?) : WebChromeClient() {
     override fun onPermissionRequest(request: PermissionRequest) {
       val allowed = request.resources.filter {
@@ -393,8 +518,10 @@ class MainActivity : TauriActivity() {
       }
       request.grant(allowed.toTypedArray())
     }
-    override fun onShowFileChooser(webView: WebView?, callback: ValueCallback<Array<Uri>>?, params: FileChooserParams?): Boolean =
-      delegate?.onShowFileChooser(webView, callback, params) ?: false
+    override fun onShowFileChooser(webView: WebView?, callback: ValueCallback<Array<Uri>>?, params: FileChooserParams?): Boolean {
+      activity.openAnyFileChooser(callback, params?.mode == FileChooserParams.MODE_OPEN_MULTIPLE)
+      return true
+    }
     override fun onConsoleMessage(message: ConsoleMessage?): Boolean =
       if (delegate != null) delegate.onConsoleMessage(message) else super.onConsoleMessage(message)
   }
@@ -405,10 +532,29 @@ class MainActivity : TauriActivity() {
     }
   }
 
-  override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); acceptFiles(intent) }
+  override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); acceptFiles(intent); openPageFromIntent(intent) }
+
+  /** 悬浮窗「返回」带上来的页面：等前端挂载好了再切，不然 evaluate 时 window.__zlkOpenPage 还没挂上 */
+  private fun openPageFromIntent(intent: Intent?) {
+    val target = intent?.getStringExtra("zlkOpenPage") ?: return
+    pendingOpenPage = target
+    webViewRef?.postDelayed({
+      pendingOpenPage?.let { page ->
+        pendingOpenPage = null
+        webViewRef?.evaluateJavascript("window.__zlkOpenPage && window.__zlkOpenPage(${org.json.JSONObject.quote(page)})", null)
+      }
+    }, 900)
+  }
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
     webViewRef = webView
+    // 冷启动直接由悬浮窗「返回」拉起来的，这条要等 WebView 建好才有人接
+    pendingOpenPage?.let { page ->
+      webView.postDelayed({
+        pendingOpenPage = null
+        webView.evaluateJavascript("window.__zlkOpenPage && window.__zlkOpenPage(${org.json.JSONObject.quote(page)})", null)
+      }, 1200)
+    }
     // 一加 / OPPO 的「小布识屏」（传送门）会抢长按：手指按住卡片 300ms 本该弹菜单、
     // 继续按住进拖拽，结果系统先一步把屏幕内容 OCR 出来盖住界面。
     // 把 WebView 自己的长按吃掉并关掉长按震动，能少一大半误触发；
@@ -468,9 +614,13 @@ class MainActivity : TauriActivity() {
     ViewCompat.requestApplyInsets(rootView)
     webView.addJavascriptInterface(ImportBridge(), "LibraryImport")
     webView.addJavascriptInterface(ClipboardBridge(), "ZlkClipboard")
+    webView.addJavascriptInterface(ShareBridge(), "ZlkShare")
     webView.addJavascriptInterface(FilesBridge(), "LocalFiles")
+    // 应用内更新：下载 APK + 系统安装器；检查更新走 GitHub Release API
+    webView.addJavascriptInterface(UpdateManager(this) { trustedCaller() }.Bridge(), "ZlkUpdate")
     // 悬浮字幕：WebView 里的 DOM 出不了自己的窗口，必须由原生服务往系统层画
     webView.addJavascriptInterface(SubtitleBridge(), "ZlkSubtitle")
+    webView.addJavascriptInterface(TranslateBridge(), "ZlkTranslate")
     // 后台运行：录音锁屏不断，靠电池优化白名单 + 通知放行
     webView.addJavascriptInterface(PowerBridge(), "ZlkPower")
     onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -486,12 +636,13 @@ class MainActivity : TauriActivity() {
   }
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
-    // 打不开的白屏只能靠 DevTools 看，release 里也必须允许远程调试：
-    // 一人应用，没有安全顾虑，换来线上可直接 chrome://inspect 排障
-    android.webkit.WebView.setWebContentsDebuggingEnabled(true)
+    // 打不开的白屏只能靠 DevTools 看；release 里不再开启远程调试，
+    // 仅 debug 构建保留这条排障通道。
+    android.webkit.WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
     bustWebViewCacheOnUpdate()
     super.onCreate(savedInstanceState)
     acceptFiles(intent)
+    openPageFromIntent(intent)
   }
 
   /**

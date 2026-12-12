@@ -1,11 +1,11 @@
 {
   "name": "ziliaoku",
   "private": true,
-  "version": "1.0.43",
+  "version": "1.0.86",
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build --outDir E:/zlk-build/dist --emptyOutDir",
+    "build": "tsc -b && node scripts/build-web.mjs",
     "lint": "oxlint",
     "preview": "vite preview",
     "tauri": "tauri",
@@ -22,7 +22,9 @@
     "stability": "node scripts/loop/stability.mjs",
     "audit:ux": "node scripts/loop/ux-audit.mjs",
     "audit:ux:fix": "node scripts/loop/ux-audit.mjs --fix",
-    "loop:issues": "node scripts/loop/issues.mjs"
+    "loop:issues": "node scripts/loop/issues.mjs",
+    "hitl:view": "node scripts/loop/hitl-view-check.mjs",
+    "hitl:view:auto": "node scripts/loop/hitl-view-check.mjs --no-wait"
   },
   "dependencies": {
     "@open-file-viewer/core": "^1.0.0",
@@ -59,5 +61,3 @@
   },
   "homepage": "https://github.com/yangzhisheng594-ux/ziliaoku#readme"
 }
-
-

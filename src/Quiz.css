@@ -47,6 +47,10 @@
 }
 .quiz-tabs button.active { background: var(--wr-accent-weak); color: var(--wr-accent); font-weight: 500; }
 
+.quiz-section-title { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-top: 4px; padding-top: 2px; }
+.quiz-section-title b { color: var(--wr-text); font-size: var(--wr-fs-body); font-weight: 500; }
+.quiz-section-title small { color: var(--wr-text-3); font-size: var(--wr-fs-cap); }
+
 /* ── 套题列表 ── */
 .quiz-sets { display: grid; gap: 10px; }
 .quiz-set {
@@ -183,3 +187,21 @@
 .quiz-bank-answer { margin: 8px 0 4px !important; font-size: var(--wr-fs-small) !important; color: var(--wr-text-2) !important; }
 
 .quiz-empty { padding: 40px 12px; text-align: center; font-size: var(--wr-fs-small); color: var(--wr-text-3); }
+
+/* ── 间隔重复：三档自评 ── */
+.quiz-grade { display: flex; gap: 8px; margin-top: 12px; }
+.quiz-grade button {
+  flex: 1;
+  padding: 9px 0;
+  font-size: var(--wr-fs-cap);
+  border-radius: var(--wr-radius-pill);
+  border: 1px solid var(--wr-line);
+  background: var(--wr-surface);
+  color: var(--wr-text-2);
+  cursor: pointer;
+  transition: transform .12s ease, background .12s ease;
+}
+.quiz-grade button:active { transform: scale(.97); }
+.quiz-grade-again { color: var(--wr-danger) !important; border-color: color-mix(in srgb, var(--wr-danger) 30%, transparent) !important; }
+.quiz-grade-good { color: var(--wr-text) !important; }
+.quiz-grade-easy { color: var(--wr-accent) !important; border-color: var(--wr-accent-weak) !important; background: var(--wr-accent-weak) !important; }

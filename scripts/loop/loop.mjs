@@ -20,15 +20,16 @@ const CONFIG = JSON.parse(readFileSync(join(HERE, 'config.json'), 'utf8'))
 const OUTPUT = join(ROOT, 'output', 'loop')
 const STATE_FILE = join(OUTPUT, 'state.json')
 
-const GATE_ORDER = ['env', 'unit', 'typecheck', 'lint', 'web', 'apk', 'visual', 'spec', 'ux', 'formats', 'recorder', 'recorder-e2e', 'pdf-reader', 'patrol', 'mobile-ui', 'android', 'device']
+const GATE_ORDER = ['env', 'unit', 'typecheck', 'lint', 'web', 'view', 'apk', 'visual', 'spec', 'ux', 'formats', 'recorder', 'recorder-e2e', 'pdf-reader', 'reader-zoom', 'patrol', 'mobile-ui', 'android', 'device']
 // 出包红线：任一条没绿，就不允许打安装包、不允许提交发布
-const REQUIRED_FOR_RELEASE = ['unit', 'typecheck', 'web', 'spec', 'ux', 'formats', 'recorder', 'recorder-e2e', 'pdf-reader', 'patrol', 'mobile-ui', 'apk']
+const REQUIRED_FOR_RELEASE = ['unit', 'typecheck', 'web', 'view', 'spec', 'ux', 'formats', 'recorder', 'recorder-e2e', 'pdf-reader', 'reader-zoom', 'patrol', 'mobile-ui', 'apk']
 const GATE_TITLES = {
   env: '环境工具链',
   unit: '单元测试（vitest + Python 连接器）',
   typecheck: 'TypeScript 类型',
   lint: 'oxlint 静态检查',
   web: '前端产物构建',
+  view: '视图回归（白屏/断片/裁字/太小）',
   visual: '视觉规范（微信读书风）',
   spec: '版本/更新日志/导航/安全区',
   ux: 'UX 巡检（文案 + 底部导航布局）',
@@ -36,6 +37,7 @@ const GATE_TITLES = {
   recorder: '录音链路（假麦克风冒烟）',
   'recorder-e2e': '录音端到端（真应用·真引擎·真语音出字）',
   'pdf-reader': 'PDF 阅读器（双页/连续滚动/进度/键盘）',
+  'reader-zoom': '资料缩放（PPT/图片/EPUB/文本锚中心）',
   patrol: '全流程巡检（真点一遍找错）',
   'mobile-ui': '安卓视口 UI',
   apk: '安装包内容（APK 里必须有前端）',
@@ -47,6 +49,7 @@ const GATE_IMPL = {
   typecheck: gateTable.typecheck,
   lint: gateTable.lint,
   web: gateTable.web,
+  view: gateTable.view,
   apk: gateTable.apk,
   visual: gateTable.visual,
   spec: gateTable.spec,
@@ -54,6 +57,7 @@ const GATE_IMPL = {
   recorder: gateTable.recorder,
   'recorder-e2e': gateTable['recorder-e2e'],
   'pdf-reader': gateTable['pdf-reader'],
+  'reader-zoom': gateTable['reader-zoom'],
   unit: gateTable.unit,
   ux: gateTable.ux,
   patrol: gateTable.patrol,

@@ -71,10 +71,17 @@ async function health(port = ASR) {
   } catch { return null }
 }
 
+// 沙箱 Node 的 PATH 可能不含 System32，直接用 tasklist/taskkill 会 ENOENT，
+// 导致「强杀应用」其实没杀、孤儿检查自然一直红。固定走绝对路径。
+const SYSTEM32 = join(process.env.SystemRoot || 'C:\\Windows', 'System32')
+const TASKLIST = join(SYSTEM32, 'tasklist.exe')
+const TASKKILL = join(SYSTEM32, 'taskkill.exe')
+
 function sidecarProcesses() {
-  const names = ['asr-connector-x86_64-pc-windows-msvc.exe', 'yuketang-connector-x86_64-pc-windows-msvc.exe']
+  // 实际打包后的进程名是 asr-connector.exe / yuketang-connector.exe；带 triple 的名字是旧构建。
+  const names = ['asr-connector.exe', 'yuketang-connector.exe', 'asr-connector-x86_64-pc-windows-msvc.exe', 'yuketang-connector-x86_64-pc-windows-msvc.exe']
   try {
-    const out = execFileSync('tasklist', ['/FO', 'CSV', '/NH'], { encoding: 'utf8', windowsHide: true })
+    const out = execFileSync(TASKLIST, ['/FO', 'CSV', '/NH'], { encoding: 'utf8', windowsHide: true })
     return out.split(/\r?\n/).filter(line => names.some(name => line.startsWith(`"${name}"`))).map(line => {
       const cells = line.split('","').map(cell => cell.replace(/"/g, ''))
       return { name: cells[0], pid: Number(cells[1]) }
@@ -166,7 +173,7 @@ async function connectApp(timeoutMs) {
 }
 
 const DISMISS = `(() => { const b = [...document.querySelectorAll('button')].find(item => item.textContent.trim() === '知道了'); if (b) b.click(); return Boolean(b) })()`
-const GO_RECORDER = `(() => { const b = [...document.querySelectorAll('button')].find(item => item.textContent.includes('课堂录音') && !item.className.includes('mode-card')); if (b) b.click(); return Boolean(b) })()`
+const GO_RECORDER = `(() => { const b = [...document.querySelectorAll('.nav-item, .mobile-tabbar button')].find(item => item.textContent.includes('课堂录音') || item.textContent.trim() === '录音'); if (b) b.click(); return Boolean(b) })()`
 const LIVE_LINES = `[...document.querySelectorAll('.live-line:not(.is-partial)')].map(item => ({ speaker: item.querySelector('.live-spk')?.textContent || '', text: item.querySelector('span')?.textContent || '' }))`
 
 function strip(text) { return String(text || '').replace(/[\s，。！？、；：,.!?:;"'“”‘’（）()《》…\-…]/g, '') }
@@ -433,7 +440,7 @@ export async function recorderE2EGate(ctx) {
     for (let i = 0; i < 20; i += 1) {
       const left = sidecarProcesses()
       if (!left.length) break
-      for (const item of left) { try { execFileSync('taskkill', ['/PID', String(item.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }) } catch { /* 已退 */ } }
+      for (const item of left) { try { execFileSync(TASKKILL, ['/PID', String(item.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }) } catch { /* 已退 */ } }
       await sleep(500)
     }
   }
@@ -450,7 +457,7 @@ export async function recorderE2EGate(ctx) {
 
 function killTree(child) {
   if (!child?.pid) return
-  try { execFileSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }) } catch { /* 已退 */ }
+  try { execFileSync(TASKKILL, ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }) } catch { /* 已退 */ }
 }
 
 // 直接运行：node scripts/loop/recorder-e2e.mjs

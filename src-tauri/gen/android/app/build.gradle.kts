@@ -17,6 +17,14 @@ val tauriProperties = Properties().apply {
 android {
     compileSdk = 37
     namespace = "com.ziliaoku.app"
+    // 打包用的 assets 目录改到 E 盘独立目录。
+    // 原因：这台机器上的文件保护驱动会拦 src/main/assets 下的删除，旧前端 bundle 一直堆积
+    // （1.0.46 那次带进 3375 个历史文件、264MB 垃圾），而 E 盘能正常清空重铺。
+    sourceSets {
+        getByName("main") {
+            assets.setSrcDirs(listOf("E:/zlk-build/android-assets"))
+        }
+    }
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
         applicationId = "com.ziliaoku.app"
@@ -87,9 +95,8 @@ dependencies {
     // 悬浮字幕独立模块：App 只认 OverlayBridge 接口，UI 全在模块里，可整包抽走
     implementation(project(":zlk-overlay"))
     // 本机离线语音识别（sherpa-onnx JNI + Kotlin API），模型在 src/main/assets/asr
-    // 注意：libs/sherpa-onnx.aar 里的 libsherpa-onnx-jni.so 是【动态链接】onnxruntime 的，
-    // 必须同时把 libs/libonnxruntime-arm64.so 放进 jniLibs/arm64-v8a/libonnxruntime.so，
-    // 否则运行期 dlopen 报 "library libonnxruntime.so not found"，引擎永远起不来（0.8.5~0.8.14 的事故）。
+    // sherpa-onnx.aar 2.0.3 已自带 16KB 对齐的 libonnxruntime.so，不要再往 jniLibs 塞旧 ORT，
+    // 否则旧 4KB 库会覆盖它，16KB 页手机上的语音转文字又会被打回“只存录音”。
     implementation(files("libs/sherpa-onnx.aar"))
     implementation("androidx.webkit:webkit:1.14.0")
     implementation("androidx.appcompat:appcompat:1.7.1")

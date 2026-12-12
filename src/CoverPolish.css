@@ -1,0 +1,153 @@
+/* 设计封面收口：统一纸面、书脊、折角；标题和类型分行，绝不叠在一起。
+   只作用于没有真实预览的封面，真实封面（.has-real-cover）完全不动。 */
+
+.document-cover:not(.has-real-cover) {
+  --cover-paper: #f6f3eb;
+  --cover-ink: #403d35;
+  --cover-muted: #99917f;
+  --cover-accent: #b9ae97;
+  position: relative;
+  padding: 0 !important;
+  border: 1px solid rgba(112, 101, 80, .10) !important;
+  border-radius: 12px !important;
+  background:
+    radial-gradient(120% 90% at 18% 0%, rgba(255, 255, 255, .82), rgba(255, 255, 255, 0) 58%),
+    var(--cover-paper) !important;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, .56),
+    0 2px 6px rgba(62, 52, 36, .045) !important;
+  overflow: hidden !important;
+  isolation: isolate;
+}
+
+/* 左侧一条很窄的书脊，只做识别，不抢内容 */
+.document-cover:not(.has-real-cover)::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: var(--cover-accent);
+  opacity: .72;
+  z-index: 0;
+}
+
+/* 右上角折纸角 */
+.document-cover:not(.has-real-cover)::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 16px;
+  height: 16px;
+  background: linear-gradient(225deg, rgba(255, 255, 255, .92) 0 48%, #ebe5d7 50% 100%);
+  border-bottom-left-radius: 4px;
+  box-shadow: -1px 1px 2px rgba(80, 68, 48, .05);
+  z-index: 0;
+}
+
+.document-cover.cover-blue:not(.has-real-cover) { --cover-accent: #94a9ba; --cover-paper: #f3f5f5; }
+.document-cover.cover-green:not(.has-real-cover) { --cover-accent: #a1b49f; --cover-paper: #f3f5ef; }
+.document-cover.cover-rose:not(.has-real-cover) { --cover-accent: #c3a6a0; --cover-paper: #f7f2ee; }
+.document-cover.cover-ink:not(.has-real-cover) { --cover-accent: #a7a7a1; --cover-paper: #f4f4f1; }
+.document-cover.cover-lilac:not(.has-real-cover) { --cover-accent: #b0a4be; --cover-paper: #f6f2f5; }
+.document-cover.cover-mint:not(.has-real-cover) { --cover-accent: #9fbbb1; --cover-paper: #f1f6f3; }
+
+.document-cover:not(.has-real-cover) .cover-topline {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  top: 10px;
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  z-index: 2;
+  opacity: 1;
+  color: var(--cover-muted);
+}
+
+.document-cover:not(.has-real-cover) .cover-topline span:first-child {
+  font-family: var(--wr-font-ui);
+  font-size: clamp(7px, 1.8vw, 9px);
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: .12em;
+}
+
+.document-cover:not(.has-real-cover) .cover-topline span:last-child,
+.document-cover:not(.has-real-cover) .cover-decoration,
+.document-cover:not(.has-real-cover) .cover-footer,
+.document-cover:not(.has-real-cover) .cover-rule {
+  display: none !important;
+}
+
+/* 书名在上，最多三行；类型水印在下，二者各占一块 */
+.document-cover:not(.has-real-cover) .cover-title {
+  position: absolute !important;
+  left: 14px !important;
+  right: 12px !important;
+  top: 28px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  font-family: var(--wr-font-ui) !important;
+  font-size: clamp(11px, 3.05vw, 13px) !important;
+  line-height: 1.45 !important;
+  font-weight: 500 !important;
+  letter-spacing: 0 !important;
+  color: var(--cover-ink) !important;
+  display: -webkit-box !important;
+  -webkit-box-orient: vertical !important;
+  -webkit-line-clamp: 3 !important;
+  overflow: hidden !important;
+  overflow-wrap: anywhere !important;
+  max-height: 3.05em !important;
+  z-index: 2;
+}
+
+.document-cover:not(.has-real-cover) .designed-cover-mark {
+  position: absolute !important;
+  left: auto !important;
+  right: 12px !important;
+  top: auto !important;
+  bottom: 14px !important;
+  transform: none !important;
+  font-family: var(--wr-font-reading) !important;
+  font-size: clamp(30px, 9vw, 44px) !important;
+  font-weight: 500 !important;
+  line-height: 1 !important;
+  letter-spacing: 0 !important;
+  color: var(--cover-ink) !important;
+  opacity: .075 !important;
+  z-index: 1;
+  pointer-events: none;
+}
+
+/* 书架、资料库的卡片标题：一行，轻一点，不再压住日期 */
+@media (max-width: 760px) {
+  .page-home .document-info,
+  .page-documents .document-info {
+    padding-top: 7px !important;
+    gap: 2px !important;
+  }
+
+  .page-home .document-info b,
+  .page-documents .document-info b {
+    display: block !important;
+    max-height: none !important;
+    font-size: 11px !important;
+    font-weight: 400 !important;
+    line-height: 1.4 !important;
+    color: #302f2b !important;
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    -webkit-line-clamp: unset !important;
+  }
+
+  .page-home .document-info span,
+  .page-documents .document-info span {
+    font-size: 10px !important;
+    color: #a4a098 !important;
+  }
+}

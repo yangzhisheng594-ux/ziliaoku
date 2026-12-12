@@ -1,18 +1,22 @@
 import { useEffect, useState } from 'react'
-import { Clock, Check, BookOpen, NotebookPen, Library, History, ChevronLeft, ChevronRight, Trash2, Repeat2, ShieldCheck, ClipboardCopy } from 'lucide-react'
+import { Clock, Check, BookOpen, NotebookPen, Library, History, ChevronLeft, ChevronRight, Trash2, Repeat2, Settings as SettingsIcon, Mail } from 'lucide-react'
 import type { DocumentRecord } from './lib/storage'
 import { nativeBuildInfo, clearWebCache } from './lib/buildInfo'
-import { copyWithStamp, setCopyWithStamp } from './lib/recorderPrefs'
+import { unreadCount } from './lib/messages'
+import { MessageCenter } from './MessageCenter'
+import { SettingsPage } from './SettingsPage'
 export function ProfilePage({ documents, noteCount, shelfCount, trashCount, onNavigate, onOpen }: { documents: DocumentRecord[]; noteCount:number; shelfCount:number; trashCount:number; onNavigate:(page:'notes'|'shelf'|'trash'|'review'|'privacy')=>void; onOpen:(doc:DocumentRecord)=>void }) {
   const [filter,setFilter] = useState<'reading'|'finished'|'history'|'time'|null>(null)
-  // 复制文稿带不带 [00:12] 时间戳：存本机，录音页每次复制时现读
-  const [copyStamp,setCopyStamp] = useState(copyWithStamp)
+  // 设置页挂在「我」里面：不放 App 路由，返回键逻辑更简单，也不会和底部导航抢状态
+  const [showSettings,setShowSettings] = useState(false)
+  const [showMessages,setShowMessages] = useState(false)
   useEffect(() => {
     const back = (event: Event) => { if (filter) { event.preventDefault(); setFilter(null) } }
     window.addEventListener('library-back', back)
     return () => window.removeEventListener('library-back', back)
   }, [filter])
   const build = nativeBuildInfo()
+  const mailUnread = unreadCount()
   const seconds = JSON.parse(localStorage.getItem('reading-seconds') || '{}') as Record<string,number>
   const byDoc = JSON.parse(localStorage.getItem('reading-seconds-by-doc') || '{}') as Record<string,number>
   const total = Object.values(seconds).reduce((a,b)=>a+b,0)
@@ -20,6 +24,8 @@ export function ProfilePage({ documents, noteCount, shelfCount, trashCount, onNa
   const reading = documents.filter(d=>d.lastReadAt && d.progress<100)
   const finished = documents.filter(d=>d.progress>=100)
   const history = documents.filter(d=>d.lastReadAt).sort((a,b)=>(b.lastReadAt||0)-(a.lastReadAt||0))
+  if(showMessages) return <MessageCenter onBack={()=>setShowMessages(false)} />
+  if(showSettings) return <SettingsPage onBack={()=>setShowSettings(false)} onNavigate={next=>{ setShowSettings(false); onNavigate(next) }} trashCount={trashCount} />
   if(filter) return <section><button className="back-link" onClick={()=>setFilter(null)}><ChevronLeft />返回</button><h2>{{reading:'在读',finished:'读完',history:'浏览记录',time:'阅读时长'}[filter]}</h2>{filter==='time' ? (readDocs.length ? <div className="reading-time-list">{readDocs.map(d => {
     const sec = Math.max(0, Math.round(byDoc[d.id] || 0))
     const mins = Math.floor(sec / 60)
@@ -34,6 +40,13 @@ export function ProfilePage({ documents, noteCount, shelfCount, trashCount, onNa
     <header className="me-header">
       <img src="/app-icon.png" alt=""/>
       <div className="me-name-row"><h1>我</h1><span className="me-badge">{__APP_VERSION__}</span></div>
+      <div className="me-header-actions">
+        <button type="button" className="me-gear me-mail" aria-label="通知与私信" onClick={()=>setShowMessages(true)}>
+          <Mail size={21} />
+          {mailUnread > 0 && <span className="me-mail-dot">{mailUnread > 99 ? '99+' : mailUnread}</span>}
+        </button>
+        <button type="button" className="me-gear" aria-label="设置" onClick={()=>setShowSettings(true)}><SettingsIcon size={21} /></button>
+      </div>
     </header>
     <div className="me-group me-duo">
       <button onClick={()=>setFilter('time')}><span className="personal-symbol orange"><Clock/></span><span className="me-duo-text"><b>阅读时长</b><small>{Math.floor(total/60)} 分钟</small></span></button>
@@ -42,16 +55,10 @@ export function ProfilePage({ documents, noteCount, shelfCount, trashCount, onNa
     <div className="me-group me-list">
       <button onClick={()=>setFilter('finished')}><span className="personal-symbol coral"><Check/></span><span className="me-list-text"><b>读完</b><small>{finished.length} 本</small></span><ChevronRight size={18}/></button>
       <button onClick={()=>onNavigate('notes')}><span className="personal-symbol pink"><NotebookPen/></span><span className="me-list-text"><b>笔记</b><small>{noteCount} 条</small></span><ChevronRight size={18}/></button>
-      <button role="switch" aria-checked={copyStamp} aria-label="复制文稿带时间戳" onClick={()=>{ const next = !copyStamp; setCopyStamp(next); setCopyWithStamp(next) }}>
-        <span className="personal-symbol orange"><ClipboardCopy/></span>
-        <span className="me-list-text"><b>复制文稿带时间戳</b><small>{copyStamp ? '每行开头带 [00:12]' : '只复制正文，不带时间戳'}</small></span>
-        <span className={`me-switch${copyStamp ? ' on' : ''}`} aria-hidden="true" />
-      </button>
     </div>
     <div className="me-group me-review">
       <div className="me-review-head"><b>复习进度</b><small>{documents.length ? Math.round(documents.reduce((sum,d)=>sum+(d.progress||0),0)/documents.length) : 0}%</small></div>
       <div className="me-review-track"><i style={{ width: `${documents.length ? documents.reduce((sum,d)=>sum+(d.progress||0),0)/documents.length : 0}%` }} /></div>
-      <div className="me-review-note">{reading.length} 本在读 · {finished.length} 本读完</div>
       <button className="me-review-go" onClick={()=>onNavigate('review')}><Repeat2 size={16}/><span>我的复习</span><ChevronRight size={17}/></button>
     </div>
     <div className="me-group me-duo">
@@ -59,13 +66,7 @@ export function ProfilePage({ documents, noteCount, shelfCount, trashCount, onNa
       <button onClick={()=>setFilter('history')}><span className="personal-symbol blue"><History/></span><span className="me-duo-text"><b>浏览记录</b><small>{history.length} 本</small></span></button>
     </div>
     <div className="me-group me-list">
-      <button onClick={()=>onNavigate('trash')}><span className="personal-symbol grey"><Trash2/></span><span className="me-list-text"><b>最近删除</b><small>{trashCount ? `${trashCount} 份，可恢复或彻底删除` : '删除的资料会保留在这里'}</small></span><ChevronRight size={18}/></button>
-      <button onClick={()=>onNavigate('privacy')}><span className="personal-symbol grey"><ShieldCheck/></span><span className="me-list-text"><b>隐私政策与使用说明</b><small>数据只存本机；不会用就点这里</small></span><ChevronRight size={18}/></button>
-    </div>
-    <div className={`personal-version${build && build.versionName !== __APP_VERSION__ ? ' stale' : ''}`}>
-      资料哭 · 界面 {__APP_VERSION__}
-      {build ? ` · 安装包 ${build.versionName}（${build.packageName}）` : ''}
-      {build && build.versionName !== __APP_VERSION__ ? ' · 版本不一致，点下方按钮清缓存' : ''}
+      <button onClick={()=>onNavigate('trash')}><span className="personal-symbol grey"><Trash2/></span><span className="me-list-text"><b>最近删除</b><small>{trashCount ? `${trashCount} 份` : ''}</small></span><ChevronRight size={18}/></button>
     </div>
     {build && build.versionName !== __APP_VERSION__ && (
       <button

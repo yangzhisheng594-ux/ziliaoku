@@ -105,6 +105,12 @@ export type ReviewItem = {
   wrongCount: number
   favorite: number
   updatedAt: number
+  /** 间隔重复的调度状态；旧数据没有这三个字段，读的时候按「今天到期」处理 */
+  reps?: number
+  intervalDays?: number
+  ease?: number
+  dueAt?: number
+  lapses?: number
 }
 
 export type Comment = {
@@ -148,6 +154,7 @@ async function requestResult<T>(storeName: StoreName, mode: IDBTransactionMode, 
     request.onerror = () => reject(request.error)
     tx.oncomplete = () => { db.close(); resolve(result) }
     tx.onabort = () => { db.close(); reject(tx.error ?? new Error('本地存储事务已取消')) }
+    tx.onerror = () => { db.close(); reject(tx.error ?? new Error('本地存储事务失败')) }
   })
 }
 
@@ -158,6 +165,11 @@ export function getAll<T>(store: StoreName): Promise<T[]> {
 /** 按主键取单条：连续滚动里一页挂一个批注层，用 getAll 全表扫会把主线程拖住。 */
 export function get<T>(store: StoreName, id: string): Promise<T | undefined> {
   return requestResult<T | undefined>(store, 'readonly', s => s.get(id) as IDBRequest<T | undefined>)
+}
+
+/** 只要主键：判断资料夹里的引用还存不存在，不必把整段录音/批注读进内存。 */
+export function getAllKeys(store: StoreName): Promise<IDBValidKey[]> {
+  return requestResult<IDBValidKey[]>(store, 'readonly', s => s.getAllKeys())
 }
 
 export function put(store: StoreName, record: unknown): Promise<IDBValidKey> {

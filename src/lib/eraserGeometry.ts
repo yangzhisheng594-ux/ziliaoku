@@ -10,9 +10,18 @@ export const ERASER_RADIUS = 18
 /** 手指抖动 / 归一化取整带来的容差。 */
 export const ERASER_TOLERANCE = 3
 
-/** 橡皮真正够得着的半径：圆半径 + 容差 + 半个笔宽（高亮是 2.5 倍笔宽）。 */
-export function eraserReach(strokeWidth: number, tool: 'pen' | 'highlight'): number {
-  return ERASER_RADIUS + ERASER_TOLERANCE + (tool === 'highlight' ? strokeWidth * 2.5 : strokeWidth / 2)
+/** 设置页给的橡皮档位落在合法区间外时的兜底半径。 */
+const MIN_RADIUS = 6
+const MAX_RADIUS = 48
+
+/**
+ * 橡皮真正够得着的半径：圆半径 + 容差 + 半个笔宽（高亮是 2.5 倍笔宽）。
+ * radius 由设置页传入（小 12 / 中 18 / 大 26）；不传就是原来的 18，老行为不变。
+ * 非法半径（NaN / 负数 / 离谱大值）夹到 6~48，避免一次擦掉整页。
+ */
+export function eraserReach(strokeWidth: number, tool: 'pen' | 'highlight', radius: number = ERASER_RADIUS): number {
+  const base = Number.isFinite(radius) ? Math.min(MAX_RADIUS, Math.max(MIN_RADIUS, radius)) : ERASER_RADIUS
+  return base + ERASER_TOLERANCE + (tool === 'highlight' ? strokeWidth * 2.5 : strokeWidth / 2)
 }
 
 /** 点到线段的距离：按「中心线距圆心」判定，不要求把整条笔迹盖住。 */

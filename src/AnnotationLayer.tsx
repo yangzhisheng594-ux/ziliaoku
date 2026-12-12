@@ -1,6 +1,7 @@
 import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
 import { get, newId, put, remove, type Annotation, type Point, type Stroke } from './lib/localStore'
 import { clipPolyline, eraserReach, hitsCircle } from './lib/eraserGeometry'
+import { eraserRadius } from './lib/appPrefs'
 
 export type AnnotationTool = 'select' | 'pen' | 'highlight' | 'erase'
 
@@ -154,7 +155,7 @@ export function AnnotationLayer({ documentId, page = 0, tool, color, width, chil
   /** 只剪圆覆盖到的一段：一条长笔迹断成前后两截，而不是一碰就整条消失。 */
   const clipStroke = (stroke: Stroke, point: Point): Stroke[] => {
     const source = scaledPoints(stroke, size)
-    const reach = eraserReach(stroke.width, stroke.tool)
+    const reach = eraserReach(stroke.width, stroke.tool, eraserRadius())
     return clipPolyline(source, point.x * size.w, point.y * size.h, reach).map(items => ({
       ...stroke,
       id: newId('stroke'),
@@ -167,7 +168,7 @@ export function AnnotationLayer({ documentId, page = 0, tool, color, width, chil
     if (!session || !size.w) return
     let changed = false
     const next = strokesRef.current.flatMap(stroke => {
-      const reach = eraserReach(stroke.width, stroke.tool)
+      const reach = eraserReach(stroke.width, stroke.tool, eraserRadius())
       const source = scaledPoints(stroke, size)
       if (!hitsCircle(source, point.x * size.w, point.y * size.h, reach)) return [stroke]
       const clipped = clipStroke(stroke, point)

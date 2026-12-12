@@ -1,0 +1,262 @@
+/* ============================================================
+   Settings.css — 设置页
+   跟「我」页同一套：白卡片、hairline 分隔、唯一强调蓝。
+   手机上整页可滚，按钮热区不小于 44px。
+   ============================================================ */
+
+.settings-page {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 6px 12px 40px;
+  color: var(--wr-text);
+}
+
+.settings-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 0 14px;
+}
+
+.settings-head h1 {
+  font-size: 22px;
+  font-weight: 700;
+  margin: 0;
+}
+
+.settings-back {
+  width: 40px;
+  height: 40px;
+  margin-left: -8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--wr-text);
+  cursor: pointer;
+}
+
+.settings-back:active { background: var(--wr-line); }
+
+.settings-group {
+  background: var(--wr-card);
+  border-radius: 18px;
+  margin-bottom: 14px;
+  overflow: hidden;
+  box-shadow: 0 1px 2px rgba(20, 22, 26, 0.04);
+}
+
+.settings-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  padding: 15px 18px 7px;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--wr-text-3);
+}
+
+.settings-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 15px 18px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+}
+
+.settings-row + .settings-row { border-top: 1px solid var(--wr-line); }
+.settings-row-button { cursor: pointer; }
+.settings-row-button:active { background: #fafafa; }
+.settings-row-stack { flex-direction: column; align-items: stretch; gap: 11px; }
+
+.settings-row-text { flex: 1; min-width: 0; display: block; }
+
+.settings-row-text b {
+  display: block;
+  font-size: 15.5px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.settings-row-text small {
+  display: block;
+  margin-top: 4px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--wr-text-3);
+}
+
+.settings-row-text .settings-tag {
+  display: inline-block;
+  margin-top: 5px;
+}
+
+.settings-tag {
+  flex: none;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #f2f4f7;
+  font-size: 12px;
+  color: var(--wr-text-2);
+}
+
+.settings-row-end { flex: none; color: var(--wr-text-3); transition: transform 0.18s ease; }
+.settings-row-end.open { transform: rotate(90deg); }
+
+/* ---- 胶囊开关 ---- */
+.settings-switch {
+  flex: none;
+  width: 44px;
+  height: 26px;
+  border: 0;
+  border-radius: 999px;
+  background: #e3e6ea;
+  position: relative;
+  cursor: pointer;
+  transition: background 0.18s ease;
+}
+
+.settings-switch::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
+  transition: transform 0.18s cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+
+.settings-switch.on { background: var(--wr-accent); }
+.settings-switch.on::after { transform: translateX(18px); }
+
+/* ---- 分段选择 ---- */
+.settings-chips { display: flex; gap: 8px; flex-wrap: wrap; }
+.settings-chips-wrap { margin-top: 10px; }
+
+.settings-chip {
+  min-width: 62px;
+  min-height: 36px;
+  padding: 0 15px;
+  border: 1px solid var(--wr-line);
+  border-radius: 999px;
+  background: #fafbfc;
+  font-size: 13.5px;
+  color: var(--wr-text-2);
+  cursor: pointer;
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.settings-chip:active { transform: scale(0.97); }
+
+.settings-chip.active {
+  background: rgba(46, 123, 233, 0.1);
+  border-color: rgba(46, 123, 233, 0.45);
+  color: var(--wr-accent);
+  font-weight: 600;
+}
+
+.settings-text-button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--wr-line);
+  border-radius: 999px;
+  background: #fafbfc;
+  font-size: 13px;
+  color: var(--wr-text-2);
+  cursor: pointer;
+}
+
+.settings-text-button:active { background: var(--wr-line); }
+
+/* ---- 格式清单 ---- */
+.settings-formats { padding: 2px 18px 16px; }
+.settings-format-group + .settings-format-group { margin-top: 14px; }
+
+.settings-format-group p {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 14px;
+  color: var(--wr-text);
+}
+
+.settings-format-group small {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--wr-text-3);
+}
+
+.settings-ext {
+  padding: 4px 9px;
+  border-radius: 7px;
+  background: #f5f6f8;
+  font-size: 12px;
+  color: var(--wr-text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-foot {
+  margin: 18px 0 0;
+  text-align: center;
+  font-size: 12px;
+  color: var(--wr-text-3);
+}
+
+/* ---- 「我」页右上角设置入口 ---- */
+.weread-me header.me-header { position: relative; }
+.weread-me .me-gear {
+  margin-left: auto;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--wr-text-2);
+  cursor: pointer;
+}
+
+.weread-me .me-gear:active { background: var(--wr-line); color: var(--wr-text); }
+
+@media (max-width: 420px) {
+  .settings-page { padding: 4px 10px 32px; }
+  .settings-row { padding: 14px 15px; gap: 12px; }
+  .settings-row-text b { font-size: 15px; }
+  .settings-formats { padding: 2px 15px 14px; }
+  .settings-chip { min-width: 56px; padding: 0 13px; }
+}
+/* 翻译配置输入框：和设置页其他行同一个节奏，不要花哨描边 */
+.settings-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  font-size: 14px;
+  color: #14171a;
+  background: #f6f7f8;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  outline: none;
+}
+.settings-input:focus, .settings-input:focus-visible { background: #fff; border-color: #2f6bff; outline: none; box-shadow: none; }
+.settings-input::placeholder { color: #a8adb5; }

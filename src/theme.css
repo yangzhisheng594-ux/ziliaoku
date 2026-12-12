@@ -38,8 +38,8 @@
   --wr-shadow: none;
 
   /* 字 */
-  --wr-font-ui: 'MiSans', 'HarmonyOS Sans SC', 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei', 'Noto Sans SC', sans-serif;
-  --wr-font-reading: 'Noto Serif SC', 'Songti SC', 'SimSun', 'Songti TC', serif;
+  --wr-font-ui: 'MiSans', 'SF Pro Rounded', 'HarmonyOS Sans SC', 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei', 'Noto Sans SC', sans-serif;
+  --wr-font-reading: 'MiSans', 'SF Pro Rounded', 'HarmonyOS Sans SC', 'PingFang SC', 'Noto Sans SC', sans-serif;
   --wr-fs-cap: 12px;
   --wr-fs-small: 13px;
   --wr-fs-body: 14px;

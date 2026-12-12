@@ -57,7 +57,13 @@ export async function apkContentGate() {
   // 这里直接验「即将打包的 so」内嵌的主 js == 当前 dist 的主 js，旧 hash 残留即红。
   const root = join(import.meta.dirname, '..', '..')
   const soPath = join(root, 'src-tauri/gen/android/app/src/main/jniLibs/arm64-v8a/libapp_lib.so')
-  const htmlPath = join(root, 'src-tauri/gen/android/app/src/main/assets/index.html')
+  // 真正被打进 APK 的是 E 盘这份（build.gradle.kts 的 sourceSets 指向它）；
+  // 仓库里的 src/main/assets 是受保护驱动卡住的旧目录，早就不参与打包。
+  // 以前只看仓库旧目录，会拿旧 hash 冤枉新包（2026-12-09 1.0.52 误报）。
+  const htmlPath = [
+    'E:\\zlk-build\\android-assets\\index.html',
+    join(root, 'src-tauri/gen/android/app/src/main/assets/index.html'),
+  ].find(candidate => existsSync(candidate))
   let soDetail = 'so 未检查'
   if (existsSync(soPath) && existsSync(htmlPath)) {
     const expected = (readFileSync(htmlPath, 'utf8').match(/index-[A-Za-z0-9_-]+\.js/) || [])[0]

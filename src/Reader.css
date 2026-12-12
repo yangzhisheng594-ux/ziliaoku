@@ -1,3 +1,8 @@
+/* 纯文本：reader-content 自己纵向滚，打开停在开头，不再自动跳上次位置。
+   手机端 .reader-content 为 PDF 设了 overflow:hidden!important，这里只对文本放开。 */
+.reader-shell.is-text .reader-content { overflow-y: auto !important; overflow-x: hidden !important; align-items: flex-start; }
+.reader-shell.is-text .reader-content pre { min-height: 100%; }
+
 /* EPUB 内置阅读：顶部章节条 + 正文无限滚动 */
 .epub-reader { display:flex; flex-direction:column; height:100%; min-height:0; background:#fff; }
 .epub-toc { display:flex; gap:8px; overflow-x:auto; padding:10px 14px; border-bottom:1px solid #eceff1; scrollbar-width:none; flex:0 0 auto; }

@@ -214,11 +214,36 @@ button, .document-tile, .book-add-tile, .reference-add-book { -webkit-tap-highli
 
 /* 3) 舞台占满阅读区；两条工具栏悬浮，不再吃掉页面高度 */
 .pdf-reader .pdf-workspace { position: relative; }
+/* 舞台是普通块级滚动容器，页面靠 margin:auto 居中。
+   以前 flex + safe center：内容小于舞台时居中，一放大超过舞台就切成顶对齐，
+   竖向瞬间位移上百像素且 scrollTop 已贴 0 补不回来——双页「一放大滑到左上角」就是这么来的。 */
 .pdf-reader .pdf-stage {
   flex: 1; min-height: 0; width: 100%;
-  display: flex; align-items: safe center; justify-content: safe center;
-  overflow: auto; padding: 52px 12px 46px;
+  /* 网格 + align-content:safe center：内容比屏幕矮时在竖直方向居中（双页一打开就在画面中间），
+     内容比屏幕高时 safe 退回 start，从第一页顶开始滚，不会被裁掉上沿。
+     这是全站 .pdf-stage 内边距/对齐的唯一来源，别的文件不要再改 padding。 */
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: safe center;
+  /* 双页一屏比屏幕宽时从左边开始排，不能用普通 center 把左半页裁到滚不到的地方 */
+  justify-items: safe center;
+  overflow: auto; padding: 52px 8px 70px;
+  text-align: center;
+  scroll-padding-top: 52px;
+  /* 横向由 JS 推 scrollLeft，浏览器只处理竖向；否则安卓 WebView 会把横滑抢成
+     原生滚动并立刻发 touchcancel，表现就是“左右移不动/一移就翻页”。 */
+  touch-action: pan-y;
+  overscroll-behavior-x: contain;
+  scroll-padding-bottom: 70px;
 }
+.pdf-reader .pdf-stage > .pdf-page-wrap,
+.pdf-reader .pdf-stage > .pdf-spread,
+.pdf-reader .pdf-stage > .pdf-scroll { margin-left: auto; margin-right: auto; }
+/* 双页/放大时必须从左边第一页开始看。auto 外边距 + 安全居中在某些 WebView 上会把
+   656px 的跨页居中成 -133px，第一页的文字全被推到屏幕左边外，用户只看到一页白纸。 */
+.pdf-reader.mode-double .pdf-stage { display: grid !important; justify-items: start !important; justify-content: start !important; }
+.pdf-reader.mode-double .pdf-stage > .pdf-spread { margin-left: 0 !important; margin-right: 0 !important; }
+.pdf-reader .pdf-stage > .pdf-spread { width: max-content; }
 .pdf-reader .pdf-toolbar {
   position: absolute; top: 8px; left: 50%; transform: translateX(-50%);
   z-index: 4; height: 42px; flex: 0 0 auto;
@@ -266,6 +291,12 @@ button, .document-tile, .book-add-tile, .reference-add-book { -webkit-tap-highli
   background: #fff; outline: 1px solid #e5e8ec; box-shadow: none; line-height: 0;
 }
 .pdf-reader .pdf-page-wrap canvas { display: block; width: auto; max-width: none; height: auto; }
+.pdf-reader .pdf-page-wrap { position: relative; }
+.pdf-reader .pdf-scroll-page { position: relative; }
+.pdf-reader .pdf-page-error { position: absolute; inset: 0; z-index: 6; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 16px; background: #f7f8f7; color: #465a4c; line-height: 1.4; text-align: center; }
+.pdf-reader .pdf-page-error b { font-size: 13px; }
+.pdf-reader .pdf-page-error small { font-size: 11px; color: #7c8b80; }
+.pdf-reader .pdf-page-error button { margin-top: 4px; border: 1px solid #cfd9d1; border-radius: 8px; background: #fff; color: #376046; padding: 5px 10px; font-size: 12px; }
 
 /* 4b) 双页 / 连续滚动：以前这两个布局只是换了个 class 名，页面纹丝不动（审计 D 级）。
       现在双页是左右两页并排（各自带批注层），连续滚动是全部页面竖排、滚到附近才渲染 */
@@ -284,7 +315,7 @@ button, .document-tile, .book-add-tile, .reference-add-book { -webkit-tap-highli
 
 /* 6) 小屏：留出底部工具栏与标签栏空间，工具栏仍横向紧凑 */
 @media (max-width: 760px) {
-  .pdf-reader .pdf-stage { padding: 54px 10px 62px; }
+  .pdf-reader .pdf-stage { padding: 52px 8px calc(70px + env(safe-area-inset-bottom)); }
   .pdf-reader .pdf-toolbar { height: 44px; padding: 0 8px; gap: 5px; }
   .pdf-reader .pdf-page-nav { gap: 0; padding: 0; }
   .pdf-reader .pdf-page-nav .pdf-page-step { width: 34px; height: 34px; }
@@ -315,23 +346,19 @@ button, .document-tile, .book-add-tile, .reference-add-book { -webkit-tap-highli
 .reading-time-main b { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .reading-time-main small { font-size: 12px; color: #8b9198; }
 .reading-time-empty { margin-top: 20px; color: #98a0a6; font-size: 13px; }
-/* 收藏：主星转一圈；旁边甩出一颗极小的星屑，边飞边按档长大再消失 */
-.document-star .star-glyph { display: block; transform-origin: 50% 50%; will-change: transform; }
-.document-star.has-burst .star-glyph { animation: star-twirl .5s cubic-bezier(.22, .9, .28, 1.12); }
-.document-star .star-spark { position: absolute; left: 50%; top: 50%; display: block; width: 6px; height: 6px; line-height: 0; color: #e8a33d; pointer-events: none; will-change: transform, opacity; animation: star-fly .34s cubic-bezier(.2, .7, .3, 1) forwards; }
-/* 多停几帧，肉眼才看得出它在缩；只靠两个关键帧，60fps 下每帧只差零点几像素，等于没动 */
-@keyframes star-twirl {
-  0% { transform: rotate(0deg) scale(1); }
-  28% { transform: rotate(120deg) scale(1.38); }
-  55% { transform: rotate(232deg) scale(.97); }
-  78% { transform: rotate(312deg) scale(1.06); }
-  100% { transform: rotate(360deg) scale(1); }
-}
+/* 收藏：弹一下、轻轻回正，旁边甩出一颗小星屑。
+   五角星转满 360° 时，每 72° 就长得一模一样，小尺寸下看着像在“跳格”，
+   越加帧越像卡顿；所以改成苹果那种弹簧式缩放，只带一点轻微倾角。
+   动画由 JS 直接挂在同一个星形节点上重播，不靠 React 重挂载，点下去不会先掉一帧。 */
+.document-star .star-glyph { display: grid; place-items: center; width: 18px; height: 18px; line-height: 0; transform-origin: 50% 50%; backface-visibility: hidden; will-change: transform; }
+.document-star .star-spark { position: absolute; left: 50%; top: 50%; display: block; width: 6px; height: 6px; line-height: 0; color: #e8a33d; pointer-events: none; will-change: transform, opacity; animation: star-fly .4s cubic-bezier(.18, .72, .26, 1) forwards; }
 /* 星屑只甩出去一小段：起手比主星略大，随后一边缩小一边淡出，不再飞半张卡片那么远 */
 @keyframes star-fly {
   0% { opacity: 1; transform: translate(-50%, -50%) scale(1.18); }
-  35% { opacity: .86; transform: translate(calc(-50% + 5px), calc(-50% - 5px)) scale(.72); }
-  70% { opacity: .45; transform: translate(calc(-50% + 9px), calc(-50% - 9px)) scale(.34); }
-  100% { opacity: 0; transform: translate(calc(-50% + 12px), calc(-50% - 12px)) scale(.08); }
+  14% { opacity: .95; transform: translate(calc(-50% + 2px), calc(-50% - 2px)) scale(1.02); }
+  32% { opacity: .82; transform: translate(calc(-50% + 5px), calc(-50% - 5px)) scale(.72); }
+  55% { opacity: .56; transform: translate(calc(-50% + 8px), calc(-50% - 8px)) scale(.46); }
+  76% { opacity: .24; transform: translate(calc(-50% + 11px), calc(-50% - 11px)) scale(.2); }
+  100% { opacity: 0; transform: translate(calc(-50% + 13px), calc(-50% - 13px)) scale(.06); }
 }
-@media (prefers-reduced-motion: reduce) { .document-star.has-burst .star-glyph { animation: none; } .document-star .star-spark { display: none; } }
+@media (prefers-reduced-motion: reduce) { .document-star .star-spark { display: none; } }

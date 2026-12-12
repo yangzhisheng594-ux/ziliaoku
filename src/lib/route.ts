@@ -12,24 +12,17 @@
  */
 import * as pdfjs from 'pdfjs-dist'
 import workerSrc from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
-import { isPreviewSupported, pdfPlugin, imagePlugin, textPlugin } from '@open-file-viewer/core'
-import { extensionOf, isImageFile, isTextFile, sniffImageMime } from './filetypes'
+import { extensionOf, isImageFile, isTextFile, looksBinary, sniffImageMime } from './filetypes'
+import {
+  ARCHIVE_EXTENSIONS,
+  BINARY_UNREADABLE,
+  EPUB_EXTENSIONS,
+  OFFICE_EXTERNAL_EXTENSIONS,
+  OFFICE_INLINE_EXTENSIONS,
+  PLAIN_TEXT_EXTENSIONS,
+} from './formatCatalog'
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerSrc
-
-const plugins = [pdfPlugin({ pdfjs, workerSrc }), imagePlugin(), textPlugin()]
-
-/**
- * OOXML 家族：zip + XML，浏览器能完整解包，App 内直接还原版式。
- * docx/docm → docx-preview；pptx/pptm → pptx-renderer；xlsx/xlsm/xlsb → SheetJS。
- */
-export const OFFICE_INLINE_EXTENSIONS = ['docx', 'docm', 'pptx', 'pptm', 'xlsx', 'xlsm', 'xlsb', 'ppsx', 'dotx']
-/** 老二进制 Office 和其他办公套件私有格式：纯浏览器解不了，交给 WPS */
-export const OFFICE_EXTENSIONS = ['doc', 'dot', 'ppt', 'pps', 'xls', 'rtf', 'odt', 'odp', 'ods', 'pages', 'numbers', 'key', 'wps', 'et', 'dps']
-export const ARCHIVE_EXTENSIONS = ['zip', 'rar', '7z', 'gz', 'tar']
-export const EPUB_EXTENSIONS = ['epub']
-/** 本机解不了的二进制阅读器格式：不给文本兜底，直接说明打不开，免得出现一屏乱码 */
-export const BINARY_UNREADABLE = ['mobi', 'azw', 'azw3', 'fb2', 'caj', 'ofd', 'djvu', 'chm', 'xmind', 'mmap']
 
 export type Route =
   | { target: 'viewer'; plugin: 'pdf' | 'image' | 'text' | 'office' | 'epub'; by: string }
@@ -55,7 +48,10 @@ export async function resolveRoute(blob: Blob, name: string): Promise<Route> {
   }
 
   // 2) 老 Office / WPS 私有格式：直接交外部，不进 viewer
-  if (OFFICE_EXTENSIONS.includes(ext)) return { target: 'external', reason: `${ext.toUpperCase()} Office/WPS 交外部`, by: 'ext-office' }
+  if (OFFICE_EXTERNAL_EXTENSIONS.includes(ext)) return { target: 'external', reason: `${ext.toUpperCase()} Office/WPS 交外部`, by: 'ext-office' }
+  // 2.5) 纯文本类冷门扩展名（字幕/LaTeX）：按文本直出，不进外部应用
+  if (PLAIN_TEXT_EXTENSIONS.includes(ext)) return { target: 'viewer', plugin: 'text', by: 'ext-plaintext' }
+
   // EPUB 是 zip+html 容器，App 内可直接解包还原，不再外跳
   if (EPUB_EXTENSIONS.includes(ext)) {
     if (!magicZip) return { target: 'external', reason: 'EPUB 不是标准 zip 容器', by: 'epub-not-zip' }
@@ -74,14 +70,12 @@ export async function resolveRoute(blob: Blob, name: string): Promise<Route> {
   else if (isImageFile(name) || magicImg) want = 'image'
   else if (isTextFile(name)) want = 'text'
 
-  // 5) 不认识的扩展名 + 魔数是文本 → 按文本兜底
-  if (!want && head.length > 0 && !magicZip && !magicOle) want = 'text'
-  if (!want) return { target: 'external', reason: '无法判定且疑似二进制容器', by: 'fallback' }
-
-  // 6) 库能力探测二次确认：不只看「文件在」，要看「能不能渲染」
-  const probeFile = new File([blob], name, { type: blob.type })
-  const ok = await isPreviewSupported(probeFile as any, plugins)
-  if (!ok) return { target: 'external', reason: `库判定 ${want} 虽匹配但插件无法渲染`, by: 'capability' }
+  // 5) 不认识的扩展名：只有内容确实像文本才按文本兜底。
+  //    以前这里不看文件内容，未知后缀的二进制（exe/iso/分享进来的怪文件）会被塞进 <pre>，一屏乱码。
+  if (!want && head.length > 0 && !magicZip && !magicOle) {
+    if (!looksBinary(head)) want = 'text'
+  }
+  if (!want) return { target: 'external', reason: head.length && looksBinary(head) ? '内容像二进制，本机没有对应阅读器' : '无法判定且疑似二进制容器', by: 'fallback' }
 
   return { target: 'viewer', plugin: want, by: ext || 'magic' }
 }

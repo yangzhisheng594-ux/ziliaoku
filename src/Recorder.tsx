@@ -101,7 +101,7 @@ const RECORD_MODES: { id: RecordMode; title: string; desc: string; maxHours: num
 ]
 const MODE_LABEL: Record<RecordMode, string> = { note: '语音速记', meeting: '多人会议', class: '课堂录音', device: '手机内录' }
 /**
- * 本机（安卓）模型是 Paraformer 流式识别，**不带声纹**：它只能告诉你「说了什么」，不能告诉你「是谁说的」。
+ * 本机（安卓）模型是中文流式 zipformer 识别，**不带声纹**：它只能告诉你「说了什么」，不能告诉你「是谁说的」。
  * 以前按静音间隔 1→2→3→6 轮换编号，一个人连着说也会被标成「说话人二、说话人三」，纯属编造，已删掉。
  * 桌面端走 sidecar（带 CAM++ 声纹）时，说话人仍来自引擎的 speaker 字段。
  */
@@ -110,11 +110,13 @@ const ANDROID_SPEAKER_NOTE = '本机模型不分说话人，只按停顿分段'
 const DRAFT_INTERVAL_MS = 20000
 
 function loadMode(): RecordMode {
-  const saved = localStorage.getItem('ziliaoku-record-mode')
-  return RECORD_MODES.some(mode => mode.id === saved) ? (saved as RecordMode) : 'class'
+  try {
+    const saved = localStorage.getItem('ziliaoku-record-mode')
+    return RECORD_MODES.some(mode => mode.id === saved) ? (saved as RecordMode) : 'class'
+  } catch { return 'class' }
 }
 
-export function Recorder({ initialOpenId }: { initialOpenId?: string } = {}) {
+export function Recorder({ initialOpenId, onInitialOpen }: { initialOpenId?: string; onInitialOpen?: () => void } = {}) {
   const [recordings, setRecordings] = useState<Recording[]>([])
   const [recording, setRecording] = useState(false)
   const [paused, setPaused] = useState(false)
@@ -142,7 +144,7 @@ export function Recorder({ initialOpenId }: { initialOpenId?: string } = {}) {
   const transcriptEndRef = useRef<HTMLDivElement | null>(null)
   const [nativeState, setNativeState] = useState<'unknown' | 'ready' | 'missing' | 'listening' | 'unavailable' | 'denied'>('unknown')
   const [hint, setHint] = useState('')
-  // 复制 / 保存这类一次性反馈走底部浮条：详情卡里点按钮时，页面顶部的 hint 早被滚出屏幕了
+  // 复制 / 保存这类一次性反馈走顶部浮条：底部会被 tabbar 和录音卡挡住
   const [toast, setToast] = useState('')
   const toastTimer = useRef(0)
   const showToast = (text: string) => {
@@ -179,10 +181,32 @@ export function Recorder({ initialOpenId }: { initialOpenId?: string } = {}) {
   const [undoRecord, setUndoRecord] = useState<Recording | null>(null)
   const swipeStart = useRef<{ id: string; x: number; y: number; base: number; dragging: boolean } | null>(null)
   const swipeDxRef = useRef(0)
+  /** 长按进多选：500ms 内没移动才算，移动了就交还给左滑/滚动 */
+  const [selectMode, setSelectMode] = useState(false)
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const longPressRef = useRef<{ timer: number; id: string; x: number; y: number } | null>(null)
+  const suppressClickRef = useRef(0)
   const undoTimer = useRef(0)
-  useEffect(() => () => window.clearTimeout(undoTimer.current), [])
+  // 删除后原生音频文件不立刻删：撤销窗口内用户点「撤销」，文件还在才能真的恢复；
+  // 窗口过了（或又删了下一条、离开页面）才真正落盘删除。
+  const pendingAudioDeleteRef = useRef('')
+  useEffect(() => () => {
+    window.clearTimeout(undoTimer.current)
+    if (longPressRef.current) window.clearTimeout(longPressRef.current.timer)
+  }, [])
   recordingsRef.current = recordings
   const saveRecordingRef = useRef<(blob?: Blob, pcmPath?: string) => void>(() => undefined)
+
+  const flushPendingAudioDelete = useCallback(() => {
+    const path = pendingAudioDeleteRef.current
+    pendingAudioDeleteRef.current = ''
+    if (path) deleteNativeAudio(path)
+  }, [])
+
+  useEffect(() => () => {
+    window.clearTimeout(undoTimer.current)
+    flushPendingAudioDelete()
+  }, [flushPendingAudioDelete])
 
   const recorderRef = useRef<MediaRecorder | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
@@ -235,12 +259,19 @@ export function Recorder({ initialOpenId }: { initialOpenId?: string } = {}) {
   // 程序滚动也会触发 scroll 事件，用时间戳把这两种区分开
   const programScrollAt = useRef(0)
   useEffect(() => () => window.clearTimeout(followTimer.current), [])
+  // 实时字幕的跟随是另一块滚动区：用户往上翻历史时不能被新 partial 拽回底部。
+  const liveFollowRef = useRef(true)
+  const liveFollowTimer = useRef(0)
+  const liveProgramScrollAt = useRef(0)
+  useEffect(() => () => window.clearTimeout(liveFollowTimer.current), [])
   const [audioUrl, setAudioUrlState] = useState('')
   const audioUrlRef = useRef('')
   const setAudioUrl = useCallback((url: string) => {
-    if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current)
+    const old = audioUrlRef.current
     audioUrlRef.current = url
     setAudioUrlState(url)
+    // 等新 src 挂到 <audio> 后再 revoke 旧的，避免切换瞬间播放器读到已释放的 URL。
+    if (old && old !== url) window.setTimeout(() => URL.revokeObjectURL(old), 1000)
   }, [])
   /* ── 悬浮字幕 ──
      默认关：不是每个教室都希望屏幕上多一块东西，第一次用由用户自己打开。
@@ -264,13 +295,20 @@ export function Recorder({ initialOpenId }: { initialOpenId?: string } = {}) {
     const rows = await getAll<Recording>('recordings')
     setRecordings(rows.sort((a, b) => b.createdAt - a.createdAt))
   }, [])
+  // StrictMode 会把 effect 跑两遍；两遍都读同一批草稿会各建一条正式录音，变成双份。
+  // 只认本组件第一次挂载的那一遍。
+  const recoveredDrafts = useRef(false)
 
   // 从「我的复习」点某条录音跳进来：直接展开那一条并滚到中间，别让用户自己再找一遍
+  const onInitialOpenRef = useRef(onInitialOpen)
+  onInitialOpenRef.current = onInitialOpen
   useEffect(() => {
     if (!initialOpenId) return
     setOpenId(initialOpenId)
     const timer = window.setTimeout(() => {
       document.querySelector(`[data-rec-id="${initialOpenId}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+      // 滚到位后再通知父层清掉 id，避免父层立刻重渲染把这次滚动定时器清掉
+      onInitialOpenRef.current?.()
     }, 150)
     return () => window.clearTimeout(timer)
   }, [initialOpenId])
@@ -317,27 +355,30 @@ export function Recorder({ initialOpenId }: { initialOpenId?: string } = {}) {
   useEffect(() => {
     void load().catch(e => setError(String(e)))
     // 崩溃/断电留下的草稿一律直接补成正式录音，不再问「恢复还是丢弃」——录音本来就不该丢
-    void getAll<RecordingDraft>('recorder-drafts')
-      .then(async rows => {
-        if (!rows.length) return
-        const sorted = [...rows].sort((a, b) => b.savedAt - a.savedAt)
-        let recovered = 0
-        for (const item of sorted) {
-          try {
-            const stamp = new Date(item.startedAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
-            const record: Recording = {
-              id: newId('rec'), title: `${MODE_LABEL[item.mode as RecordMode] ?? '录音'} ${stamp}`,
-              createdAt: item.startedAt, durationMs: item.elapsedMs, blob: item.blob, marks: item.marks,
-              transcript: renderTranscript(item.lines, speakerNamesRef.current), lines: item.lines,
-            }
-            await put('recordings', record)
-            await remove('recorder-drafts', item.id)
-            recovered += 1
-          } catch { /* 单份失败不影响其它份，草稿留着下次再试 */ }
-        }
-if (recovered) { await load(); setHint(`已自动找回 ${recovered} 条没存完的录音`) }
-      })
-      .catch(() => undefined)
+    if (!recoveredDrafts.current) {
+      recoveredDrafts.current = true
+      void getAll<RecordingDraft>('recorder-drafts')
+        .then(async rows => {
+          if (!rows.length) return
+          const sorted = [...rows].sort((a, b) => b.savedAt - a.savedAt)
+          let recovered = 0
+          for (const item of sorted) {
+            try {
+              const stamp = new Date(item.startedAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+              const record: Recording = {
+                id: newId('rec'), title: `${MODE_LABEL[item.mode as RecordMode] ?? '录音'} ${stamp}`,
+                createdAt: item.startedAt, durationMs: item.elapsedMs, blob: item.blob, marks: item.marks,
+                transcript: renderTranscript(item.lines, speakerNamesRef.current), lines: item.lines,
+              }
+              await put('recordings', record)
+              await remove('recorder-drafts', item.id)
+              recovered += 1
+            } catch { /* 单份失败不影响其它份，草稿留着下次再试 */ }
+          }
+          if (recovered) { await load(); setHint(`已自动找回 ${recovered} 条没存完的录音`) }
+        })
+        .catch(() => undefined)
+    }
     // 安卓没有 sidecar，探测 127.0.0.1:39743 只会白等 60 秒
     if (isAndroid) return
     void refreshEngine()
@@ -590,6 +631,18 @@ if (recovered) { await load(); setHint(`已自动找回 ${recovered} 条没存�
     }
   }, [])
 
+  // 录音中按安卓返回键：不能直接把页面退掉，MediaRecorder 还在跑，录音会丢。
+  // 先挡住，让用户点「结束」走正常落库流程。
+  useEffect(() => {
+    if (!recording) return
+    const handler = (event: Event) => {
+      event.preventDefault()
+      setHint('录音中，先点「结束」保存再离开')
+    }
+    window.addEventListener('library-back', handler)
+    return () => window.removeEventListener('library-back', handler)
+  }, [recording])
+
   useEffect(() => {
     if (!recording || paused) return
     const timer = window.setInterval(() => {
@@ -638,9 +691,12 @@ if (recovered) { await load(); setHint(`已自动找回 ${recovered} 条没存�
 
   // 新句子上屏后自动滚到底：用户看的是最新一句，不需要手动拖
   useEffect(() => {
-    if (!recording) return
+    if (!recording || !liveFollowRef.current) return
     const box = transcriptEndRef.current
-    if (box) box.scrollTop = box.scrollHeight
+    if (box) {
+      liveProgramScrollAt.current = Date.now()
+      box.scrollTop = box.scrollHeight
+    }
   }, [recording, lines, partial])
 
   const resetAfterSave = useCallback((record: Recording) => {
@@ -655,7 +711,7 @@ if (recovered) { await load(); setHint(`已自动找回 ${recovered} 条没存�
     setRecording(false)
     setPaused(false)
     setOpenId(record.id)
-    setDraftTitle(record.title); setDraftTranscript(record.transcript)
+    setDraftTitle(record.title); setDraftTranscript(transcriptTextOf(record))
     // 详情里的播放器要立刻能放：以前这里没给 src，播放器一直是 0:00/0:00
     setAudioDuration(null)
     setAudioUrl(record.blob ? URL.createObjectURL(record.blob) : '')
@@ -728,7 +784,7 @@ if (recovered) { await load(); setHint(`已自动找回 ${recovered} 条没存�
       return
     }
     if (wantSystem && !nativeCaptureReady()) {
-      setHint('系统会弹「录制或投放」：选「整个屏幕」，或勾中要录声音的那个应用（比如抖音），再点「开始」')
+      setHint('系统会连弹两个授权：先选「整个屏幕」或要录的那个应用并点「开始」，再允许麦克风；两个都同意才能内录')
       if (!requestNativeCapture()) { setError('发起内录授权失败'); return }
       // 授权要经过「选应用 → 开始」两步，最多等 45 秒
       const deadline = Date.now() + 45000
@@ -1020,10 +1076,18 @@ if (recovered) { await load(); setHint(`已自动找回 ${recovered} 条没存�
   const stopRef = useRef(stop)
   stopRef.current = stop
 
+  /** 一条录音的完整文稿：优先用逐句行拼，lines 为空才退回 transcript。
+   *  以前只读 transcript，老记录/只存了 lines 的记录会拿到空串，编辑框和复制都是空的。 */
+  const transcriptTextOf = (record: Recording) => {
+    const names = record.speakerNames ?? speakerNames
+    const fromLines = record.lines?.length ? renderTranscript(record.lines, names) : ''
+    return (fromLines || record.transcript || '').trim()
+  }
+
   const open = (record: Recording) => {
     // 这条录音自己的说话人名优先，别让上一门课改的名字串进来
     if (record.speakerNames && Object.keys(record.speakerNames).length) setSpeakerNames(record.speakerNames)
-    setOpenId(record.id); setDraftTitle(record.title); setDraftTranscript(record.transcript)
+    setOpenId(record.id); setDraftTitle(record.title); setDraftTranscript(transcriptTextOf(record))
     setAudioDuration(null)
     setAudioUrl(record.blob ? URL.createObjectURL(record.blob) : '')
   }
@@ -1035,33 +1099,58 @@ if (recovered) { await load(); setHint(`已自动找回 ${recovered} 条没存�
     const now = Date.now()
     if (now - copyLockRef.current < 1000) return
     copyLockRef.current = now
-    const names = record.speakerNames ?? speakerNames
-    const raw = (record.lines?.length ? renderTranscript(record.lines, names) : record.transcript).trim()
+    const raw = transcriptTextOf(record)
     // 设置里可以选带不带 [00:12] 时间戳，默认只复制正文
     const text = (copyWithStamp() ? raw : stripTimestamps(raw)).trim()
     if (!text) { showToast('这条还没有文稿'); return }
-    try {
-      const nativeClipboard = (window as unknown as { ZlkClipboard?: { copy?: (value: string) => boolean } }).ZlkClipboard
-      if (nativeClipboard?.copy) {
-        if (!nativeClipboard.copy(text)) throw new Error('native copy rejected')
-      } else if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(text)
-      } else {
-        const area = document.createElement('textarea')
-        area.value = text
-        area.style.position = 'fixed'
-        area.style.opacity = '0'
-        document.body.appendChild(area)
-        area.focus()
-        area.select()
-        const ok = document.execCommand('copy')
-        document.body.removeChild(area)
-        if (!ok) throw new Error('copy rejected')
+
+    const bridge = (window as unknown as {
+      ZlkClipboard?: { copy?: (value: string) => boolean; read?: () => string }
+    }).ZlkClipboard
+
+    // 1) 先走原生剪贴板，写完立刻读回来核对——写没写进去以读回来为准，不信返回值
+    if (bridge?.copy) {
+      try {
+        if (bridge.copy(text) && (!bridge.read || bridge.read() === text)) {
+          showToast(`已复制 ${text.length} 字`)
+          return
+        }
+      } catch {
+        // 落到下面的兜底
       }
-      showToast(`已复制 ${text.length} 字`)
-    } catch {
-      showToast('复制没成功，可以展开「编辑文稿文字」手动全选')
     }
+
+    // 2) execCommand：必须在点击手势里同步跑，所以放在 await 之前
+    let fallbackOk = false
+    try {
+      const area = document.createElement('textarea')
+      area.value = text
+      area.setAttribute('readonly', '')
+      area.style.position = 'fixed'
+      area.style.left = '-9999px'
+      area.style.top = '0'
+      document.body.appendChild(area)
+      area.focus()
+      area.select()
+      area.setSelectionRange(0, text.length)
+      fallbackOk = document.execCommand('copy')
+      document.body.removeChild(area)
+    } catch {
+      fallbackOk = false
+    }
+
+    if (!fallbackOk) {
+      // 3) 最后试浏览器剪贴板
+      try {
+        await navigator.clipboard.writeText(text)
+        fallbackOk = true
+      } catch {
+        fallbackOk = false
+      }
+    }
+
+    if (fallbackOk) showToast(`已复制 ${text.length} 字`)
+    else showToast('复制被系统拦了：长按下面文稿里的文字，手动全选复制')
   }
 
   const saveMeta = async () => {
@@ -1080,15 +1169,75 @@ if (recovered) { await load(); setHint(`已自动找回 ${recovered} 条没存�
      点垃圾桶不再弹系统框：它只展开红色删除区，真正删除要再点一次红区，底部给 10 秒撤销。 */
   const resetSwipe = () => { setSwipeId(''); setSwipeDx(0); setSwipeDragging(false); swipeDxRef.current = 0 }
 
+  const cancelLongPress = () => {
+    if (longPressRef.current) {
+      window.clearTimeout(longPressRef.current.timer)
+      longPressRef.current = null
+    }
+  }
+
+  const enterSelectMode = (id: string) => {
+    cancelLongPress()
+    swipeStart.current = null
+    resetSwipe()
+    setOpenId('')
+    setSelectMode(true)
+    setSelectedIds([id])
+    suppressClickRef.current = Date.now() + 350
+    try { navigator.vibrate?.(12) } catch { /* 不支持震动就算了 */ }
+  }
+
+  const toggleSelected = (id: string) => {
+    setSelectedIds(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id])
+  }
+
+  const exitSelectMode = () => {
+    cancelLongPress()
+    setSelectMode(false)
+    setSelectedIds([])
+  }
+
+  const allRecordingsSelected = recordings.length > 0 && selectedIds.length === recordings.length
+  const toggleSelectAll = () => {
+    setSelectedIds(allRecordingsSelected ? [] : recordings.map(r => r.id))
+  }
+
+  const deleteSelected = () => {
+    const targets = recordings.filter(record => selectedIds.includes(record.id))
+    if (!targets.length) return
+    if (!window.confirm(`删除选中的 ${targets.length} 条录音？删除后不能撤销。`)) return
+    window.clearTimeout(undoTimer.current)
+    setUndoRecord(null)
+    flushPendingAudioDelete()
+    void Promise.all(targets.map(record => remove('recordings', record.id))).then(() => {
+      targets.forEach(record => deleteNativeAudio(record.pcmPath))
+      setSelectMode(false)
+      setSelectedIds([])
+      void load()
+      showToast(`已删除 ${targets.length} 条录音`)
+    }).catch(error => {
+      setError(`删除失败：${error instanceof Error ? error.message : String(error)}`)
+    })
+  }
+
   const deleteRecording = (record: Recording) => {
     resetSwipe()
     if (openId === record.id) setOpenId('')
+    // 上一条还在撤销窗口里就被新删除顶掉：它已经没有撤销机会了，先把它那份音频删掉
+    window.clearTimeout(undoTimer.current)
+    setUndoRecord(null)
+    flushPendingAudioDelete()
     void remove('recordings', record.id).then(() => {
-      deleteNativeAudio(record.pcmPath)
       void load()
       setUndoRecord(record)
+      pendingAudioDeleteRef.current = record.pcmPath ?? ''
       window.clearTimeout(undoTimer.current)
-      undoTimer.current = window.setTimeout(() => setUndoRecord(null), 10000)
+      undoTimer.current = window.setTimeout(() => {
+        flushPendingAudioDelete()
+        setUndoRecord(null)
+      }, 10000)
+    }).catch(error => {
+      setError(`删除失败：${error instanceof Error ? error.message : String(error)}`)
     })
   }
 
@@ -1096,17 +1245,29 @@ if (recovered) { await load(); setHint(`已自动找回 ${recovered} 条没存�
     const record = undoRecord
     if (!record) return
     window.clearTimeout(undoTimer.current)
+    // 音频文件还留着，撤销才有意义；这里只取消「等会儿删」的计划
+    pendingAudioDeleteRef.current = ''
     setUndoRecord(null)
     void put('recordings', record).then(() => load())
   }
 
   const onSwipeDown = (event: ReactPointerEvent<HTMLDivElement>, id: string) => {
     if (event.pointerType === 'mouse' && event.button !== 0) return
+    if (selectMode) return
     if (swipeId && swipeId !== id) resetSwipe()
+    cancelLongPress()
     swipeStart.current = { id, x: event.clientX, y: event.clientY, base: swipeId === id ? -92 : 0, dragging: false }
+    const timer = window.setTimeout(() => {
+      if (!longPressRef.current || longPressRef.current.id !== id) return
+      enterSelectMode(id)
+    }, 520)
+    longPressRef.current = { timer, id, x: event.clientX, y: event.clientY }
   }
 
   const onSwipeMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const press = longPressRef.current
+    if (press && (Math.abs(event.clientX - press.x) > 8 || Math.abs(event.clientY - press.y) > 8)) cancelLongPress()
+    if (selectMode) return
     const start = swipeStart.current
     if (!start) return
     const dx = event.clientX - start.x
@@ -1127,6 +1288,7 @@ if (recovered) { await load(); setHint(`已自动找回 ${recovered} 条没存�
   }
 
   const onSwipeUp = () => {
+    cancelLongPress()
     const start = swipeStart.current
     swipeStart.current = null
     if (!start || !start.dragging) { setSwipeDragging(false); return }
@@ -1183,6 +1345,13 @@ if (recovered) { await load(); setHint(`已自动找回 ${recovered} 条没存�
     window.clearTimeout(followTimer.current)
     // 看完前面的想继续跟着听，4 秒不动就自动接回来
     followTimer.current = window.setTimeout(() => { followRef.current = true }, 4000)
+  }
+
+  const onLiveScroll = () => {
+    if (Date.now() - liveProgramScrollAt.current < 600) return
+    liveFollowRef.current = false
+    window.clearTimeout(liveFollowTimer.current)
+    liveFollowTimer.current = window.setTimeout(() => { liveFollowRef.current = true }, 4000)
   }
 
   // 换了一条录音：高亮和跟随都归零，否则会拿上一条的句子位置去点亮这一条
@@ -1245,8 +1414,11 @@ if (recovered) { await load(); setHint(`已自动找回 ${recovered} 条没存�
     {hint && <p role="status" className="recorder-hint live-hint">{hint}</p>}
     {error && <p role="alert" className="rain-error">{error}</p>}
 
-    <div className="live-transcript" style={subtitleOn ? { visibility: 'hidden' } : undefined} ref={transcriptEndRef}>
-      <div className="live-flow" aria-live="polite">
+    {/* 开了悬浮字幕后主界面照常出字：两边看同一份转写，不要再把下面藏起来 */}
+    {/* 读屏只播报最新一句；以前 aria-live 放在整个转写流上，每个 partial 都重念全篇 */}
+    <div className="visually-hidden" aria-live="polite">{partial || lines[lines.length - 1]?.text || ''}</div>
+    <div className="live-transcript" ref={transcriptEndRef} onScroll={onLiveScroll}>
+      <div className="live-flow">
         {(() => {
           // 标记按时间插进转写流：光靠按钮上的「标记 N」看不出标在哪一段，
           // 边录边回看时完全分不清上下句。这里把每面小旗钉在它发生的那一句前面。
@@ -1263,7 +1435,7 @@ if (recovered) { await load(); setHint(`已自动找回 ${recovered} 条没存�
           for (const line of lines) {
             insertMarksUntil(line.offsetMs)
             const speaker = line.speaker
-            nodes.push(<div className={`live-line${speaker === 'unknown' ? '' : ` spk-${speaker.slice(-1)}`}`} key={line.id}>
+            nodes.push(<div className={`live-line${speaker === 'unknown' ? '' : ` spk-${speaker.replace('spk-', '')}`}`} key={line.id}>
               {speaker !== 'unknown' && (renaming === speaker
                 ? <input className="spk-rename" autoFocus value={renameValue} aria-label="说话人改名" onChange={e => setRenameValue(e.target.value)} onBlur={commitRename}
                   onKeyDown={e => { if (e.key === 'Enter') commitRename(); if (e.key === 'Escape') setRenaming(null) }} />
@@ -1307,9 +1479,10 @@ if (recovered) { await load(); setHint(`已自动找回 ${recovered} 条没存�
     <section className="recorder-page" hidden={recording}>
       <header className="recorder-head">
         <div><h1>录音</h1></div>
-        {isAndroid ? <span className={`recorder-privacy${nativeState === 'ready' || nativeState === 'listening' ? ' ready' : ''}`}>
+        {/* 引擎没装好时不挂一枚灰胶囊在标题旁边，那句话放到下面的模式卡说明里 */}
+        {isAndroid ? (androidEngineText === '只能录音' ? null : <span className={`recorder-privacy${nativeState === 'ready' || nativeState === 'listening' ? ' ready' : ''}`}>
           <Mic size={14} />{androidEngineText}
-        </span> : <button className={`recorder-privacy${engineReady ? ' ready' : ''}`} onClick={() => void refreshEngine()} disabled={statusLoading} title={engine?.instance ? '本地引擎已连接' : '重新检测本地引擎'}>
+        </span>) : <button className={`recorder-privacy${engineReady ? ' ready' : ''}`} onClick={() => void refreshEngine()} disabled={statusLoading} title={engine?.instance ? '本地引擎已连接' : '重新检测本地引擎'}>
           <RefreshCw size={14} />{statusLoading ? '检测中' : engineReady ? '本地引擎就绪' : engine?.asr ? '引擎部分就绪' : '引擎未就绪'}
         </button>}
       </header>
@@ -1342,12 +1515,36 @@ if (recovered) { await load(); setHint(`已自动找回 ${recovered} 条没存�
 
       <button className="live-start" onClick={() => void start()}><Mic size={24} /><span>开始录音</span></button>
 
-      <div className="recorder-list"><div className="recorder-subhead"><b>录音记录</b><small>{recordings.length} 条</small></div>
-        {recordings.length ? recordings.map(record => <div className={`recorder-swipe${swipeId === record.id && swipeDragging ? ' is-dragging' : ''}`} key={record.id} onPointerDown={event => onSwipeDown(event, record.id)} onPointerMove={onSwipeMove} onPointerUp={onSwipeUp} onPointerCancel={onSwipeUp}>
-          <div className="recorder-swipe-actions"><button className="recorder-swipe-delete" onClick={() => deleteRecording(record)}><Trash2 size={18} /><span>删除</span></button></div>
-          <article className={`recorder-item${openId === record.id ? ' active' : ''}`} data-rec-id={record.id} style={{ transform: swipeId === record.id ? `translateX(${swipeDx}px)` : 'translateX(0)' }}>
+      <div className={`recorder-list${selectMode ? ' is-selecting' : ''}`}>
+        <div className="recorder-subhead">
+          {selectMode ? <>
+            <b>已选 {selectedIds.length} 项</b>
+            <div className="recorder-select-tools">
+              <button type="button" onClick={toggleSelectAll}>{allRecordingsSelected ? '取消全选' : '全选'}</button>
+              <button type="button" className="danger" disabled={!selectedIds.length} onClick={deleteSelected}>删除</button>
+              <button type="button" onClick={exitSelectMode}>取消</button>
+            </div>
+          </> : <><b>录音记录</b><small>{recordings.length} 条</small></>}
+        </div>
+        {recordings.length ? recordings.map(record => {
+          const selected = selectedIds.includes(record.id)
+          return <div
+            className={`recorder-swipe${swipeId === record.id && swipeDragging ? ' is-dragging' : ''}${swipeId === record.id && swipeDx !== 0 ? ' is-open' : ''}${selected ? ' is-selected' : ''}`}
+            key={record.id}
+            onPointerDown={event => onSwipeDown(event, record.id)}
+            onPointerMove={onSwipeMove}
+            onPointerUp={onSwipeUp}
+            onPointerCancel={onSwipeUp}
+            onClickCapture={event => {
+              if (Date.now() < suppressClickRef.current) { event.preventDefault(); event.stopPropagation(); return }
+              if (selectMode) { event.preventDefault(); event.stopPropagation(); toggleSelected(record.id) }
+            }}
+          >
+          {!selectMode && <div className="recorder-swipe-actions"><button className="recorder-swipe-delete" onClick={() => deleteRecording(record)}><Trash2 size={18} /><span>删除</span></button></div>}
+          <article className={`recorder-item${openId === record.id ? ' active' : ''}`} data-rec-id={record.id} style={{ transform: !selectMode && swipeId === record.id ? `translateX(${swipeDx}px)` : 'translateX(0)' }}>
+          {selectMode && <span className={`recorder-select-check${selected ? ' is-on' : ''}`}>{selected && <Check size={13} />}</span>}
           <button className="recorder-item-main" onClick={() => { if (swipeId === record.id) { resetSwipe(); return } open(record) }}><span className="recorder-item-icon"><Mic size={17} /></span><span><b>{record.title}</b><small>{new Date(record.createdAt).toLocaleString('zh-CN')} · {formatDuration(record.durationMs)} · {record.marks.length} 个标记{record.blob ? '' : ' · 无音频'}</small></span></button>
-          <button className="icon-button" aria-label="删除录音" title="删除录音" onClick={() => { if (swipeId === record.id) { resetSwipe(); return } setSwipeId(record.id); setSwipeDx(-92); swipeDxRef.current = -92 }}><Trash2 size={16} /></button>
+          {!selectMode && <button className="icon-button" aria-label="删除录音" title="删除录音" onClick={() => { if (swipeId === record.id) { resetSwipe(); return } setSwipeId(record.id); setSwipeDx(-92); swipeDxRef.current = -92 }}><Trash2 size={16} /></button>}
           {openId === record.id && <div className="recorder-detail">
             {record.blob ? <>
               <audio ref={audioRef} src={audioUrl} controls preload="metadata" onTimeUpdate={onAudioTime} onLoadedMetadata={() => setAudioDuration(audioRef.current?.duration ?? null)} />
@@ -1369,7 +1566,7 @@ if (recovered) { await load(); setHint(`已自动找回 ${recovered} 条没存�
             {record.marks.length > 0 && <div className="recorder-detail-marks">{record.marks.map(mark => <button key={mark.id} onClick={() => jump(mark.offsetMs)}>{formatDuration(mark.offsetMs)} · {mark.label}</button>)}</div>}
             <div className="modal-footer"><span>音频与文稿仅存本机</span><button className="button button-secondary" onClick={() => void copyTranscript(record)}><Copy size={15} />复制文稿</button><button className="button button-primary" onClick={() => void saveMeta()}><Check size={15} />保存</button><button className="button button-secondary" onClick={() => setOpenId('')}><X size={15} />收起</button></div>
           </div>}
-        </article></div>) : <div className="community-empty">还没有录音</div>}
+        </article></div>}) : <div className="community-empty">还没有录音</div>}
       </div>
       {toast && <div className="recorder-toast" role="status">{toast}</div>}
       {undoRecord && <div className="recorder-undo"><div role="status"><span>已删除「{undoRecord.title}」</span><button onClick={undoDelete}>撤销</button></div></div>}

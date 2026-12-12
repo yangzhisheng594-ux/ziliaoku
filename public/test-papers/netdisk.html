@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>资料哭 · 网盘演示页</title>
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100dvh; display: grid; place-items: center; padding: 24px; background: #f2f6fb; color: #182b45; font: 15px/1.7 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; }
+  .card { width: min(100%, 440px); padding: 24px 20px; border-radius: 20px; background: #fff; box-shadow: 0 12px 36px rgba(20, 44, 72, .12); }
+  .badge { display: inline-block; padding: 4px 9px; border-radius: 6px; background: #eef4ff; color: #2563eb; font-size: 12px; }
+  h1 { margin: 12px 0 4px; font-size: 21px; line-height: 1.4; }
+  .file { margin: 12px 0 18px; padding: 11px 12px; border-radius: 10px; background: #f7f9fc; color: #40536d; font-size: 13px; word-break: break-all; }
+  p { margin: 0 0 12px; color: #60718a; font-size: 13px; }
+  button { width: 100%; height: 46px; border: 0; border-radius: 12px; background: #2563eb; color: #fff; font-size: 15px; }
+  .note { margin-top: 14px; color: #8a9aae; font-size: 11px; line-height: 1.65; }
+</style>
+</head>
+<body>
+<main class="card">
+  <span class="badge">演示网盘</span>
+  <h1>原件不放在平台里</h1>
+  <div class="file" id="file">华农水域生态学试卷</div>
+  <p>这是资料哭的网盘跳转占位页。正式版会把这里换成上传者配置的百度网盘 / 夸克 / 阿里云盘分享链接。</p>
+  <button type="button" onclick="history.length > 1 ? history.back() : location.href = '/'">返回资料哭</button>
+  <div class="note">为什么这样做：平台公开托管有版权的原卷风险高，只放封面和题目索引，原件由分享者自己维护，被投诉也能及时下架链接。</div>
+</main>
+<script>
+  const file = new URLSearchParams(location.search).get('file')
+  if (file) document.getElementById('file').textContent = file
+</script>
+</body>
+</html>
